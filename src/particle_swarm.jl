@@ -45,17 +45,17 @@ const POINT_NOT_FOUND = -367   # DMLOCATEPOINT_POINT_NOT_FOUND
 function owned_cell(c::CellContext, x, z)
     m = c.m
     (x < 0 || x > m.Lx || z < -m.domain_depth || z > 0) && return POINT_NOT_FOUND
-    mi = trunc(Int, x / element_size_x(m)) - c.si
-    mk = trunc(Int, (z + m.domain_depth) / element_size_z(m)) - c.sk
+    mi = element_index_x(m, x) - c.si
+    mk = element_index_z(m, z) - c.sk
     (0 <= mi < c.milocal && 0 <= mk < c.mklocal) || return POINT_NOT_FOUND
     return mi + mk * c.milocal
 end
 function owned_cell(c::CellContext, x, y, z)
     m = c.m
     (x < 0 || x > m.Lx || y < 0 || y > m.Ly || z < -m.domain_depth || z > 0) && return POINT_NOT_FOUND
-    mi = trunc(Int, x / element_size_x(m)) - c.si
-    mj = trunc(Int, y / element_size_y(m)) - c.sj
-    mk = trunc(Int, (z + m.domain_depth) / element_size_z(m)) - c.sk
+    mi = element_index_x(m, x) - c.si
+    mj = element_index_y(m, y) - c.sj
+    mk = element_index_z(m, z) - c.sk
     (0 <= mi < c.milocal && 0 <= mj < c.mjlocal && 0 <= mk < c.mklocal) || return POINT_NOT_FOUND
     return mi + (mj + mk * c.mjlocal) * c.milocal
 end
@@ -136,7 +136,6 @@ function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, i
     end
     LibPETSc.DMSwarmFinalizeFieldRegister(petsclib, particle_swarm)
 
-    dx, dz = element_size_x(m), element_size_z(m)                   # dx_const, dz_const
     ppe = particles_per_element(m)                                  # particles_per_ele
     cells = [(i, k) for k in sk:min(sk + mklocal, m.Nz - 1)-1 for i in si:min(si + milocal, m.Nx - 1)-1]
     LibPETSc.DMSwarmSetLocalSizes(petsclib, particle_swarm, PInt(length(cells) * ppe), PInt(4))
@@ -150,8 +149,10 @@ function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, i
             p += 1
             id = (k * (m.Nx - 1) + i) * ppe + cx * m.particles_per_element_z + cz + 1
             rx = unit_random(m.random_seed, id, 1); rz = unit_random(m.random_seed, id, 2)
-            coor[2p-1] = i * dx + (0.5 + cx + rx * m.particles_perturb_factor) * dx / m.particles_per_element_x
-            coor[2p] = -m.domain_depth + k * dz + (0.5 + cz + rz * m.particles_perturb_factor) * dz / m.particles_per_element_z
+            dx, dz = element_dx(m, i), element_dz(m, k)                # dx_const, dz_const in a uniform mesh
+            x0 = uniform_x(m) ? i * dx : node_x(m, i); z0 = uniform_z(m) ? -m.domain_depth + k * dz : node_z(m, k)
+            coor[2p-1] = x0 + (0.5 + cx + rx * m.particles_perturb_factor) * dx / m.particles_per_element_x
+            coor[2p] = z0 + (0.5 + cz + rz * m.particles_perturb_factor) * dz / m.particles_per_element_z
             itag[p] = id; strain[p] = 0.0
             layer[p], viscosity_factor[p] = init(coor[2p-1], coor[2p], id)
         end
@@ -168,10 +169,7 @@ linear_interpolation(rx, rz, v0, v1, v2, v3) =
     (1 - rx) * (1 - rz) * v0 + rx * (1 - rz) * v1 + (1 - rx) * rz * v2 + rx * rz * v3
 
 function interpolate_velocity(m, V, x, z)                           # V: VV
-    dx, dz = element_size_x(m), element_size_z(m)
-    i = clamp(trunc(Int, x / dx), 0, m.Nx - 2)
-    k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
-    rx = x / dx - i; rz = (z + m.domain_depth) / dz - k
+    (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z)
     if m.periodic_boundary                  # use the periodic image available on this rank
         i < firstindex(V, 2) && (i += m.Nx)
         i + 1 > lastindex(V, 2) && (i -= m.Nx)

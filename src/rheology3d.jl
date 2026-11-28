@@ -9,10 +9,8 @@ trilinear_weights(rx, ry, rz) = ((1 - rx) * (1 - ry) * (1 - rz), rx * (1 - ry) *
 function locate3(m, x, y, z)
     e = m.boundary_offset
     x = clamp(x, e, m.Lx - e); y = clamp(y, e, m.Ly - e); z = clamp(z, e - m.domain_depth, -e)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
-    i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); j = clamp(trunc(Int, y / dy), 0, m.Ny - 2)
-    k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
-    return i, j, k, x / dx - i, y / dy - j, (z + m.domain_depth) / dz - k, z
+    (i, rx), (j, ry), (k, rz) = locate_x(m, x), locate_y(m, y), locate_z(m, z)
+    return i, j, k, rx, ry, rz, z
 end
 
 # ---- swarm (createSwarm_3d) -------------------------------------------------------------
@@ -37,7 +35,6 @@ function create_particle_swarm3d(m::ModelParameters, da_Veloc; init)
         LibPETSc.DMSwarmRegisterPetscDatatypeField(P, swarm, name, PInt(1), LibPETSc.PETSC_DOUBLE)
     end
     LibPETSc.DMSwarmFinalizeFieldRegister(P, swarm)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
     nx, ny, nz = m.particles_per_element_x, m.particles_per_element_y, m.particles_per_element_z
     ppe = particles_per_element(m)
     xs, ys, zs = si:min(si + milocal, m.Nx - 1)-1, sj:min(sj + mjlocal, m.Ny - 1)-1, sk:min(sk + mklocal, m.Nz - 1)-1
@@ -53,8 +50,11 @@ function create_particle_swarm3d(m::ModelParameters, da_Veloc; init)
             p += 1
             id = ((k * (m.Ny - 1) + j) * (m.Nx - 1) + i) * ppe + (cx * ny + cy) * nz + cz + 1
             r(c) = unit_random(m.random_seed, id, c) * m.particles_perturb_factor
-            x = i * dx + (0.5 + cx + r(1)) * dx / nx; y = j * dy + (0.5 + cy + r(2)) * dy / ny
-            z = -m.domain_depth + k * dz + (0.5 + cz + r(3)) * dz / nz
+            dx, dy, dz = element_dx(m, i), element_dy(m, j), element_dz(m, k)
+            x0 = uniform_x(m) ? i * dx : node_x(m, i); y0 = uniform_y(m) ? j * dy : node_y(m, j)
+            z0 = uniform_z(m) ? -m.domain_depth + k * dz : node_z(m, k)
+            x = x0 + (0.5 + cx + r(1)) * dx / nx; y = y0 + (0.5 + cy + r(2)) * dy / ny
+            z = z0 + (0.5 + cz + r(3)) * dz / nz
             coor[3p-2] = x; coor[3p-1] = y; coor[3p] = z
             itag[p] = id; strain[p] = 0.0
             layer[p], viscosity_factor[p] = init(x, y, z, id)
@@ -116,7 +116,6 @@ at the start and at the end of the step; all from `da_advection`.
 """
 function update_particles3!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
     e_b = m.boundary_offset
     shallowest = Ref((0.0, 0.0, -m.domain_depth))                   # x_magma_high, y, z_magma_high
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
@@ -131,6 +130,7 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
         with_melt_fields(m, swarm) do melt
             for p in eachindex(layer)
                 i, j, k, rx, ry, rz, z = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
+                dx, dy, dz = element_dx(m, i), element_dy(m, j), element_dz(m, k)
                 w8 = trilinear_weights(rx, ry, rz); nodes = element_nodes3(i, j, k)
                 Tp = sum(w8[n] * T[nodes[n]...] for n in 1:8); Pp = sum(w8[n] * Pn[nodes[n]...] for n in 1:8)
                 kx, ky, kz = 2rx - 1, 2ry - 1, 2rz - 1
@@ -168,7 +168,8 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
                 viscosity[p] = particle_viscosity(m, range, layers, layer[p] + 1, Tp, Pp, z, e2, strain[p])
                 if melt !== nothing                 # as in 2D, at the position before the move (kept inside)
                     dphi = melt_particle!(m, melt, p, Tp, Pp)
-                    xc, yc = (i + rx) * dx, (j + ry) * dy
+                    xc = uniform_x(m) ? (i + rx) * dx : node_x(m, i) + rx * dx
+                    yc = uniform_y(m) ? (j + ry) * dy : node_y(m, j) + ry * dy
                     dphi > 0 && shallower3(xc, yc, z, shallowest[]...) && (shallowest[] = (xc, yc, z))
                     viscosity[p] *= melt_viscosity_factor(melt[2][p])
                 end
@@ -307,10 +308,12 @@ end
 
 # ---- Swarm_add_remove_3d -----------------------------------------------------------------
 function candidate_points3(m, step, i, j, k)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
+    dx, dy, dz = element_dx(m, i), element_dy(m, j), element_dz(m, k)
+    x0 = uniform_x(m) ? i * dx : node_x(m, i); y0 = uniform_y(m) ? j * dy : node_y(m, j)
+    z0 = uniform_z(m) ? k * dz - m.domain_depth : node_z(m, k)
     id = UInt64((k * (m.Ny - 1) + j) * (m.Nx - 1) + i)
     u(c) = 2 * (unit_random(UInt64(step), id, c) + 0.5) - 1
-    return [(i * dx + (0.5u(3q) + 0.5) * dx, j * dy + (0.5u(3q + 1) + 0.5) * dy, k * dz - m.domain_depth + (0.5u(3q + 2) + 0.5) * dz)
+    return [(x0 + (0.5u(3q) + 0.5) * dx, y0 + (0.5u(3q + 1) + 0.5) * dy, z0 + (0.5u(3q + 2) + 0.5) * dz)
         for q in 1:10]
 end
 
@@ -375,8 +378,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     dv, dT = create_velocity_mesh3d(m), create_thermal_mesh3d(m); da = create_advection_mesh3d(m, dv)
     n = size(layers.interface_depths, 2)
     function layer_at(x, y, z, id)
-        i = clamp(trunc(Int, x / element_size_x(m)), 0, m.Nx - 2); rx = x / element_size_x(m) - i
-        j = clamp(trunc(Int, y / element_size_y(m)), 0, m.Ny - 2); ry = y / element_size_y(m) - j
+        (i, rx), (j, ry) = locate_x(m, x), locate_y(m, y)
         d = layers.interface_depths; node(a, b) = a + b * m.Nx + 1
         for q in 1:n
             h = d[node(i, j), q] * (1 - rx) * (1 - ry) + d[node(i + 1, j), q] * rx * (1 - ry) +
@@ -418,6 +420,6 @@ function time_step3(s::Model)
         for q in 1:3; c[q] = maximum(abs, @view a[q:3:end]; init = 0.0); end
     end
     c = MPI.Allreduce(c, max, MPI.COMM_WORLD)
-    q = argmax(c); h = (element_size_x(s.m), element_size_y(s.m), element_size_z(s.m))[q]
+    q = argmax(c); h = (min_element_dx(s.m), min_element_dy(s.m), min_element_dz(s.m))[q]   # refined: the smallest
     return min(0.1h / (c[q] * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end

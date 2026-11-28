@@ -34,6 +34,24 @@ end
 const Surface2D = Surface{Vector{Float64}}
 const Surface3D = Surface{Matrix{Float64}}
 
+"""
+Regular points of the surface along a side of length L with N nodes: in a uniform mesh, points_per_element per
+element (the C++ code); in a refined one, uniform points spaced by the smallest element over points_per_element, so
+that the surface processes and FastScape keep a regular grid.
+"""
+function surface_points(L, N, ppe, uniform, min_size)
+    if uniform
+        d = L / (N - 1); out = Float64[]
+        for i in 0:N-1, j in 0:ppe-1
+            px = i * d + (j * d) / ppe
+            px > L && break
+            push!(out, px)
+        end
+        return out
+    end
+    return collect(range(0, L, length = ceil(Int, L / (min_size / ppe) - 1e-9) + 1))
+end
+
 "Pairs of numbers of a file whose first number is the count (sediment_layers.txt, sedimentation_rate.txt, base_level.txt)."
 function read_changes(file, T; header = 1)
     isfile(file) || error("$(basename(file)) not found")
@@ -63,19 +81,25 @@ function Surface(d::Dict{String, String}, m::ModelParameters, layers::LayerPrope
     tracking || return nothing
     three = m.dimensions == 3
     ppe = Int(num("surface_particles_per_element", 2))
-    dx, e, top = element_size_x(m), m.boundary_offset, layers.interface_depths[:, end]
+    e, top = m.boundary_offset, layers.interface_depths[:, end]
     x, y, z = Float64[], Float64[], Float64[]
     if three
         # regular points; the height is interpolated (bilinear) from the top interface
-        x = collect(range(0, m.Lx, length = (m.Nx - 1) * ppe + 1)); y = collect(range(0, m.Ly, length = (m.Ny - 1) * ppe + 1))
-        dy = element_size_y(m); node(a, b) = a + b * m.Nx + 1
+        x = uniform_x(m) ? collect(range(0, m.Lx, length = (m.Nx - 1) * ppe + 1)) : surface_points(m.Lx, m.Nx, ppe, false, min_element_dx(m))
+        y = uniform_y(m) ? collect(range(0, m.Ly, length = (m.Ny - 1) * ppe + 1)) : surface_points(m.Ly, m.Ny, ppe, false, min_element_dy(m))
+        node(a, b) = a + b * m.Nx + 1
         z = [begin
-            i = min(trunc(Int, px / dx), m.Nx - 2); j = min(trunc(Int, py / dy), m.Ny - 2)
-            rx = px / dx - i; ry = py / dy - j
+            (i, rx), (j, ry) = locate_x(m, px), locate_y(m, py)
             (1 - rx) * (1 - ry) * top[node(i, j)] + rx * (1 - ry) * top[node(i + 1, j)] +
                 (1 - rx) * ry * top[node(i, j + 1)] + rx * ry * top[node(i + 1, j + 1)]
         end for px in x, py in y]
+    elseif !uniform_x(m)                 # refined mesh: regular points, height of the top interface between its nodes
+        for px in surface_points(m.Lx, m.Nx, ppe, false, min_element_dx(m))
+            i, rx = locate_x(m, px)
+            push!(x, px == 0 ? px + e : px == m.Lx ? px - e : px); push!(z, (1.0 - rx) * top[i+1] + rx * top[i+2])
+        end
     else
+        dx = element_size_x(m)
         for p in 0:m.Nx-1, i in 0:ppe-1
             rx = (i * dx) / ppe; px = p * dx + rx
             px <= m.Lx || continue
@@ -122,7 +146,9 @@ end
 # runge_kutta_4 = (V0, V1): local velocities at t_n and t_n+1 on da_advection (RK4 instead of Euler)
 function advect_surface!(sf::Surface2D, m, da_advection, local_velocity, dt; runge_kutta_4 = nothing)
     xs, zs, _, xm, zm, _ = LibPETSc.DMDAGetCorners(petsclib, da_advection)
-    dx, dz, e = element_size_x(m), element_size_z(m), m.boundary_offset
+    e = m.boundary_offset
+    uniform = uniform_x(m) && uniform_z(m)
+    dx, dz = uniform ? (element_size_x(m), element_size_z(m)) : (0.0, 0.0)
     shift = zeros(2length(sf.x))
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, extra...; write = false) do v, rk...
@@ -131,14 +157,18 @@ function advect_surface!(sf::Surface2D, m, da_advection, local_velocity, dt; run
         for p in eachindex(sf.x)
             cx = sf.x[p] >= m.Lx ? m.Lx - e : sf.x[p] <= 0 ? e : sf.x[p]
             cz = sf.z[p] >= 0 ? -e : sf.z[p] <= -m.domain_depth ? -m.domain_depth + e : sf.z[p]
-            i = min(trunc(Int, cx / dx), m.Nx - 2); k = min(trunc(Int, (cz + m.domain_depth) / dz), m.Nz - 2)
+            if uniform
+                i = min(trunc(Int, cx / dx), m.Nx - 2); k = min(trunc(Int, (cz + m.domain_depth) / dz), m.Nz - 2)
+                rx = (cx - i * dx) / dx; rz = (cz - (-m.domain_depth + k * dz)) / dz
+            else
+                (i, rx), (k, rz) = locate_x(m, cx), locate_z(m, cz)
+            end
             xs <= i < xs + xm && zs <= k < zs + zm || continue          # the rank that owns the element
             if !isempty(stages)
                 u, w = runge_kutta_4_velocity(m, stages..., cx, cz, dt)
                 shift[2p-1] = dt * u; shift[2p] = dt * w
                 continue
             end
-            rx = (cx - i * dx) / dx; rz = (cz - (-m.domain_depth + k * dz)) / dz
             shift[2p-1] = dt * linear_interpolation(rx, rz, V[1, i, k], V[1, i+1, k], V[1, i, k+1], V[1, i+1, k+1])
             shift[2p] = dt * linear_interpolation(rx, rz, V[2, i, k], V[2, i+1, k], V[2, i, k+1], V[2, i+1, k+1])
         end
@@ -153,13 +183,11 @@ the closest points on each side. The C++ code skips a point exactly at the sampl
 which averages its neighbors; here that point is used.
 """
 function interpolate_surface!(sf::Surface2D, m)
-    dx, ppe = element_size_x(m), sf.points_per_element
+    ppe = sf.points_per_element
     order = sortperm(sf.x)               # stable: among equal positions, the first one, as in the C++ code
     sx, sz = sf.x[order], sf.z[order]
     x, z = Float64[], Float64[]
-    for i in 0:m.Nx-1, j in 0:ppe-1
-        rx = (j * dx) / ppe; px = i * dx + rx
-        px > m.Lx && break
+    for px in surface_points(m.Lx, m.Nx, ppe, uniform_x(m), min_element_dx(m))
         r = searchsortedfirst(sx, px; lt = <=)          # first point at the right (cx > px)
         l = searchsortedlast(sx, px)                    # last point at the left or at px (cx <= px)
         l >= 1 && (l = searchsortedfirst(sx, sx[l]))    # first of equal positions

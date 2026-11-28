@@ -30,6 +30,32 @@ function write_dimensional_scales(sc, folders, say)
     say("nondimensionalization = True: solved in SI units (same solution, outputs in SI units); scales in dimensional_convertion.txt")
 end
 
+"""
+mesh_from_ascii = True (new): the nodes of a mesh refined in x, y or z are read from x_nodes.txt, y_nodes.txt (3D)
+and z_nodes.txt, one coordinate (m) per line, increasing: x from 0 to lx, y from 0 to ly, z from -lz to 0 (as the
+z of the outputs). A missing file keeps that direction uniform. Their numbers of nodes must be nx, ny and nz.
+Returns the keywords of ModelParameters.
+"""
+function read_mesh_nodes(d, dir)
+    lowercase(get(d, "mesh_from_ascii", "false")) == "true" || return (;)
+    dims = parse(Int, get(d, "dimensions", "2"))
+    out = Pair{Symbol, Vector{Float64}}[]
+    for (a, n, lo, hi) in (("x", "nx", 0.0, parse(Float64, d["lx"])), ("y", "ny", 0.0, parse(Float64, get(d, "ly", "0"))),
+        ("z", "nz", -parse(Float64, d["lz"]), 0.0))
+        (a == "y" && dims != 3) && continue
+        file = joinpath(dir, "$(a)_nodes.txt")
+        isfile(file) || continue
+        v = [parse(Float64, first(split(l))) for l in eachline(file) if !isempty(strip(l)) && !startswith(strip(l), "#")]
+        length(v) == parse(Int, first(split(d[n]))) || error("$(a)_nodes.txt has $(length(v)) nodes, but $n = $(d[n])")
+        all(diff(v) .> 0) || error("$(a)_nodes.txt: the coordinates must increase")
+        (isapprox(v[1], lo; atol = 1e-6 * (hi - lo)) && isapprox(v[end], hi; atol = 1e-6 * (hi - lo))) ||
+            error("$(a)_nodes.txt must go from $lo to $hi m (found $(v[1]) to $(v[end]))")
+        v[1], v[end] = lo, hi
+        push!(out, Symbol("$(a)_nodes") => v)
+    end
+    return NamedTuple(out)
+end
+
 "-seed and -strain_seed: initial strain of the given layers (parse_options and reader in the C++ code)."
 function apply_seeds!(layers, seeds, strains, say)
     isempty(seeds) && (isempty(strains) || error("specify the seed layers with -seed (required by -strain_seed)"); return)
@@ -57,6 +83,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
     overrides = h_air === nothing ? (;) : (; air_layer_thickness = h_air)
+    overrides = (; overrides..., read_mesh_nodes(d, dir)...)        # mesh_from_ascii: refined mesh
     m = ModelParameters(d; fssa_legacy = lowercase(get(d, "fssa_legacy", "false")) == "true", Px, Py, Pz, overrides...)
     if lowercase(get(d, "nondimensionalization", "false")) == "true"
         # denok bounds the squared divergence of the velocity (G^T v, in m2/s): in the C++ code it is in units of
@@ -70,7 +97,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
     layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
     three = m.dimensions == 3
-    mesh = three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)"
+    mesh = (three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)") * (uniform_mesh(m) ? "" :
+        @sprintf(" (refined: smallest element %.4g x %s%.4g m)", min_element_dx(m), three ? @sprintf("%.4g x ", min_element_dy(m)) : "", min_element_dz(m)))
     say("mandyocjll: $np MPI rank(s), mesh $mesh, $(particles_per_element(m)) particles per element")
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
@@ -89,7 +117,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     velocity_file = 0                                                # i_veloc - 1
     random_strain = num("random_initial_strain", 0.0)
     initial_strain(x, z, l) = random_strain * (unit_random(m.random_seed, hash((x, z)), 3) + 0.5)
-    location = m.periodic_boundary ? :shim : :native                 # the periodic DMDA has a different node spacing
+    # the periodic DMDA has a different node spacing, and the native location of PETSc assumes a uniform mesh
+    location = m.periodic_boundary || !uniform_mesh(m) ? :shim : :native
     s = three ? Model3D(m, layers; temperature = (i, j, k) -> T0[node(i, j, k)+1], velocity = (i, j, k) -> Tuple(V0[3node(i, j, k)+c] for c in 1:3),
             velocity_mask, initial_strain = (x, y, z, l) -> random_strain * (unit_random(m.random_seed, hash((x, y, z)), 3) + 0.5)) :
         Model(m, layers; temperature = (i, k) -> T0[node(i, k)+1], velocity = (i, k) -> (V0[2node(i, k)+1], V0[2node(i, k)+2]), location, initial_strain, velocity_mask)

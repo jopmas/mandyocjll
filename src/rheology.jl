@@ -161,13 +161,12 @@ const MELT_TIE_DEPTH = 0.01              # (m)
 shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && x < x0)
 
 function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing)
-    dx, dz = element_size_x(m), element_size_z(m); e = m.boundary_offset
+    e = m.boundary_offset
     shallowest_x, shallowest_z = 0.0, -m.domain_depth           # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
     for p in eachindex(layer)
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
-        i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
-        rx = x / dx - i; rz = (z + m.domain_depth) / dz - k
+        (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z); dx, dz = element_dx(m, i), element_dz(m, k)
         j = image(i, V, 2); q = image(i, T, 1)
         Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
         Pp = linear_interpolation(rx, rz, Pn[q, k], Pn[q+1, k], Pn[q, k+1], Pn[q+1, k+1])
@@ -229,7 +228,6 @@ MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
     L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
-    dx, dz = element_size_x(m), element_size_z(m)
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
         R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view(da_Thermal, a), arrays)
@@ -240,9 +238,8 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
             for p in eachindex(layer)
-                x, z = coor[2p-1], coor[2p] + m.domain_depth
-                i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); k = clamp(trunc(Int, z / dz), 0, m.Nz - 2)
-                rx = clamp(x / dx - i, 0, 1); rz = clamp(z / dz - k, 0, 1); n = layer[p] + 1
+                (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
+                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1
                 h = layers.layer_radiogenic_heat[n]
                 m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
                 for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
@@ -382,7 +379,7 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     dv, dT = create_velocity_mesh(m), create_thermal_mesh(m); da = create_advection_mesh(m, dv)
     n = size(layers.interface_depths, 2)
     function layer_at(x, z, id)
-        i = clamp(trunc(Int, x / element_size_x(m)), 0, m.Nx - 2); rx = x / element_size_x(m) - i
+        i, rx = locate_x(m, x)
         for q in 1:n
             z < layers.interface_depths[i+1, q] * (1 - rx) + layers.interface_depths[i+2, q] * rx && return (q - 1, layers.layer_viscosity_factor[q])
         end
@@ -520,7 +517,7 @@ function time_step(s::Model)
         u = maximum(abs, @view a[1:2:end]; init = 0.0); w = maximum(abs, @view a[2:2:end]; init = 0.0)
     end
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
-    h = u >= w ? element_size_x(s.m) : element_size_z(s.m)
+    h = u >= w ? min_element_dx(s.m) : min_element_dz(s.m)       # refined mesh: the smallest element (conservative)
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 

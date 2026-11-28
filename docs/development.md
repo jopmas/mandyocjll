@@ -22,6 +22,7 @@
 | `bin/image.jl`, `build/` | compiled image (PackageCompiler) |
 | `csrc/` | C shim that fills `cell_dm->ops` for the DMSwarm location (option `shim`) |
 | `tools/zarr2nc.py`, `tools/use_petsc.jl` | zarr to NetCDF; choice of PETSc and MPI |
+| `tools/refined_mesh.py` | nodes of a refined mesh from zones, and a uniform scenario interpolated on them |
 | `docs/apostila/` | handbook (Portuguese): `build_apostila.py` builds the PDF, `scripts/make_figures.py` the figures |
 | `test/` | tests and comparisons with the C++ code |
 | `examples/` | examples of Mandyoc, also as SVG scenarios |
