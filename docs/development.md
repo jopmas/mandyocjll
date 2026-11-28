@@ -16,6 +16,7 @@
 | `src/surface.jl` | surface tracking and surface processes (2D and 3D) |
 | `src/fastscape.jl` | coupling with FastScapeLib (`sp_mode = fastscape`): calls of its Fortran API, on rank 0 |
 | `src/magmatism.jl` | melt extraction and extrusion (the melting is in `src/rheology.jl`) |
+| `src/checkpoint.jl` | checkpoints (`snapshot_interval`) and restart (`-restart`) |
 | `src/output.jl` | zarr writer |
 | `src/main.jl` | `run_scenario`: reads a scenario and runs it |
 | `bin/mandyocjll` | command line, MPI launch, compiled image |

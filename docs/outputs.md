@@ -55,4 +55,5 @@ The run scripts of tapIOca with `code = mandyocjll` call it before the snapshots
 ## Other files
 
 `param.txt` is copied to the output folder (tapIOca reads it there). Nothing else is written: no `time_*.txt`,
-`bc_velocity_*.txt` nor `step_*` files.
+`bc_velocity_*.txt` nor `step_*` files. With `snapshot_interval`, the checkpoints are written to `checkpoint_<step>` folders
+(see [running.md](running.md#checkpoints-and-restart)).

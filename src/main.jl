@@ -50,10 +50,11 @@ function apply_seeds!(layers, seeds, strains, say)
     end
 end
 
-function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[])
+function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
+    restart = nothing)
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
-    rank == 0 && check_output_folder(out)
+    restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
     overrides = h_air === nothing ? (;) : (; air_layer_thickness = h_air)
@@ -108,12 +109,25 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     step_max, time_max = Int(num("step_max", 1e9)), num("time_max", 1e30) * SECONDS_PER_YEAR
     step_print = Int(num("step_print", 10)); initial_print_step = Int(num("initial_print_step", 0))
     initial_print_max_time = num("initial_print_max_time", 1e6) * SECONDS_PER_YEAR
+    # checkpoints (checkpoint.jl): every snapshot_interval years (0: none), the last snapshot_files kept
+    snapshot_interval, snapshot_files = num("snapshot_interval", 0.0), Int(num("snapshot_files", 2))
     start = MPI.Wtime()
-    warned_above_top = false
-    initial_velocity!(s)
-    say(@sprintf("step 0: %d nonlinear iterations, %.1f s", s.nonlinear_iterations, MPI.Wtime() - start))
-    write_output!(w, s, 0; surface)
-    for step in 1:step_max
+    state = RunState(velocity_changes_left = length(velocity_changes), velocity_files_left = length(velocity_files))
+    if restart === nothing
+        initial_velocity!(s)
+        say(@sprintf("step 0: %d nonlinear iterations, %.1f s", s.nonlinear_iterations, MPI.Wtime() - start))
+        write_output!(w, s, 0; surface)
+        state.next_snapshot_time = snapshot_interval > 0 ? snapshot_interval : Inf
+    else
+        state = read_checkpoint!(checkpoint_folder(restart, out), s, surface, extraction, w, say)
+        while length(velocity_changes) > state.velocity_changes_left; popfirst!(velocity_changes); end
+        while length(velocity_files) > state.velocity_files_left; popfirst!(velocity_files); end
+        velocity_file = state.velocity_file
+        # snapshot_interval of param.txt (it may have changed) from the time of the checkpoint on
+        state.next_snapshot_time = snapshot_interval > 0 ? (floor(s.time / SECONDS_PER_YEAR / snapshot_interval) + 1) * snapshot_interval : Inf
+    end
+    warned_above_top = state.warned_above_top
+    for step in state.first_step:step_max
         s.time + s.time_step_seconds <= time_max || break
         dt = s.time_step_seconds
         # as in the C++ code, the time compared is that of the end of the step, and one change is applied per step
@@ -152,6 +166,13 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         n = MPI.Allreduce(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), +, comm)
         say(@sprintf("step %d: t = %.4g yr, dt = %.4g yr, %d nonlinear iterations, %d particles (+%d -%d)", step, s.time / SECONDS_PER_YEAR,
             dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed))
+        if s.time / SECONDS_PER_YEAR >= state.next_snapshot_time
+            state.velocity_changes_left, state.velocity_files_left = length(velocity_changes), length(velocity_files)
+            state.velocity_file, state.warned_above_top = velocity_file, warned_above_top
+            while state.next_snapshot_time <= s.time / SECONDS_PER_YEAR; state.next_snapshot_time += snapshot_interval; end
+            seconds = write_checkpoint(out, step, s, surface, extraction, w, state; keep = snapshot_files)
+            say(@sprintf("checkpoint of step %d written (%.1f s)", step, seconds))
+        end
     end
     say(@sprintf("done: %.1f s, %.2f s of them writing the outputs (%d times)", MPI.Wtime() - start, w.seconds, length(w.times)))
     PETSc.finalize(P)

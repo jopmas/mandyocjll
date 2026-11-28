@@ -9,6 +9,7 @@ zarr_type(::Type{Float32}) = "<f4"
 zarr_type(::Type{Float64}) = "<f8"
 zarr_type(::Type{Int8}) = "|i1"
 zarr_type(::Type{Int32}) = "<i4"
+zarr_type(::Type{Int64}) = "<i8"
 json(x::AbstractString) = "\"" * replace(x, "\\" => "\\\\", "\"" => "\\\"") * "\""
 json(x::Real) = string(x)
 json(x::Nothing) = "null"

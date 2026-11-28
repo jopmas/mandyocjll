@@ -118,3 +118,15 @@ Besides `test_surface.jl`, full runs:
   previous commit within the differences between two runs of the same code (1e-13 in Phi, 1e-10 relative in the
   velocity; MUMPS).
 
+
+## Restart
+
+A run of 20 steps with checkpoints every 20 kyr, restarted from the checkpoint of step 10 after the outputs written
+after it were deleted, against the run without the restart (all the zarr stores at all the output steps):
+
+| Case | Restart | Result |
+|---|---|---|
+| 2D rift (121 × 41) with magmatism, extraction, `theunissen_sedimentation`, lithology and trajectories, 2 ranks | 2 ranks | the same step lines in `FD.out`; temperature, density, pressure, surface and lithology identical; Phi 2e-14, velocity 2e-20 m/s: the differences between two runs without restart (MUMPS) |
+| the same | 3 ranks | Phi 3e-8, temperature 1e-3 °C: smaller than between the runs without restart with 2 and 3 ranks (Phi 5e-7, temperature 5e-3 °C) |
+| 2D rift (161 × 31) with `sp_mode = fastscape` (marine), 2 ranks | 2 ranks | surface identical (FastScape restored), the rest within the differences between two runs |
+| 3D van Keken (41 × 3 × 41), periodic, RK4, lithology and trajectories, 4 ranks | 4 and 2 ranks | the same differences as between two runs without restart (density 0.23 kg/m3): the 3D runs are not exactly repeatable (order of the particles after the migration) |
