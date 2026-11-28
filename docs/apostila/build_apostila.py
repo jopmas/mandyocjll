@@ -1,4 +1,6 @@
 """Builds apostila_mandyocjll.pdf from apostila_mandyocjll.md with xelatex:  python3 docs/apostila/build_apostila.py
+Another document: python3 docs/apostila/build_apostila.py path/to/file.md  (writes path/to/file.pdf; figures are
+relative to its folder).
 
 Markdown accepted: front matter (title, subtitle, author, date), # ## ### headings (numbered), paragraphs, **bold**,
 *italic*, `code`, $math$, $$ display math $$ (on lines of their own), [text](url), lists (- and 1.), tables (|),
@@ -6,12 +8,13 @@ Markdown accepted: front matter (title, subtitle, author, date), # ## ### headin
 """
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).parent
-src = HERE / "apostila_mandyocjll.md"
+src = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).parent / "apostila_mandyocjll.md"
+HERE = src.parent
 _, head, body = src.read_text().split("---\n", 2)
 meta = dict(re.findall(r'(?m)^(\w+): "?(.*?)"?$', head))
 SPECIAL = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "_": r"\_", "%": r"\%", "&": r"\&",
@@ -147,7 +150,7 @@ with tempfile.TemporaryDirectory() as d:
     for line in r.stdout.splitlines():
         if line.startswith("!") or "Missing character" in line:
             print(line)
-    shutil.copy(Path(d, "a.pdf"), HERE / "apostila_mandyocjll.pdf")
+    shutil.copy(Path(d, "a.pdf"), src.with_suffix(".pdf"))
     if "-tex" in __import__("sys").argv:
-        shutil.copy(Path(d, "a.tex"), HERE / "apostila_mandyocjll.tex")
+        shutil.copy(Path(d, "a.tex"), src.with_suffix(".tex"))
 print("ok")

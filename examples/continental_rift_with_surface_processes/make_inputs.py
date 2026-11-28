@@ -386,7 +386,7 @@ climate_change_from_ascii           = True         # default is False [True/Fals
 print_step_files                    = True          # default is True [True/False]
 checkered                           = False         # Print one element in the print_step_files (default is False [True/False])
 
-sp_mode                             = 5             # default is 1 [0/1/2]
+sp_mode                             = diffusion     # 5 in the notebook of Mandyoc (old numbering); diffusion, as in the SVG of examples_svg
 
 geoq                                = on            # ok
 geoq_fac                            = 100.0           # ok
@@ -458,3 +458,8 @@ plt.xlabel("km")
 plt.ylabel("Erosion rate (m/year)")
 
 np.savetxt("precipitation.txt",prec,fmt="%.8f")
+
+# sediment_layers.txt (read by Mandyoc and mandyocjll whenever sp_surface_processes = True; not in the notebook of
+# Mandyoc): no change in time, the air below the surface becomes the upper crust (layer 5)
+with open("sediment_layers.txt", "w") as f:
+    f.write("0\n5\n")
