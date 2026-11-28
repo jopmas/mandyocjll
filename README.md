@@ -85,8 +85,8 @@ Each test prints `RESULT OK` or `RESULT FAIL`; the full list is in [docs/validat
 
 ## Not ported yet
 
-Restart, `T_initial` other than 0 and 1, and in 3D (as in the C++ code)
-magmatism and the periodic boundary; in 3D the surface processes are only `diffusion` and `fastscape`.
+Restart and `T_initial` other than 0 and 1. The 3D model has, unlike the 3D C++ code, RK4, magmatism, the
+periodic boundary, the surface tracking and processes and the lithology and trajectory outputs.
 
 ## License
 

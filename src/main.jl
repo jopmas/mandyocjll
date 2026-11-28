@@ -4,12 +4,6 @@ using Printf
 # options that change the result and have not been ported yet: stop instead of ignoring them
 function check_unsupported(d)
     on(k) = lowercase(get(d, k, "false")) in ("true", "on")
-    bad = String[]
-    if parse(Int, get(d, "dimensions", "2")) == 3     # options the 3D C++ code does not have either
-        on("magmatism") && push!(bad, "magmatism in 3D")
-        on("periodic_boundary") && push!(bad, "periodic_boundary in 3D")
-    end
-    isempty(bad) || error("options of param.txt not ported yet: " * join(bad, ", "))
     # as in the C++ code, where "variable" (its default) is no longer available and stops the run
     get(d, "viscosity_per_element", "variable") == "constant" ||
         error("use viscosity_per_element = constant (variable, the default of Mandyoc, is no longer available)")
@@ -81,8 +75,9 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
     T_initial = Int(num("T_initial", 0))
-    three && !on("temperature_from_ascii") && error("in 3D, use temperature_from_ascii = True")
-    T0 = on("temperature_from_ascii") ? read_ascii_field(joinpath(dir, "input_temperature_0.txt")) : [initial_temperature(m, T_initial, i, k) for k in 0:m.Nz-1 for i in 0:m.Nx-1]
+    T0 = on("temperature_from_ascii") ? read_ascii_field(joinpath(dir, "input_temperature_0.txt")) :
+        three ? [initial_temperature(m, T_initial, i, j, k) for k in 0:m.Nz-1 for j in 0:m.Ny-1 for i in 0:m.Nx-1] :
+        [initial_temperature(m, T_initial, i, k) for k in 0:m.Nz-1 for i in 0:m.Nx-1]
     mask = on("bcv_extern") ? read_ascii_field(joinpath(dir, "bcv_0.txt")) : nothing       # 1 = free, 0 = fixed
     # nodal fields of the ascii files: x first, then y (3D), then z
     node(i, k) = k * m.Nx + i; node(i, j, k) = (k * m.Ny + j) * m.Nx + i
@@ -98,10 +93,6 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     s = three ? Model3D(m, layers; temperature = (i, j, k) -> T0[node(i, j, k)+1], velocity = (i, j, k) -> Tuple(V0[3node(i, j, k)+c] for c in 1:3),
             velocity_mask, initial_strain = (x, y, z, l) -> random_strain * (unit_random(m.random_seed, hash((x, y, z)), 3) + 0.5)) :
         Model(m, layers; temperature = (i, k) -> T0[node(i, k)+1], velocity = (i, k) -> (V0[2node(i, k)+1], V0[2node(i, k)+2]), location, initial_strain, velocity_mask)
-    if three && (on("export_lithology") || on("print_step_files"))
-        say("warning: export_lithology and print_step_files are not available in 3D (ignored)")
-        d["export_lithology"] = d["print_step_files"] = "False"
-    end
     surface = Surface(d, m, layers, dir)
     surface === nothing || say("surface: " * join(size(surface.z), " x ") * " points" * (surface.processes ? ", sp_mode = $(surface.mode)" : ""))
     extraction = m.use_magmatism && m.use_melt_extraction && surface !== nothing ? MeltExtraction() : nothing

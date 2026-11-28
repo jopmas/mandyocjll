@@ -33,6 +33,9 @@ function create_particle_swarm3d(m::ModelParameters, da_Veloc; init)
     for (name, type) in SWARM_FIELDS
         LibPETSc.DMSwarmRegisterPetscDatatypeField(P, swarm, name, PInt(1), type)
     end
+    for name in melt_field_names(m)
+        LibPETSc.DMSwarmRegisterPetscDatatypeField(P, swarm, name, PInt(1), LibPETSc.PETSC_DOUBLE)
+    end
     LibPETSc.DMSwarmFinalizeFieldRegister(P, swarm)
     dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
     nx, ny, nz = m.particles_per_element_x, m.particles_per_element_y, m.particles_per_element_z
@@ -57,14 +60,26 @@ function create_particle_swarm3d(m::ModelParameters, da_Veloc; init)
             layer[p], viscosity_factor[p] = init(x, y, z, id)
         end
     end end end end end
+    for (name, value) in zip(melt_field_names(m), (1.0, 0.0, 0.0))
+        with_field(a -> (a .= value; nothing), swarm, name, Float64)
+    end
     LibPETSc.DMSwarmMigrate(P, swarm, LibPETSc.PETSC_TRUE)
     return swarm, cell_dm
 end
 
 # ---- RK4 in 3D -----------------------------------------------------------------------------
-"Velocity at (x, y, z), kept inside the domain as the particles (locate3); V from local_view3 of da_advection."
+"""
+Velocity at (x, y, z), kept inside the domain as the particles (locate3); V from local_view3 of da_advection. With
+periodic_boundary, x is wrapped and the element is read from its periodic image when the rank has it only as a
+ghost (as interpolate_velocity in 2D).
+"""
 function interpolate_velocity3(m, V, x, y, z)
+    m.periodic_boundary && (x = mod(x, m.Lx))
     i, j, k, rx, ry, rz, _ = locate3(m, x, y, z)
+    if m.periodic_boundary
+        i < firstindex(V, 2) && (i += m.Nx)
+        i + 1 > lastindex(V, 2) && (i -= m.Nx)
+    end
     w8 = trilinear_weights(rx, ry, rz); nodes = element_nodes3(i, j, k)
     return ntuple(c -> sum(w8[q] * V[c, nodes[q]...] for q in 1:8), 3)
 end
@@ -80,7 +95,8 @@ end
 """
 Mean velocity of the step by the fourth-order Runge-Kutta in 3D (x_n+1 = x_n + dt*v), with the velocity varying
 linearly in time from V0 (t_n) to V1 (t_n+1). A stage outside the domain is stopped at the boundary (locate3); V0 and
-V1 need the ghosts of da_advection (stencil 2) for the stages in the neighbor element.
+V1 need the ghosts of da_advection (stencil 2) for the stages in the neighbor element. With periodic_boundary, the
+stages are wrapped in x (interpolate_velocity3).
 """
 function runge_kutta_4_velocity3(m, V0, V1, x, y, z, dt)
     A = velocity_in_time3(m, V0, V1, x, y, z, 0.0)
@@ -90,7 +106,10 @@ function runge_kutta_4_velocity3(m, V0, V1, x, y, z, dt)
     return (A .+ 2 .* B .+ 2 .* C .+ D) ./ 6
 end
 
-# ---- moveSwarm in 3D: T, P, strain, viscosity and (Euler or RK4) position -------------
+# ---- moveSwarm in 3D: T, P, strain, viscosity, melt and (Euler or RK4) position -------
+"Shallower melting particle in 3D: as `shallower` in 2D, ties won by the smallest x, then the smallest y."
+shallower3(x, y, z, x0, y0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && (x < x0 || (x == x0 && y < y0)))
+
 """
 As update_particles! in 2D: Euler with `local_velocity`, or RK4 with `runge_kutta_4 = (V0, V1)`, the local velocities
 at the start and at the end of the step; all from `da_advection`.
@@ -99,6 +118,7 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
     dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
     e_b = m.boundary_offset
+    shallowest = Ref((0.0, 0.0, -m.domain_depth))                   # x_magma_high, y, z_magma_high
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view3(da_advection, v, 3), local_view3(da_Thermal, t), local_view3(da_Thermal, pr)
@@ -108,6 +128,7 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
         with_field(swarm, "geoq_fac", Float64) do viscosity
         with_field(swarm, "strain_fac", Float64) do strain
         with_field(swarm, "strain_rate_fac", Float64) do strain_rate
+        with_melt_fields(m, swarm) do melt
             for p in eachindex(layer)
                 i, j, k, rx, ry, rz, z = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
                 w8 = trilinear_weights(rx, ry, rz); nodes = element_nodes3(i, j, k)
@@ -127,13 +148,15 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
                 mean = (e[1] + e[2] + e[3]) / 3
                 e2 = sqrt(((e[1] - mean)^2 + (e[2] - mean)^2 + (e[3] - mean)^2 + (e[4]^2 + e[5]^2 + e[6]^2) / 2) / 2)
                 if move && stages === nothing
-                    coor[3p-2] += dt * sum(w8[q] * V[1, nodes[q]...] for q in 1:8)
+                    xn = coor[3p-2] + dt * sum(w8[q] * V[1, nodes[q]...] for q in 1:8)
+                    coor[3p-2] = m.periodic_boundary ? mod(xn, m.Lx) : xn
                     coor[3p-1] += dt * sum(w8[q] * V[2, nodes[q]...] for q in 1:8)
                     coor[3p] += dt * sum(w8[q] * V[3, nodes[q]...] for q in 1:8)
                 elseif move        # RK4 from the position at t_n (inside the domain); T, P and strain rate stay there
                     x0 = clamp(coor[3p-2], e_b, m.Lx - e_b); y0 = clamp(coor[3p-1], e_b, m.Ly - e_b)
                     u = runge_kutta_4_velocity3(m, stages..., x0, y0, z, dt)
-                    coor[3p-2] += dt * u[1]; coor[3p-1] += dt * u[2]; coor[3p] += dt * u[3]
+                    xn = coor[3p-2] + dt * u[1]
+                    coor[3p-2] = m.periodic_boundary ? mod(xn, m.Lx) : xn; coor[3p-1] += dt * u[2]; coor[3p] += dt * u[3]
                 end
                 strain[p] += dt * e2
                 strain_rate[p] = e2
@@ -143,25 +166,32 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
                     strain[p] = max(s, 0.0)
                 end
                 viscosity[p] = particle_viscosity(m, range, layers, layer[p] + 1, Tp, Pp, z, e2, strain[p])
+                if melt !== nothing                 # as in 2D, at the position before the move (kept inside)
+                    dphi = melt_particle!(m, melt, p, Tp, Pp)
+                    xc, yc = (i + rx) * dx, (j + ry) * dy
+                    dphi > 0 && shallower3(xc, yc, z, shallowest[]...) && (shallowest[] = (xc, yc, z))
+                    viscosity[p] *= melt_viscosity_factor(melt[2][p])
+                end
             end
-        end end end end end
+        end end end end end end
     end
     move && LibPETSc.DMSwarmMigrate(P, swarm, LibPETSc.PETSC_TRUE)
-    return (0.0, -m.domain_depth)
+    return shallowest[]
 end
 
 # ---- Swarm2Mesh_3d ----------------------------------------------------------------------
 function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
-    L = ntuple(_ -> lv(), 8)             # rho, H, strain rate, weight | viscosity, kappa, count | strain
+    L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
-        R, H, S, W, Vi, Ka, N, E = map(a -> local_view3(da_Thermal, a), arrays)
+        R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view3(da_Thermal, a), arrays)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
         with_field(swarm, "strain_rate_fac", Float64) do rate
         with_field(swarm, "strain_fac", Float64) do strain
+        with_melt_fields(m, swarm) do melt
             for p in eachindex(layer)
                 i, j, k, rx, ry, rz, _ = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
                 n = layer[p] + 1
@@ -170,19 +200,23 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
                 for (w, node) in zip(trilinear_weights(rx, ry, rz), element_nodes3(i, j, k))
                     R[node...] += w * layers.layer_density[n]; H[node...] += w * h; S[node...] += w * rate[p]
                     E[node...] += w * strain[p]; W[node...] += w
+                    melt === nothing || (XD[node...] += w * melt[1][p]; PH[node...] += w * melt[2][p]; DP[node...] += w * melt[3][p])
                 end
                 kap = layers.layer_thermal_conductivity[n]
                 Vi[i, j, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, j, k] += harmonic ? 1 / kap : kap; N[i, j, k] += 1
             end
-        end end end end end
+        end end end end end end
     end
     g = LibPETSc.DMCreateGlobalVector(P, da_Thermal); d = LibPETSc.DMCreateGlobalVector(P, da_Thermal)
     for (num, den, out, inv) in ((L[1], L[4], f.density_field, false), (L[2], L[4], f.radiogenic_heat_field, false),
         (L[3], L[4], f.strain_rate_field, false), (L[8], L[4], f.strain_field, false), (L[5], L[7], f.viscosity_factor, harmonic),
-        (L[6], L[7], f.thermal_diffusivity_field, harmonic))
+        (L[6], L[7], f.thermal_diffusivity_field, harmonic),
+        (m.use_magmatism ? ((L[9], L[4], f.depletion_field, false), (L[10], L[4], f.melt_fraction_field, false), (L[11], L[4], f.melt_increment_field, false)) : ())...)
         for (a, b) in ((num, g), (den, d))
             LibPETSc.VecZeroEntries(P, b); LibPETSc.DMLocalToGlobal(P, da_Thermal, a, LibPETSc.ADD_VALUES, b)
         end
+        element_field = out === f.viscosity_factor || out === f.thermal_diffusivity_field
+        m.periodic_boundary && !element_field && (sum_periodic3!(m, da_Thermal, g); sum_periodic3!(m, da_Thermal, d))
         PETSc.with_local_array!(out, g, d) do o, a, b
             for n in eachindex(o)        # no particles: keep the previous value
                 b[n] > 0 && (o[n] = inv ? b[n] / a[n] : a[n] / b[n])
@@ -190,6 +224,24 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
         end
     end
     foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
+end
+
+"""
+periodic_boundary in 3D, as sum_periodic! in 2D: nodes 0 and Nx-1 are the same point, so both get the sum of the
+two (the image of each, Nx and -1, is a ghost of the periodic mesh). Element fields are not added.
+"""
+function sum_periodic3!(m, da, g)
+    l = LibPETSc.DMCreateLocalVector(P, da)
+    global_to_local(da, g, l)
+    sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, da))
+    PETSc.with_local_array!(g, l; write = (true, false)) do ga, la
+        G = owned_view3(da, ga); A = local_view3(da, la)
+        for k in sz:sz+mz-1, j in sy:sy+my-1
+            sx == 0 && (G[0, j, k] = A[0, j, k] + A[-1, j, k])
+            sx + mx == m.Nx && (G[m.Nx-1, j, k] = A[m.Nx-1, j, k] + A[m.Nx, j, k])
+        end
+    end
+    LibPETSc.VecDestroy(P, l)
 end
 
 """
@@ -299,7 +351,8 @@ function add_remove_particles3!(m, swarm, step)
         end
     end
     properties = [(name, T, with_field(a -> a[sources], swarm, name, T)) for (name, T) in
-        (("layer", PInt), ("geoq_fac", Float64), ("strain_fac", Float64), ("strain_rate_fac", Float64))]
+        (("layer", PInt), ("geoq_fac", Float64), ("strain_fac", Float64), ("strain_rate_fac", Float64),
+        ((name, Float64) for name in melt_field_names(m))...)]
     for p in sort(to_remove; rev = true)
         LibPETSc.DMSwarmRemovePointAtIndex(P, swarm, PInt(p - 1))
     end
@@ -355,7 +408,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
+        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, 0.0, -m.domain_depth))
 end
 
 "Time step in 3D: 10% of the time to cross the element along the component of the largest velocity (Calc_dt_calor)."

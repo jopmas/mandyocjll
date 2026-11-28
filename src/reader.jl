@@ -97,6 +97,16 @@ function initial_temperature(m::ModelParameters, T_initial, i, k)
     return clamp(d * (m.Nz - 1 - k) / (m.Nz - 1) + 100cos(i * 3.14159 / (m.Nx - 1)), 0.0, d)
 end
 
+"The same in 3D (DM1_3d.cpp): T_initial = 1 also varies in y, as cos(pi j/(Ny - 1)) cos(pi i/(Nx - 1))."
+function initial_temperature(m::ModelParameters, T_initial, i, j, k)
+    T_initial in (0, 1) || error("T_initial = $T_initial has not been ported: use temperature_from_ascii = True")
+    d = m.temperature_difference
+    k == m.Nz - 1 && return 0.0
+    k == 0 && return d
+    wave = T_initial == 0 ? 100cos(i * 3.14159 / (m.Nx - 1)) : 100cos(j * 3.14159 / (m.Ny - 1)) * cos(i * 3.14159 / (m.Nx - 1))
+    return clamp(d * (m.Nz - 1 - k) / (m.Nz - 1) + wave, 0.0, d)
+end
+
 "multi_veloc.txt: number of changes, then the time (Myr) of each one."
 function read_multi_velocity(file)
     isfile(file) || error("multi_veloc.txt not found (multi_velocity = True)")

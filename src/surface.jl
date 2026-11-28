@@ -11,7 +11,6 @@
 # of a point is the height at the position that the velocity brings to the point, plus the vertical displacement.
 
 const SP_MODES = ("none", "diffusion", "sedimentation_only", "sedimentation_rate_limited", "theunissen_sedimentation", "fastscape")
-const SP_MODES_3D = ("none", "diffusion", "fastscape")
 
 mutable struct Surface{A <: AbstractArray{Float64}}
     x::Vector{Float64}                   # dms_s coordinates (2D); regular points in x (3D)
@@ -63,7 +62,6 @@ function Surface(d::Dict{String, String}, m::ModelParameters, layers::LayerPrope
     end
     tracking || return nothing
     three = m.dimensions == 3
-    three && !(mode in SP_MODES_3D) && error("sp_mode = $mode is not available in 3D; use one of " * join(SP_MODES_3D, ", "))
     ppe = Int(num("surface_particles_per_element", 2))
     dx, e, top = element_size_x(m), m.boundary_offset, layers.interface_depths[:, end]
     x, y, z = Float64[], Float64[], Float64[]
@@ -186,7 +184,7 @@ function surface_processes!(sf::Surface, m, dt)
     if sf.mode == "fastscape"
         fastscape_step!(sf.fastscape, sf.z, dt, adjusted_mean_elevation(sf))
     elseif sf isa Surface3D
-        sf.mode == "diffusion" && diffuse_surface3!(sf, dt)
+        surface_processes3!(sf, m, dt)
     elseif sf.mode == "diffusion"
         dxs = m.Lx / (n - 1)
         sp_dt = dxs * dxs / sf.diffusivity / 4.0
@@ -210,10 +208,11 @@ function surface_processes!(sf::Surface, m, dt)
 end
 
 "Fixed volume per step deposited from each margin, with a continental slope (sp_evaluate_surface_processes_2d_sedimentation_rate_limited)."
-function rate_limited_sedimentation!(sf::Surface2D, m, dt)
-    x, z, slope = sf.x, sf.z, sf.continental_slope
-    hsl = adjusted_mean_elevation(sf)
-    volume = sf.sedimentation_rate * dt / SECONDS_PER_YEAR        # m2
+rate_limited_sedimentation!(sf::Surface2D, m, dt) =
+    rate_limited_profile!(sf.x, sf.z, adjusted_mean_elevation(sf), sf.continental_slope, sf.sedimentation_rate * dt / SECONDS_PER_YEAR, m.Lx)
+
+"The same on a profile (x, z) with the sea level hsl and the volume (m2) of the step; also used per row in 3D."
+function rate_limited_profile!(x, z, hsl, slope, volume, Lx)
     dxs = x[2] - x[1]
     level(xj, brk, left) = left ? (xj < brk ? hsl : hsl - slope * (xj - brk)) : (xj > brk ? hsl : hsl + slope * (xj - brk))
     function fill_volume(brk, left)
@@ -225,8 +224,8 @@ function rate_limited_sedimentation!(sf::Surface2D, m, dt)
         return v
     end
     for left in (true, false)
-        brk = left ? 0.0 : m.Lx
-        while left ? brk < m.Lx : brk > 0
+        brk = left ? 0.0 : Lx
+        while left ? brk < Lx : brk > 0
             fill_volume(brk, left) >= volume && break
             brk += left ? dxs : -dxs
         end
@@ -238,12 +237,13 @@ function rate_limited_sedimentation!(sf::Surface2D, m, dt)
 end
 
 "Progradation from both margins (Theunissen et al., 2019; sp_evaluate_surface_processes_2d_theunissen)."
-function theunissen_sedimentation!(sf::Surface2D, dt)
-    x, z = sf.x, sf.z
+theunissen_sedimentation!(sf::Surface2D, dt) =
+    theunissen_profile!(sf.x, sf.z, adjusted_mean_elevation(sf), sf.sedimentation_rate * (dt / SECONDS_PER_YEAR))
+
+"The same on a profile (x, z) with the sea level hsl and the volume (m2) of the step; also used per row in 3D."
+function theunissen_profile!(x, z, hsl, total)
     Ld = 35000.0                         # (m) fixed in the C++ code
-    hsl = adjusted_mean_elevation(sf)
     dxs = x[2] - x[1]; factor = dxs / Ld
-    total = sf.sedimentation_rate * (dt / SECONDS_PER_YEAR)        # m2
     for nodes in (eachindex(z), reverse(eachindex(z)))
         flux = total
         for j in nodes
@@ -333,7 +333,7 @@ followed by its resampling.
 """
 function advect_surface!(sf::Surface3D, m, da_advection, local_velocity, dt)
     X = vec([x for x in sf.x, _ in sf.y]); Y = vec([y for _ in sf.x, y in sf.y])
-    keep(x, y) = (clamp(x, 0.0, m.Lx), clamp(y, 0.0, m.Ly))
+    keep(x, y) = (m.periodic_boundary ? mod(x, m.Lx) : clamp(x, 0.0, m.Lx), clamp(y, 0.0, m.Ly))
     x0, y0 = X, Y; z0 = vec(copy(sf.z))
     for _ in 1:2
         v = velocity_at_points3(m, da_advection, local_velocity, x0, y0, z0)
@@ -350,6 +350,29 @@ advect_surface_runge_kutta_4!(sf::Surface2D, s, dt) = advect_surface!(sf, s.m, s
     runge_kutta_4 = runge_kutta_4_velocities!(s))
 advect_surface_runge_kutta_4!(sf::Surface3D, s, dt) = (global_to_local(s.da_advection, s.velocity_advection,
     s.local_velocity_advection); advect_surface!(sf, s.m, s.da_advection, s.local_velocity_advection, dt))
+
+"""
+Surface processes in 3D. The sedimentation modes are those of 2D applied to each row in x (each profile y =
+constant), with the sea level of the whole surface (adjusted_mean_elevation): sedimentation_rate (m2/yr) is then
+the volume per unit length in y, as in a 2D model.
+"""
+function surface_processes3!(sf::Surface3D, m, dt)
+    z = sf.z
+    if sf.mode == "diffusion"
+        diffuse_surface3!(sf, dt)
+    elseif sf.mode == "sedimentation_only"
+        hsl = adjusted_mean_elevation(sf)
+        z .= max.(z, hsl)
+    elseif sf.mode == "sedimentation_rate_limited"
+        hsl = adjusted_mean_elevation(sf)
+        for j in axes(z, 2)
+            rate_limited_profile!(sf.x, view(z, :, j), hsl, sf.continental_slope, sf.sedimentation_rate * dt / SECONDS_PER_YEAR, m.Lx)
+        end
+    elseif sf.mode == "theunissen_sedimentation"
+        hsl = adjusted_mean_elevation(sf)
+        for j in axes(z, 2); theunissen_profile!(sf.x, view(z, :, j), hsl, sf.sedimentation_rate * (dt / SECONDS_PER_YEAR)); end
+    end
+end
 
 "Diffusion of the surface (sp_d_c, m2/s): explicit, with the edges kept at the height of their neighbors, as in 2D."
 function diffuse_surface3!(sf::Surface3D, dt)

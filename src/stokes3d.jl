@@ -64,8 +64,10 @@ C++ code, `back` is y = 0 and `front` is y = Ly for the velocity (the opposite o
 function default_velocity_mask3(m)
     return function (i, j, k)
         u = v = w = false
-        i == 0 && (u |= m.velocity_bc_left_normal; m.velocity_bc_left_tangential && (v = w = true))
-        i == m.Nx - 1 && (u |= m.velocity_bc_right_normal; m.velocity_bc_right_tangential && (v = w = true))
+        if !m.periodic_boundary
+            i == 0 && (u |= m.velocity_bc_left_normal; m.velocity_bc_left_tangential && (v = w = true))
+            i == m.Nx - 1 && (u |= m.velocity_bc_right_normal; m.velocity_bc_right_tangential && (v = w = true))
+        end
         j == 0 && (v |= m.velocity_bc_back_normal; m.velocity_bc_back_tangential && (u = w = true))
         j == m.Ny - 1 && (v |= m.velocity_bc_front_normal; m.velocity_bc_front_tangential && (u = w = true))
         k == 0 && (w |= m.velocity_bc_bottom_normal; m.velocity_bc_bottom_tangential && (u = v = true))
@@ -107,7 +109,7 @@ function assemble_gradient3!(s)
     rows, col = zeros(PInt, 24), zeros(PInt, 1)
     xs, ys, zs = element_ranges3(s.m, s.da_Veloc)
     for ek in zs, ej in ys, ei in xs
-        for (n, (i, j, k)) in enumerate(element_nodes3(ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
+        for (n, (i, j, k)) in enumerate(equation_nodes3(s.m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
         col[1] = row(ei, ej, ek, 0)
         LibPETSc.MatSetValuesLocal(P, G, PInt(24), rows, PInt(1), col, s.element.VCe, LibPETSc.ADD_VALUES)
     end
@@ -140,15 +142,23 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
         l3(a) = local_view3(s.da_Veloc, a, 3); l1(a) = local_view3(s.da_Thermal, a)
         F, PC, V, Pr, C, visc, D, D0 = l3(f), l3(pc), l3(v), l3(p), l3(c), l1(q), l1(d), l1(d0)
         sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Veloc))
-        r, one_value = PInt[0], [0.0]
+        r, r2, one_value = PInt[0], PInt[0], [0.0]
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 0:2
-            r[1] = row(i, j, k, n); one_value[1] = 1.0 - C[n+1, i, j, k]
-            LibPETSc.MatSetValuesLocal(P, A, PInt(1), r, PInt(1), r, one_value, LibPETSc.ADD_VALUES)
+            r[1] = row(i, j, k, n)
+            if periodic_copy(m, i)                                  # V[Nx-1] = V[0]
+                one_value[1] = 1.0; LibPETSc.MatSetValuesLocal(P, A, PInt(1), r, PInt(1), r, one_value, LibPETSc.ADD_VALUES)
+                r2[1] = row(m.Nx, j, k, n); one_value[1] = -1.0
+                LibPETSc.MatSetValuesLocal(P, A, PInt(1), r, PInt(1), r2, one_value, LibPETSc.ADD_VALUES)
+            else
+                one_value[1] = 1.0 - C[n+1, i, j, k]
+                LibPETSc.MatSetValuesLocal(P, A, PInt(1), r, PInt(1), r, one_value, LibPETSc.ADD_VALUES)
+            end
         end
         Ke, values, rows, free, fe, de = zeros(24, 24), zeros(576), zeros(PInt, 24), zeros(Bool, 24), zeros(24), zeros(8)
         xs, ys, zs = element_ranges3(m, s.da_Veloc)
         for ek in zs, ej in ys, ei in xs
-            nodes = element_nodes3(ei, ej, ek)
+            nodes = element_nodes3(ei, ej, ek)                     # values
+            eqs = equation_nodes3(m, ei, ej, ek)                    # equations
             Ke .= visc[ei, ej, ek] .* el.Ke_veloc
             for n in 1:8; de[n] = D[nodes[n]...]; end
             if m.free_surface_stabilization
@@ -156,7 +166,7 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
                 for n in 1:8; Ke[3n, 3n] += x; end
             end
             for n in 1:8, c in 1:3
-                i, j, k = nodes[n]
+                i, j, k = eqs[n]
                 rows[3(n-1)+c] = row(i, j, k, c - 1); free[3(n-1)+c] = C[c, i, j, k] != 0
             end
             for a in 1:24, b in 1:24; values[24(a-1)+b] = free[a] ? Ke[a, b] : 0.0; end
@@ -167,11 +177,15 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
                 for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
             end
             for n in 1:8, c in 1:3
-                free[3(n-1)+c] && (F[c, nodes[n]...] += fe[3(n-1)+c])
+                free[3(n-1)+c] && (F[c, eqs[n]...] += fe[3(n-1)+c])
             end
         end
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 1:3
-            C[n, i, j, k] == 0 && (F[n, i, j, k] = V[n, i, j, k])
+            if periodic_copy(m, i)
+                F[n, i, j, k] = 0.0
+            elseif C[n, i, j, k] == 0
+                F[n, i, j, k] = V[n, i, j, k]
+            end
         end
     end
     finish_matrix(A)

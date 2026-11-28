@@ -99,3 +99,22 @@ Besides `test_surface.jl`, full runs:
   are the same as those of the previous commit (to 1e-22 in the velocity). With the image the nonlinear iterations
   differ (rounding), as before.
 
+## 3D features not in the C++ code
+
+- `test_thermal3d.jl` and `test_stokes3d.jl` also test the periodic boundary: a wave advected once around the domain
+  (order 2, the same errors as the 2D test), the two-layer Couette flow (1e-14) and a free-slip mode periodic in x
+  (order 2), with 1, 3 and 4 ranks.
+- Magmatism: `rifting_sedimentation` from its SVG (121 × 41, solidus lowered to melt from the start, extraction,
+  `theunissen_sedimentation`) against its extrusion in y (121 × 3 × 41), 14 steps: Phi and depletion within 1%,
+  temperature within 7e-4 (relative L2 norm, each row in y). The first extracted volume, per unit length in y, is
+  5.71e9 m2 (5.72e9 m2 in 2D); the run was made with the C++ rule (sum on the nodes), which with 3 nodes in y gave
+  3/2 of it, and the integral (trapezoidal rule) was adopted after it.
+- Periodic boundary: van Keken case 1a (41 × 41, `periodic_boundary = True`) against its extrusion in y, 5 steps:
+  velocity within 2-3% (particles in different positions), the velocity at x = 0 and x = Lx equal to 1e-16, vy 1e-4
+  of vx.
+- `T_initial = 1`, the 3D sedimentation modes, the lithology and the trajectories: a 3D rift (161 × 3 × 31) runs
+  and writes them.
+- The 2D outputs (magmatism, `theunissen_sedimentation`, lithology and trajectories) are the same as those of the
+  previous commit within the differences between two runs of the same code (1e-13 in Phi, 1e-10 relative in the
+  velocity; MUMPS).
+

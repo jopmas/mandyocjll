@@ -29,10 +29,11 @@ Esta apostila explica o modelo físico, os métodos numéricos, a organização 
 | Stokes Q1-P0 com iterações de Uzawa, FSSA, iterações não lineares e rampa de viscosidade | sim | sim |
 | 13 reologias, plasticidade de Drucker-Prager com amolecimento, cicatrização da deformação | sim | sim |
 | Calor radiogênico, adiabático e por cisalhamento; difusividade por camada; fluxo de calor na base | sim | sim |
-| Superfície livre rastreada e processos superficiais (difusão e três modos de sedimentação) | sim | rastreamento e difusão (novos; o C++ não tem) |
+| Superfície livre rastreada e processos superficiais (difusão e três modos de sedimentação) | sim | sim (novo; o C++ não tem) |
 | Erosão e sedimentação com a FastScape (`sp_mode = fastscape`, novo) | sim | sim |
-| Magmatismo: fusão parcial, calor latente, extração e extrusão | sim | não (como no C++) |
-| Fronteira periódica | sim | não (como no C++) |
+| Magmatismo: fusão parcial, calor latente, extração e extrusão | sim | sim (novo; o C++ não tem) |
+| Fronteira periódica | sim | sim (novo; o C++ não tem) |
+| `T_initial` analítico, saídas de litologia e de trajetórias | sim | sim (novo; o C++ não tem) |
 | Velocidades variáveis no tempo (`scale_bcv.txt`, `multi_velocity`) | sim | sim |
 | `nondimensionalization` | sim (em unidades SI) | sim |
 | Saídas zarr, conversão para NetCDF | sim | sim |
@@ -226,7 +227,12 @@ A fusão é calculada em cada atualização das partículas (`melt_particle!`), 
 
 ## Três dimensões
 
-O 3D usa os mesmos métodos com hexaedros trilineares: 27 pontos de Gauss, $K$ de 24 × 24 por elemento, o mesmo Uzawa (a função `uzawa!` é compartilhada) e a advecção de Euler. As partículas são localizadas pela mesma regra, com a biblioteca em C. As saídas têm as dimensões `(time, z, y, x)`. Como no C++, não há magmatismo nem fronteira periódica em 3D; a superfície rastreada em 3D é nova, com os modos `diffusion` e `fastscape`; diferente do C++, o mandyocjll tem em 3D a difusividade por camada, o aquecimento por cisalhamento, o fluxo de calor na base e o FSSA.
+O 3D usa os mesmos métodos com hexaedros trilineares: 27 pontos de Gauss, $K$ de 24 × 24 por elemento, o mesmo Uzawa (a função `uzawa!` é compartilhada) e a advecção de Euler. As partículas são localizadas pela mesma regra, com a biblioteca em C. As saídas têm as dimensões `(time, z, y, x)`. Diferente do C++, o mandyocjll tem em 3D a difusividade por camada, o aquecimento por cisalhamento, o fluxo de calor na base e o FSSA, e também o que o 3D do C++ não tem:
+
+- **Magmatismo**: a fusão das partículas, o calor latente e os campos de fusão são os do 2D. A extração soma o volume novo à superfície como uma gaussiana 2D ($\sigma$ = 10 km) centrada na partícula mais rasa que fundiu. O volume é a integral de $\phi$ na malha (regra do trapézio); o 2D mantém a regra do C++ (soma nos nós vezes a área do elemento).
+- **Fronteira periódica** em x: como no 2D, os nós 0 e Nx-1 são o mesmo ponto. O último elemento em x escreve as suas equações no nó Nx (a imagem do nó 0, `equation_nodes3`), a equação do nó Nx-1 o iguala ao nó 0, os campos nodais das partículas são somados nos dois nós (`sum_periodic3!`), e as partículas e a superfície que cruzam x = 0 ou Lx dão a volta.
+- **Superfície e processos superficiais**: a superfície é uma grade regular em (x, y), transportada por um passo semi-Lagrangiano; os modos de sedimentação do 2D são aplicados a cada linha em x, com um nível do mar único.
+- **`T_initial`** 0 e 1 sem arquivo, e as **saídas** de litologia (malha 2 vezes mais fina em cada direção) e de trajetórias.
 
 ## Adimensionalização
 
@@ -430,7 +436,7 @@ julia --project=. test/mpirun.jl 4 test_surface.jl
 julia --project=. test/mpirun.jl 4 test_particle_control.jl native
 ```
 
-Cada teste imprime `RESULT OK` ou `RESULT FAIL`. Eles verificam, entre outros: a ordem de convergência 2 da difusão e do Stokes, soluções estacionárias exatas nos nós (duas camadas de difusividade diferente, calor radiogênico, escoamento de Couette em duas camadas), o peso efetivo do FSSA, a migração de 243.000 partículas entre processos e o controle de partículas, sempre com 1 e 4 processos. `test_surface.jl` move a superfície 2D e 3D com uma velocidade prescrita e compara com a altura exata (erro de 30 m para um soerguimento de 3 km, vindo da interpolação no espaço, igual em 2D e 3D), e compara o perfil estacionário de um rio da FastScape, com soerguimento uniforme, com a solução discreta exata (erro relativo de 5e-15, na faixa 2D e na grade 3D).
+Cada teste imprime `RESULT OK` ou `RESULT FAIL`. Eles verificam, entre outros: a ordem de convergência 2 da difusão e do Stokes, soluções estacionárias exatas nos nós (duas camadas de difusividade diferente, calor radiogênico, escoamento de Couette em duas camadas), o peso efetivo do FSSA, a migração de 243.000 partículas entre processos e o controle de partículas, sempre com 1 e 4 processos. `test_surface.jl` move a superfície 2D e 3D com uma velocidade prescrita e compara com a altura exata (erro de 30 m para um soerguimento de 3 km, vindo da interpolação no espaço, igual em 2D e 3D), e compara o perfil estacionário de um rio da FastScape, com soerguimento uniforme, com a solução discreta exata (erro relativo de 5e-15, na faixa 2D e na grade 3D). Em 3D, `test_thermal3d.jl` e `test_stokes3d.jl` também testam a fronteira periódica: uma onda transportada uma volta inteira no domínio (ordem 2, com os mesmos erros do teste 2D), o escoamento de Couette em duas camadas (erro de 1e-14) e um modo de deslizamento livre periódico em x (ordem 2), com 1, 3 e 4 processos. O magmatismo e a fronteira periódica do 3D foram comparados com o 2D em cenários extrudados em y: no rift com fusão desde o início, a fração de fusão e a depleção ficam a 1% do 2D e o volume extraído por unidade de comprimento em y é o mesmo (5,71e9 contra 5,72e9 m²); no caso de van Keken periódico, a velocidade fica a 2-3% do 2D (as partículas estão em posições diferentes), com a velocidade em x = 0 e x = Lx igual até 1e-16.
 
 ![Duas camadas de difusividade diferente (exemplo `two_layers_with_variable_conductivity`): temperatura após 50 Myr contra a solução analítica estacionária; erro máximo de 0,87 °C.](figures/fig_two_layers.png)
 
@@ -538,7 +544,6 @@ O C++ deve ser compilado numa cópia temporária, sem alterar os repositórios d
 
 - **RK4**: o Runge-Kutta do C++ não funciona (bugs 1 e 2); será portado quando for corrigido no C++.
 - **Restart** e `T_initial` diferente de 0 e 1 (use `temperature_from_ascii`).
-- **3D**: magmatismo e fronteira periódica, que também não existem no 3D do C++; dos processos superficiais, só há `diffusion` e `fastscape` em 3D.
+- **3D**: uma validação longa de um cenário 3D completo.
 - **FastScape**: $K_f$ e $K_d$ por litologia da superfície (hoje são uniformes) e a estratigrafia da FastScape (`FastScape_Strati`).
-- **Saídas**: litologia e trajetórias de partículas em 3D.
 - **Validação longa**: comparar um cenário completo com fusão natural (por exemplo, os casos `Ho35S1` de `tests_rft`) ao longo de dezenas de Myr, e o caso de referência `continental_rift_with_magmatism` dos testes do Mandyoc.

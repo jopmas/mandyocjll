@@ -29,7 +29,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 
 | Group | Keys |
 |---|---|
-| Mesh | `dimensions` (2, 3), `nx`, `ny` (3D), `nz`, `lx`, `ly` (3D), `lz`, `periodic_boundary` (2D) |
+| Mesh | `dimensions` (2, 3), `nx`, `ny` (3D), `nz`, `lx`, `ly` (3D), `lz`, `periodic_boundary` (periodic in x; in 3D new) |
 | Particles | `particles_per_element`, `particles_perturb_factor`, `random_initial_strain` |
 | Time | `step_max`, `time_max`, `dt_max`, `sub_division_time_step`, `step_print`, `initial_print_step`, `initial_print_max_time` |
 | Stokes solver | `solver` (direct: MUMPS; iterative), `rtol`, `denok`, `Xi_min`, `non_linear_method`, `initial_dynamic_range`, `free_surface_stab`, `theta_FSSA`, `fssa_legacy` |
@@ -82,11 +82,11 @@ becomes air and the air below the new surface becomes the active sediment layer.
 
 ## Not ported yet
 
-These options stop the run (`options of param.txt not ported yet: ...`):
+All the options above work in 2D and in 3D.
 
-- in 3D (`dimensions = 3`), as in the C++ code: `magmatism` and `periodic_boundary`; of the
-  surface processes, only `sp_mode = diffusion` and `fastscape` (the surface tracking in 3D is new).
-  `temperature_from_ascii = True` is required, and `export_lithology` and `print_step_files` are ignored.
+In 3D, these options are new (the 3D C++ code does not have them): `magmatism` (with the extraction to the surface),
+`periodic_boundary`, the surface tracking and all the `sp_mode`, `T_initial` = 0 or 1 without
+`temperature_from_ascii`, `export_lithology` and `print_step_files` (see [numerics.md](numerics.md#3d-features-not-in-the-c-code)).
 
 Ignored on purpose: `binary_output`, `checkered` and `plot_sediment` (outputs are zarr), `external_heat`, `surface_velocity` and
 `multigrid` and `aggradation_rate` (read but not used by the C++ code).

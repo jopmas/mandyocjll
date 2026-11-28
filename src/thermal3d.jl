@@ -5,16 +5,17 @@
 
 # ---- meshes (create_veloc and create_thermal in 3D) ---------------------------------
 function create_mesh3d(m::ModelParameters, dof, width)
-    m.periodic_boundary && error("periodic_boundary is not available in 3D (as in the C++ code)")
     none = LibPETSc.DM_BOUNDARY_NONE
-    da = LibPETSc.DMDACreate3d(P, MPI.COMM_WORLD, none, none, none, LibPETSc.DMDA_STENCIL_BOX,
+    # periodic_boundary (not in the 3D C++ code): periodic in x as in 2D, nodes 0 and Nx-1 are the same point
+    bx = m.periodic_boundary ? LibPETSc.DM_BOUNDARY_PERIODIC : none
+    da = LibPETSc.DMDACreate3d(P, MPI.COMM_WORLD, bx, none, none, LibPETSc.DMDA_STENCIL_BOX,
         PInt.((m.Nx, m.Ny, m.Nz, m.Px, m.Py, m.Pz, dof, width))..., C_NULL, C_NULL, C_NULL)
     LibPETSc.DMSetUp(P, da)
     LibPETSc.DMDASetUniformCoordinates(P, da, 0.0, m.Lx, 0.0, m.Ly, -m.domain_depth, 0.0)
     return da
 end
-create_velocity_mesh3d(m) = create_mesh3d(m, 3, 1)                  # da_Veloc
-create_thermal_mesh3d(m) = create_mesh3d(m, 1, 1)                   # da_Thermal
+create_velocity_mesh3d(m) = create_mesh3d(m, 3, stencil_width(m))  # da_Veloc (stencil 2 if periodic, as in 2D)
+create_thermal_mesh3d(m) = create_mesh3d(m, 1, stencil_width(m))   # da_Thermal
 # Same partition as da_Veloc, with ghosts for the RK4 stages in the neighbor element (as create_advection_mesh).
 function create_advection_mesh3d(m, da_Veloc)
     da = create_mesh3d(m, 3, m.advection_stencil_width)
@@ -57,6 +58,13 @@ end
 # the 8 nodes of an element, x first, then y, then z (ind[0..7] of the C++ code)
 element_nodes3(i, j, k) = ((i, j, k), (i + 1, j, k), (i, j + 1, k), (i + 1, j + 1, k),
     (i, j, k + 1), (i + 1, j, k + 1), (i, j + 1, k + 1), (i + 1, j + 1, k + 1))
+# nodes of the equations: with periodic_boundary, the last element in x uses the node Nx (the image of node 0)
+# instead of Nx-1, whose equation only makes it equal to node 0 (as element_nodes in 2D)
+function equation_nodes3(m, i, j, k)
+    r = m.periodic_boundary && i == m.Nx - 2 ? m.Nx : i + 1
+    return ((i, j, k), (r, j, k), (i, j + 1, k), (r, j + 1, k), (i, j, k + 1), (r, j, k + 1), (i, j + 1, k + 1), (r, j + 1, k + 1))
+end
+periodic_copy(m, i) = m.periodic_boundary && i == m.Nx - 1         # node equal to node 0
 
 # ---- element matrices (montaKeThermal_general_3d) ------------------------------------
 struct ElementMatrices3D
@@ -132,6 +140,7 @@ mutable struct ThermalSolver3D{D, V, M, K}
     local_thermal_diffusivity_field::V
     local_velocity::V
     iterations::Int
+    local_melt_increment_field::V        # local_dPhi (magmatism)
 end
 
 function ThermalSolver3D(m::ModelParameters, da_Thermal, da_Veloc, temperature)
@@ -140,7 +149,7 @@ function ThermalSolver3D(m::ModelParameters, da_Thermal, da_Veloc, temperature)
     LibPETSc.DMSetMatType(P, da_Thermal, "aij")
     mask = fill_field3!(global_vec(), da_Thermal, function (i, j, k)
         fixed = (k == 0 && m.temperature_bc_bottom) || (k == m.Nz - 1 && m.temperature_bc_top) ||
-            (i == 0 && m.temperature_bc_left) || (i == m.Nx - 1 && m.temperature_bc_right) ||
+            (!m.periodic_boundary && ((i == 0 && m.temperature_bc_left) || (i == m.Nx - 1 && m.temperature_bc_right))) ||
             (j == 0 && m.temperature_bc_front) || (j == m.Ny - 1 && m.temperature_bc_back)
         fixed ? 0.0 : 1.0
     end)
@@ -152,7 +161,7 @@ function ThermalSolver3D(m::ModelParameters, da_Thermal, da_Veloc, temperature)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "thermal_")
     s = ThermalSolver3D(m, ElementMatrices3D(m), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
         global_vec(), ksp, bc_values, mask, local_vec(), local_vec(), local_vec(), local_vec(), local_vec(),
-        LibPETSc.DMCreateLocalVector(P, da_Veloc), 0)
+        LibPETSc.DMCreateLocalVector(P, da_Veloc), 0, (v = local_vec(); LibPETSc.VecZeroEntries(P, v); v))
     global_to_local(da_Thermal, mask, s.local_temperature_bc_mask)
     return s
 end
@@ -173,16 +182,24 @@ function assemble_lhs3!(s::ThermalSolver3D, velocity_next, dt)      # AssembleA_
         T, C, kappa = local_view3(s.da_Thermal, t), local_view3(s.da_Thermal, c), local_view3(s.da_Thermal, kf)
         sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Thermal))
         r1 = PInt[0]; one_value = [0.0]
+        r2 = PInt[0]
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1
-            r1[1] = row(i, j, k); one_value[1] = 1.0 - C[i, j, k]
-            LibPETSc.MatSetValuesLocal(P, A, PInt(1), r1, PInt(1), r1, one_value, LibPETSc.ADD_VALUES)
+            r1[1] = row(i, j, k)
+            if periodic_copy(m, i)                                  # T[Nx-1] = T[0]
+                one_value[1] = 1.0; LibPETSc.MatSetValuesLocal(P, A, PInt(1), r1, PInt(1), r1, one_value, LibPETSc.ADD_VALUES)
+                r2[1] = row(m.Nx, j, k); one_value[1] = -1.0
+                LibPETSc.MatSetValuesLocal(P, A, PInt(1), r1, PInt(1), r2, one_value, LibPETSc.ADD_VALUES)
+            else
+                one_value[1] = 1.0 - C[i, j, k]
+                LibPETSc.MatSetValuesLocal(P, A, PInt(1), r1, PInt(1), r1, one_value, LibPETSc.ADD_VALUES)
+            end
         end
         TCe = zeros(8, 8); values = zeros(64); index = zeros(PInt, 8)
         xs, ys, zs = element_ranges3(m, s.da_Thermal)
         for ek in zs, ej in ys, ei in xs
             u, vy, w = mean_velocity3(V, ei, ej, ek)
             advection_diffusion3!(TCe, s.element, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek))
-            nodes = element_nodes3(ei, ej, ek)
+            nodes = equation_nodes3(m, ei, ej, ek)
             for a in 1:8
                 index[a] = row(nodes[a]...)
                 free = C[nodes[a]...] != 0
@@ -203,34 +220,43 @@ function assemble_rhs3!(s::ThermalSolver3D, velocity, dt)           # AssembleF_
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     LibPETSc.VecZeroEntries(P, s.local_thermal_rhs)
     PETSc.with_local_array!(s.local_thermal_rhs, s.local_velocity, s.local_temperature, s.local_temperature_bc_mask,
-        s.local_thermal_diffusivity_field, s.local_radiogenic_heat_field;
-        write = (true, false, false, false, false, false)) do f, v, t, c, kf, h
+        s.local_thermal_diffusivity_field, s.local_radiogenic_heat_field, s.local_melt_increment_field;
+        write = (true, false, false, false, false, false, false)) do f, v, t, c, kf, h, dp
         V = local_view3(s.da_Veloc, v, 3); lv(a) = local_view3(s.da_Thermal, a)
-        F, T, C, kappa, H = lv(f), lv(t), lv(c), lv(kf), lv(h)
+        F, T, C, kappa, H, dPhi = lv(f), lv(t), lv(c), lv(kf), lv(h), lv(dp)
         TCe = zeros(8, 8)
         xs, ys, zs = element_ranges3(m, s.da_Thermal)
         for ek in zs, ej in ys, ei in xs
             u, vy, w = mean_velocity3(V, ei, ej, ek)
             advection_diffusion3!(TCe, e, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek))
-            nodes = element_nodes3(ei, ej, ek)
+            nodes = element_nodes3(ei, ej, ek)                     # values
+            rows = equation_nodes3(m, ei, ej, ek)                   # equations
             heat = 0.0                                              # H_efetivo
             m.use_radiogenic_heating && (heat += sum(H[n...] for n in nodes) / 8)
             if m.use_adiabatic_heating
                 kelvin = sum(T[n...] for n in nodes) / 8 + 273.0
                 heat -= kelvin * m.thermal_expansion_coefficient * m.gravity_acceleration * w
             end
+            if m.use_magmatism                                      # latent heat of the melt of the last update, as in 2D
+                kelvin = sum(T[n...] for n in nodes) / 8 + 273.0
+                heat -= kelvin * m.melting_entropy * (sum(dPhi[n...] for n in nodes) / 8) / dt
+            end
             for a in 1:8
-                C[nodes[a]...] == 0 && continue
+                C[rows[a]...] == 0 && continue
                 x = dt * e.TFe[a] * heat
                 for b in 1:8
                     x += T[nodes[b]...] * (e.TMe[a, b] - one_minus_theta * dt * TCe[a, b])
                 end
-                F[nodes[a]...] += x
+                F[rows[a]...] += x
             end
         end
         sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Thermal))
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1
-            C[i, j, k] == 0 && (F[i, j, k] = T[i, j, k])
+            if periodic_copy(m, i)
+                F[i, j, k] = 0.0
+            elseif C[i, j, k] == 0
+                F[i, j, k] = T[i, j, k]
+            end
         end
     end
     LibPETSc.VecZeroEntries(P, s.thermal_rhs)
@@ -253,8 +279,8 @@ end
 
 function thermal_step!(s::ThermalSolver3D, temperature, velocity, velocity_next,
     radiogenic_heat_field, thermal_diffusivity_field, time_step_seconds; melt_increment_field = nothing)
-    melt_increment_field === nothing || error("magmatism is not available in 3D")
     global_to_local(s.da_Thermal, temperature, s.local_temperature)
+    melt_increment_field === nothing || global_to_local(s.da_Thermal, melt_increment_field, s.local_melt_increment_field)
     global_to_local(s.da_Thermal, radiogenic_heat_field, s.local_radiogenic_heat_field)
     global_to_local(s.da_Thermal, thermal_diffusivity_field, s.local_thermal_diffusivity_field)
     assemble_lhs3!(s, velocity_next, time_step_seconds)

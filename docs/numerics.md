@@ -101,3 +101,27 @@ FastScape keeps its own basement, so it knows where the sediments are (`fastscap
 `fastscape_gsed`). The sides with a fixed base level (`fastscape_boundary`) are not eroded, but they move with the
 tectonics. `test/test_surface.jl` checks the steady river profile with uniform uplift against the exact discrete
 solution, in the 2D strip and on a 3D grid.
+
+## 3D features not in the C++ code
+
+The 3D C++ code has no magmatism, periodic boundary, surface, lithology and trajectory outputs, and only reads the
+initial temperature from a file. In mandyocjll they follow the 2D code:
+
+- **Magmatism**: the melting of the particles (`melt_particle!`, the same function), the latent heat in the heat
+  equation and the melt fields on the mesh are those of 2D. The extraction (`extract_melt!` for `Surface3D`) adds
+  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted
+  (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
+  code keeps the rule of the C++ code (sum of Phi on the nodes times the element area).
+- **Periodic boundary** (in x): as in 2D, nodes 0 and Nx-1 are the same point. The mesh is periodic in x with
+  stencil 2, the last element in x writes its equations on the node Nx (the image of node 0, `equation_nodes3`),
+  the equation of node Nx-1 makes it equal to node 0, the nodal fields of the particles are summed on the two
+  nodes (`sum_periodic3!`), the particles that cross x = 0 or Lx are wrapped (also the RK4 stages, which read the velocity of the periodic image of
+  the element when the rank has it only as a ghost), and so is the surface. With free slip
+  at the top and at the bottom a uniform velocity in x is free, as in 2D: fix the tangential velocity on one face.
+- **Sedimentation modes**: those of 2D applied to each row in x (each profile y = constant), with the sea level of
+  the whole surface (the mean height of its first quarter in x plus `sea_level`); `sedimentation_rate` is the
+  volume per unit length in y.
+- **`T_initial`** 0 and 1, as in the 3D C++ code (DM1_3d.cpp): 1 also varies in y.
+- **Outputs**: the lithology on a mesh 2 times finer (5 in 2D) and the trajectories of the first particle of each
+  element.
+

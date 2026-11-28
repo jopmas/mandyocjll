@@ -93,9 +93,10 @@ python make_inputs.py
 ~/opt/mandyocjll/bin/mandyocjll -n 4 -seed 0,2 -strain_seed 0.0,1.0
 ```
 
-The outputs have the extra dimension `y` (`T.sel(y=30e3, method="nearest")` gives a section). Magmatism and the
-periodic boundary are not available in 3D, as in the C++ code. The surface tracking works in 3D (new), with
-`sp_mode = diffusion` or `fastscape`; `surface.zarr` then has the dimensions `(time, y, x)`.
+The outputs have the extra dimension `y` (`T.sel(y=30e3, method="nearest")` gives a section). The 3D model also has
+what the 3D C++ code does not: magmatism, the periodic boundary, the surface tracking and processes (`surface.zarr`
+then has the dimensions `(time, y, x)`), `T_initial` without `temperature_from_ascii`, and the lithology and
+trajectory outputs.
 
 ## 6. Erosion and sedimentation with FastScape
 
