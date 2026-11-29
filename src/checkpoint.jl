@@ -156,7 +156,7 @@ end
 Restores the model, the surface, the extraction, the writer and the loop state from the checkpoint `dir`
 (the model and the surface were built from the inputs as in a new run). Returns the RunState.
 """
-function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say)
+function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location = :shim)
     comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm); m = s.m
     d = read_param_file(joinpath(dir, "checkpoint.txt")); g(k) = d[k]; gi(k) = parse(Int, g(k)); gf(k) = parse(Float64, g(k))
     (gi("dimensions"), gi("nx"), gi("ny"), gi("nz")) == (m.dimensions, m.Nx, m.Ny, m.Nz) ||
@@ -168,13 +168,35 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say)
         n = dof * m.Nx * m.Nz * (m.dimensions == 3 ? m.Ny : 1)
         fill_from_natural!(m, vec, da, dof, read_checkpoint_array(dir, "fields/$name", Float64, n))
     end
-    # particles: the files are shared among the ranks, then each particle goes to the rank of its element
-    saved = gi("ranks"); mine = rank:np:saved-1
-    counts = [gi("particles_r$r") for r in mine]
-    LibPETSc.DMSwarmSetLocalSizes(P, s.particle_swarm, PInt(sum(counts; init = 0)), PInt(4))
-    for (name, T, c) in particle_checkpoint_fields(m)
-        data = reduce(vcat, (read_checkpoint_array(dir, "particles/r$r/$name", T, c * n) for (r, n) in zip(mine, counts)); init = T[])
-        with_field(a -> (a .= data; nothing), s.particle_swarm, name, T)
+    # particles: with the number of ranks of the checkpoint, each rank reads its own file (the same partition of the
+    # mesh); otherwise each rank reads all the files and keeps the particles of its elements, because the migration
+    # of DMSwarm only reaches the neighbor ranks
+    saved = gi("ranks"); fields = particle_checkpoint_fields(m); d3 = m.dimensions == 3
+    if saved == np
+        n = gi("particles_r$rank")
+        data = [read_checkpoint_array(dir, "particles/r$rank/$name", T, c * n) for (name, T, c) in fields]
+    else
+        xs, zs = d3 ? element_ranges3(m, s.da_Veloc)[[1, 3]] : particle_elements(m, s.da_Veloc, location)
+        ys = d3 ? element_ranges3(m, s.da_Veloc)[2] : 0:0
+        data = [Vector{T}() for (_, T, _) in fields]
+        for r in 0:saved-1
+            n = gi("particles_r$r")
+            n == 0 && continue
+            coor = read_checkpoint_array(dir, "particles/r$r/$PIC_COORDINATES", Float64, (d3 ? 3 : 2) * n)
+            keep = findall(1:n) do p
+                d3 ? (locate_x(m, coor[3p-2])[1] in xs && locate_y(m, coor[3p-1])[1] in ys && locate_z(m, coor[3p])[1] in zs) :
+                    (locate_x(m, coor[2p-1])[1] in xs && locate_z(m, coor[2p])[1] in zs)
+            end
+            for (q, (name, T, c)) in enumerate(fields)
+                a = q == 1 ? coor : read_checkpoint_array(dir, "particles/r$r/$name", T, c * n)
+                append!(data[q], c == 1 ? a[keep] : vec(reshape(a, c, n)[:, keep]))
+            end
+        end
+        n = length(data[2])
+    end
+    LibPETSc.DMSwarmSetLocalSizes(P, s.particle_swarm, PInt(n), PInt(4))
+    for (q, (name, T, _)) in enumerate(fields)
+        with_field(a -> (a .= data[q]; nothing), s.particle_swarm, name, T)
     end
     LibPETSc.DMSwarmMigrate(P, s.particle_swarm, LibPETSc.PETSC_TRUE)
     # model state

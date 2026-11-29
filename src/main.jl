@@ -148,7 +148,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         write_output!(w, s, 0; surface)
         state.next_snapshot_time = snapshot_interval > 0 ? snapshot_interval : Inf
     else
-        state = read_checkpoint!(checkpoint_folder(restart, out), s, surface, extraction, w, say)
+        state = read_checkpoint!(checkpoint_folder(restart, out), s, surface, extraction, w, say; location)
         while length(velocity_changes) > state.velocity_changes_left; popfirst!(velocity_changes); end
         while length(velocity_files) > state.velocity_files_left; popfirst!(velocity_files); end
         velocity_file = state.velocity_file
