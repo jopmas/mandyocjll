@@ -87,14 +87,17 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     overrides = (; overrides..., read_mesh_nodes(d, dir)...)        # mesh_from_ascii: refined mesh
     m = ModelParameters(d; fssa_legacy = lowercase(get(d, "fssa_legacy", "false")) == "true", Px, Py, Pz, overrides...)
     if lowercase(get(d, "nondimensionalization", "false")) == "true"
-        # denok bounds the squared divergence of the velocity (G^T v, in m2/s): in the C++ code it is in units of
-        # veloc0*h0, so it is converted to SI units
+        # denok bounds the squared divergence of the velocity integrated on the elements (G^T v): in the C++ code it
+        # is in units of veloc0*h0 in 2D (m2/s) and of veloc0*h0^2 in 3D (m3/s), so it is converted to SI units
         sc = nondimensional_scales(d, m)
+        unit = sc.veloc0 * sc.h0^(m.dimensions - 1)
         m = ModelParameters(d; fssa_legacy = m.fssa_legacy, Px, Py, Pz, overrides...,
-            uzawa_residual_tolerance = m.uzawa_residual_tolerance * (sc.veloc0 * sc.h0)^2, fssa_legacy_gravity_unit = 1 / sc.g0)
+            uzawa_residual_tolerance = m.uzawa_residual_tolerance * unit^2, fssa_legacy_gravity_unit = 1 / sc.g0)
     end
     # denok bounds the squared divergence (G^T v) in SI units: a large value stops the Uzawa iterations at once (bug 28)
-    m.uzawa_residual_tolerance > 1e-10 && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14", m.uzawa_residual_tolerance))
+    # in 3D G^T v has one more length (m3/s), so the bound grows with the square of the element size
+    denok_warning = m.dimensions == 3 ? 1e-10 * min_element_dz(m)^2 : 1e-10
+    m.uzawa_residual_tolerance > denok_warning && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14 in 2D", m.uzawa_residual_tolerance))
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
     layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
     three = m.dimensions == 3

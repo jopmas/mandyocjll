@@ -427,7 +427,7 @@ Com o `denok` equivalente, os dois modos coincidem no passo 0; a diferença que 
 
 **Onde:** `src/DMv.cpp:608-614`.
 
-As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o divergente integrado, em m²/s em SI), fica abaixo de `denok_min`. O limite é absoluto: em SI esse resíduo é da ordem de 1e-7 a 1e-11 nos modelos de litosfera, então o padrão `denok = 1e-4` (e o 1e-5 do exemplo `continental_rift_non_dimensional`) para o Uzawa já na iteração 0 e deixa a velocidade compressível. Com `nondimensionalization = True` o mesmo valor é 1/(veloc0·h0)² = 1,3e8 vezes mais exigente.
+As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o divergente integrado, em m²/s em SI), fica abaixo de `denok_min`. Em 3D o divergente integrado tem um comprimento a mais (m³/s em SI). O limite é absoluto: em SI esse resíduo é da ordem de 1e-7 a 1e-11 nos modelos de litosfera, então o padrão `denok = 1e-4` (e o 1e-5 do exemplo `continental_rift_non_dimensional`) para o Uzawa já na iteração 0 e deixa a velocidade compressível. Com `nondimensionalization = True` o mesmo valor é 1/(veloc0·h0)² = 1,3e8 vezes mais exigente em 2D, e 1/(veloc0·h0²)² em 3D.
 
 **Evidência:** no mesmo caso do item 27, passo 0:
 
@@ -439,7 +439,7 @@ As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o 
 
 Os cenários do tapioca usam `denok = 1e-14` e não são afetados.
 
-**Sugestão** (não executada): usar um critério relativo, por exemplo `denok` dividido pelo resíduo inicial ou por $\lVert G\rVert\,\lVert v\rVert$, ou ao menos mudar o padrão para 1e-14. **Julia:** repete o C++, converte `denok` no modo adimensional e avisa quando `denok` > 1e-10.
+**Sugestão** (não executada): usar um critério relativo, por exemplo `denok` dividido pelo resíduo inicial ou por $\lVert G\rVert\,\lVert v\rVert$, ou ao menos mudar o padrão para 1e-14. **Julia:** repete o C++, converte `denok` no modo adimensional (por (veloc0·h0)² em 2D e (veloc0·h0²)² em 3D) e avisa quando `denok` > 1e-10 em 2D, ou > 1e-10·dz² em 3D. Até a versão de 29/11/2026 o Julia usava o fator do 2D também em 3D: a tolerância ficava (h0)² = 9e10 vezes mais exigente que a do C++ no `model2` 3D, com cerca de 89 iterações de Uzawa por iteração não linear em vez de 5 a 15, e a rodada ficava cerca de 20 vezes mais lenta que a do C++. Com a correção, o resíduo do Julia convertido coincide com o do C++ (76 em SI = 1,07e-3 × (veloc0·h0²)² na primeira iteração) e o `model2` em 81 × 5 × 17 nós passa de 308 s para 34 s, contra 47 s do C++, com 4 processos.
 
 # 29. O FSSA não tem efeito em 3D
 

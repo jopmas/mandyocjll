@@ -51,7 +51,10 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 `nondimensionalization = True` is accepted, but the equations are solved in SI units (the same solution; the C++
 code mixes units in the time step, `time_max` and the input files with times, bug 27): the outputs are in SI units,
 the scales are written to `dimensional_convertion.txt`, and `denok`, given in the units of the C++ run, is converted.
-`denok` is an absolute bound (bug 28): in SI units use about 1e-14, as tapIOca does (a warning is printed above 1e-10).
+`denok` is an absolute bound (bug 28): in SI units use about 1e-14 in 2D, as tapIOca does (a warning is printed above
+1e-10). In 3D the residual has one more length (m3/s), so the same strictness is about 1e-14 times the square of the
+element size (a warning is printed above 1e-10 times the square of the smallest dz). The conversion of
+`nondimensionalization = True` uses veloc0·h0 in 2D and veloc0·h0² in 3D.
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
 
 ## Refined mesh
