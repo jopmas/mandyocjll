@@ -103,6 +103,8 @@ while i < len(L):
     elif re.match(r"(\d+\.|-) ", l):
         env = "itemize" if l[0] == "-" else "enumerate"
         o.append(r"\begin{%s}" % env)
+        if env == "enumerate" and int(l.split(".")[0]) > 1:     # a list that continues after a code block
+            o[-1] += r"\setcounter{enumi}{%d}" % (int(l.split(".")[0]) - 1)
         while i < len(L) and (re.match(r"(\d+\.|-) ", L[i]) or (L[i].startswith("  ") and L[i].strip())):
             if L[i].startswith("  "):
                 o[-1] += " " + inline(L[i].strip())

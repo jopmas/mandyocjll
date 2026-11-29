@@ -11,7 +11,7 @@ Earth's mantle in 2D and 3D. It reads the same input files as Mandyoc (`param.tx
 `input_*_0.txt`), solves the same equations with the same numerical methods, and writes the outputs as zarr stores,
 with the names and units of the NetCDF files of [tapIOca](https://github.com/jopmas/tapioca).
 
-- Particles in cell (PETSc DMSwarm) on a regular mesh (DMDA), split among MPI ranks.
+- Particles in cell (PETSc DMSwarm) on a structured mesh (DMDA), uniform or refined in zones, split among MPI ranks.
 - Stokes flow with Q1-P0 elements and Uzawa iterations, free surface stabilization (FSSA), nonlinear (Picard)
   iterations and the viscosity ramp of Gerya.
 - 13 rheologies, Drucker-Prager plasticity with strain softening, strain healing.
@@ -19,7 +19,9 @@ with the names and units of the NetCDF files of [tapIOca](https://github.com/jop
 - Surface tracking and surface processes (diffusion and three sedimentation modes), magmatism (melting, latent heat,
   extraction), time-dependent boundary velocities, nondimensional inputs.
 - New: erosion and sedimentation with [FastScape](https://github.com/fastscape-lem/fastscapelib-fortran)
-  (`sp_mode = fastscape`, in 2D and 3D) and the surface tracking in 3D.
+  (`sp_mode = fastscape`, in 2D and 3D); checkpoints and restart (`snapshot_interval`, `-restart`, also with another
+  number of ranks); refined meshes (`mesh_from_ascii`, `tools/refined_mesh.py`); RK4; in 3D, everything of 2D
+  (magmatism, surface, periodic boundary, lithology and trajectory outputs).
 - Results independent of the number of MPI ranks.
 
 Each part was validated against the C++ code with the same inputs (see [docs/validation.md](docs/validation.md)).
