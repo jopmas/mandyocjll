@@ -2,7 +2,7 @@
 
 mandyocjll follows the algorithms of Mandyoc (Sacek et al., 2022, and the C++ code) step by step. This page lists
 them briefly and then what is different. The bugs of the C++ code found during the port, and how they are handled
-here, are in [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf).
+here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf).
 
 ## Model
 

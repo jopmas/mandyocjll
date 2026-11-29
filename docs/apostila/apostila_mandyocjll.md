@@ -16,7 +16,7 @@ O objetivo do porte foi ter um código:
 - **comparável com o C++**: cada parte foi validada contra o Mandyoc com as mesmas entradas, em geral até a precisão de máquina ou do solver;
 - **mais fácil de ler e modificar**: o código tem cerca de 3.400 linhas de Julia (o C++ tem mais de 10.000), com nomes descritivos e comentários que apontam a função equivalente do C++;
 - **independente da partição**: os resultados não dependem do número de processos MPI, o que no C++ não acontece em vários pontos;
-- **com os bugs do C++ corrigidos e documentados**: 31 itens estão no documento `docs/bugs_mandyoc_cpp.pdf`, com uma sugestão de correção para o C++ e o tratamento dado no Julia.
+- **com os bugs do C++ corrigidos e documentados**: 31 itens estão no documento `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf`, com uma sugestão de correção para o C++ e o tratamento dado no Julia.
 
 Esta apostila explica o modelo físico, os métodos numéricos, a organização do código, como montar, rodar e processar um cenário, e como o código foi validado. Ela foi escrita para quem vai trabalhar no código depois: a ideia é que, ao terminar, o leitor saiba onde está cada parte do modelo e como testar uma mudança.
 
@@ -613,7 +613,7 @@ Em todas as comparações, o mandyocjll foi rodado também com 4 processos. Os r
 
 # Diferenças em relação ao C++
 
-O documento `docs/bugs_mandyoc_cpp.pdf` lista 31 problemas do C++, cada um com o local no código, a evidência, uma sugestão de correção e o que o mandyocjll faz. Os mais relevantes para quem usa o código são:
+O documento `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf` lista 31 problemas do C++, cada um com o local no código, a evidência, uma sugestão de correção e o que o mandyocjll faz. Os mais relevantes para quem usa o código são:
 
 | Item | Problema no C++ | No mandyocjll |
 |---|---|---|
@@ -637,7 +637,7 @@ Além disso, algumas opções foram mantidas exatamente como no C++ para que as 
 - Nomes descritivos, com o nome do Mandyoc no comentário (`docs/rename_table.csv`, que também registra cada nome novo).
 - Comentários e mensagens em inglês.
 - Uma opção de `param.txt` que muda o resultado e não foi portada deve interromper a rodada (`check_unsupported` em `src/main.jl`), nunca ser ignorada em silêncio.
-- Um bug do C++ é corrigido no Julia, documentado em `docs/bugs_mandyoc_cpp.md` (refaça o PDF com `python3 docs/build_pdf.py`) e, quando útil, reproduzível com uma opção.
+- Um bug do C++ é corrigido no Julia, documentado em `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.md` (refaça o PDF com `python3 docs/bugs_mandyoc_cpp/build_pdf.py`) e, quando útil, reproduzível com uma opção.
 - O resultado não pode depender do número de processos.
 
 ## Roteiro para uma mudança

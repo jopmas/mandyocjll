@@ -35,9 +35,9 @@
 - Comments and printed messages are in English.
 - An option of `param.txt` that changes the result and has not been ported must stop the run (`check_unsupported`
   in `src/main.jl`), never be ignored.
-- A bug of the C++ code is fixed here, documented in `docs/bugs_mandyoc_cpp.md` (with a suggested fix for the C++
+- A bug of the C++ code is fixed here, documented in `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.md` (with a suggested fix for the C++
   code) and, when useful, reproducible with an option (`fssa_legacy`, `cpp_order`). Rebuild the PDF with
-  `python3 docs/build_pdf.py` (needs xelatex).
+  `python3 docs/bugs_mandyoc_cpp/build_pdf.py` (needs xelatex).
 
 ## After a change
 

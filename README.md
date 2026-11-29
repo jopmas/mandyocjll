@@ -26,7 +26,7 @@ with the names and units of the NetCDF files of [tapIOca](https://github.com/jop
 
 Each part was validated against the C++ code with the same inputs (see [docs/validation.md](docs/validation.md)).
 The bugs found in the C++ code during the port are listed, with suggested fixes, in
-[docs/bugs_mandyoc_cpp.pdf](docs/bugs_mandyoc_cpp.pdf) (in Portuguese).
+[docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf) (in Portuguese).
 
 ## Quick start
 

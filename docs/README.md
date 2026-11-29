@@ -16,11 +16,15 @@ names and units of the NetCDF files of [tapIOca](https://github.com/jopmas/tapio
 | [numerics.md](numerics.md) | the numerical methods and where mandyocjll differs from the C++ code |
 | [validation.md](validation.md) | tests and comparisons with the C++ code |
 | [development.md](development.md) | layout of the code, names, tests, rebuilding the image |
-| [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf) | bugs found in the C++ code during the port (in Portuguese) |
+| [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf) | bugs found in the C++ code during the port (in Portuguese) |
+| [desempenho/desempenho_cpp_julia.pdf](desempenho/desempenho_cpp_julia.pdf) | performance of mandyocjll and of the C++ code on Hypatia (in Portuguese), with the scripts and data |
+| [relatorio_zarr/comparacao_zarr_ascii.pdf](relatorio_zarr/comparacao_zarr_ascii.pdf) | zarr and ASCII outputs compared: size and writing time (in Portuguese), with the scripts and data |
 | [rename_table.csv](rename_table.csv) | old Mandyoc names and the names used in mandyocjll |
 
 The examples of Mandyoc are in [`../examples`](../examples), and the same examples drawn as SVG scenarios of tapIOca
 are in [`../examples/examples_svg`](../examples/examples_svg).
+
+Every PDF lives under `docs/`, in the folder of its source (`.md`) and of the script that builds it.
 
 Quick start:
 
