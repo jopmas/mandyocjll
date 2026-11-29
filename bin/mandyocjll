@@ -15,6 +15,8 @@ Options:
     -seed L1,L2,...     layers with initial strain
     -strain_seed S1,... initial strain of these layers (default: 0.5)
     -h_air H            thickness of the air layer (m), for depth dependent rheologies
+    -restart C          continue from the checkpoint C (a checkpoint_<step> folder, or last: the latest one in the
+                        output folder); see snapshot_interval and snapshot_files in docs/parameters.md
     -Px N, -Py N, -Pz N number of ranks in each direction (-Py: 3D)
     -h, --help          this text
 Any other option goes to PETSc (e.g. -log_view).
@@ -34,7 +36,7 @@ function parse_arguments(args)
         a = args[i]
         if a in ("-h", "--help")
             print(USAGE); exit(0)
-        elseif a in ("-n", "-np", "-i", "-o", "-seed", "-strain_seed", "-h_air", "-Px", "-Py", "-Pz")
+        elseif a in ("-n", "-np", "-i", "-o", "-seed", "-strain_seed", "-h_air", "-Px", "-Py", "-Pz", "-restart")
             i < length(args) || fail("option $a needs a value")
             o[a == "-np" ? "-n" : a] = args[i+1]; i += 2
         elseif startswith(a, "-strain_seed_constant")   # accepted by the C++ code, where it has no effect
@@ -109,7 +111,8 @@ LAUNCHED_SIZE > MPI.Comm_size(MPI.COMM_WORLD) &&
     fail("this mpiexec belongs to another MPI ($(MPI.MPIPreferences.abi) is in use): run with -n instead")
 using Mandyocjll
 try
-    Mandyocjll.run_scenario(FOLDER, OUTPUT; seeds = SEEDS, strain_seeds = STRAIN_SEEDS, h_air = H_AIR, Px = PX, Py = PY, Pz = PZ, petsc_options = PETSC_OPTIONS)
+    Mandyocjll.run_scenario(FOLDER, OUTPUT; seeds = SEEDS, strain_seeds = STRAIN_SEEDS, h_air = H_AIR, Px = PX, Py = PY, Pz = PZ, petsc_options = PETSC_OPTIONS,
+        restart = get(OPTIONS, "-restart", nothing))
 catch e
     MPI.Comm_rank(MPI.COMM_WORLD) == 0 && (showerror(stderr, e, e isa ErrorException ? [] : catch_backtrace()); println(stderr))
     MPI.Comm_size(MPI.COMM_WORLD) > 1 ? MPI.Abort(MPI.COMM_WORLD, 1) : exit(1)

@@ -24,6 +24,11 @@ fs_set_bc(code) = ccall((:fastscape_set_bc_, libfastscapelib_fortran), Cvoid, (R
 fs_init_h(h) = ccall((:fastscape_init_h_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), h)
 fs_set_u(u) = ccall((:fastscape_set_u_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), u)
 fs_copy_h!(h) = ccall((:fastscape_copy_h_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), h)
+# state of FastScape for the checkpoints: basement (the sediments are h - b) and silt fraction (marine)
+fs_copy_basement!(b) = ccall((:fastscape_copy_basement_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), b)
+fs_set_basement(b) = ccall((:fastscape_set_basement_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), b)
+fs_copy_f!(f) = ccall((:fastscape_copy_f_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), f)
+fs_init_f(f) = ccall((:fastscape_init_f_, libfastscapelib_fortran), Cvoid, (Ptr{Float64},), f)
 fs_set_erosional_parameters(kf, kfsed, m, n, kd, kdsed, g1, g2, p) = ccall((:fastscape_set_erosional_parameters_, libfastscapelib_fortran),
     Cvoid, (Ptr{Float64}, Ref{Float64}, Ref{Float64}, Ref{Float64}, Ptr{Float64}, Ref{Float64}, Ref{Float64}, Ref{Float64}, Ref{Float64}),
     kf, kfsed, m, n, kd, kdsed, g1, g2, p)
