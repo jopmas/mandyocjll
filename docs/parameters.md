@@ -29,7 +29,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 
 | Group | Keys |
 |---|---|
-| Mesh | `dimensions` (2, 3), `nx`, `ny` (3D), `nz`, `lx`, `ly` (3D), `lz`, `periodic_boundary` (periodic in x; in 3D new) |
+| Mesh | `dimensions` (2, 3), `nx`, `ny` (3D), `nz`, `lx`, `ly` (3D), `lz`, `periodic_boundary` (periodic in x; in 3D new), `mesh_from_ascii` (new: refined mesh, below) |
 | Particles | `particles_per_element`, `particles_perturb_factor`, `random_initial_strain` |
 | Time | `step_max`, `time_max`, `dt_max`, `sub_division_time_step`, `step_print`, `initial_print_step`, `initial_print_max_time` |
 | Stokes solver | `solver` (direct: MUMPS; iterative), `rtol`, `denok`, `Xi_min`, `non_linear_method`, `initial_dynamic_range`, `free_surface_stab`, `theta_FSSA`, `fssa_legacy` |
@@ -53,6 +53,19 @@ code mixes units in the time step, `time_max` and the input files with times, bu
 the scales are written to `dimensional_convertion.txt`, and `denok`, given in the units of the C++ run, is converted.
 `denok` is an absolute bound (bug 28): in SI units use about 1e-14, as tapIOca does (a warning is printed above 1e-10).
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
+
+## Refined mesh
+
+`mesh_from_ascii = True` (new) reads the nodes of a mesh refined in x, z (and y in 3D) from `x_nodes.txt`,
+`z_nodes.txt` (and `y_nodes.txt`): one coordinate (m) per line, increasing, x from 0 to `lx`, z from `-lz` to 0
+(as the z of the outputs), y from 0 to `ly`. A missing file keeps that direction uniform. The numbers of lines must
+be `nx`, `nz` and `ny`, and the inputs on the nodes (`interfaces.txt`, `input_temperature_0.txt`,
+`input_velocity_0.txt`, `bcv_0.txt`) are given on these nodes, in the same order as in a uniform mesh.
+
+The mesh stays structured (a grid of rows and columns): refining a zone in x refines the whole column of elements,
+and in z the whole row; outside the zones the elements are elongated. `tools/refined_mesh.py` builds the nodes
+from zones (`--x x1 x2 dx`, `--z z1 z2 dz`, the spacing growing by 10% per element between a zone and the coarse
+spacing) and writes a uniform scenario on them. The Mandyoc of C++ has no refined mesh.
 
 ## Erosion and sedimentation with FastScape
 

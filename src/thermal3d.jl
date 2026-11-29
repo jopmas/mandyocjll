@@ -73,8 +73,7 @@ struct ElementMatrices3D
     TKe::Matrix{Float64}; TMe::Matrix{Float64}; TFe::Vector{Float64}
 end
 
-function ElementMatrices3D(m::ModelParameters)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
+function ElementMatrices3D(m::ModelParameters, dx, dy, dz)        # an element of size dx x dy x dz
     g = (-sqrt(0.6), 0.0, sqrt(0.6)); w = (5 / 9, 8 / 9, 5 / 9)
     NT, NT_x, NT_y, NT_z = zeros(8, 27), zeros(8, 27), zeros(8, 27), zeros(8, 27); gw = zeros(27)
     q = 0
@@ -94,10 +93,10 @@ function ElementMatrices3D(m::ModelParameters)
     TFe = [sum(gw[q] * NT[i, q] for q in 1:27) / m.heat_capacity for i in 1:8]
     return ElementMatrices3D(NT, NT_x, NT_y, NT_z, gw, TKe, TMe, TFe)
 end
+ElementMatrices3D(m::ModelParameters) = ElementMatrices3D(m, element_size_x(m), element_size_y(m), element_size_z(m))
 
 # montaKeThermal_simplif_3d: advection + artificial diffusion + diffusion
-function advection_diffusion3!(TCe, e::ElementMatrices3D, m, u, v, w, kappa)
-    dx, dy, dz = element_size_x(m), element_size_y(m), element_size_z(m)
+function advection_diffusion3!(TCe, e::ElementMatrices3D, m, u, v, w, kappa, dx, dy, dz)
     eps_upwind(a) = a < -1 ? -1 - 1 / a : a <= 1 ? 0.0 : 1 - 1 / a
     kappa_arti = (eps_upwind(u * dx / 2kappa) * u * dx + eps_upwind(v * dy / 2kappa) * v * dy + eps_upwind(w * dz / 2kappa) * w * dz) / 2
     speed2 = u^2 + v^2 + w^2
@@ -125,7 +124,7 @@ mean_velocity3(V, i, j, k) = ntuple(c -> sum(V[c, n...] for n in element_nodes3(
 # ---- solver ---------------------------------------------------------------------------
 mutable struct ThermalSolver3D{D, V, M, K}
     m::ModelParameters
-    element::ElementMatrices3D
+    element::ElementSizes{ElementMatrices3D, 3}    # matrices of each element size (thermal.jl)
     da_Thermal::D
     da_Veloc::D
     thermal_matrix_lhs::M                # TA
@@ -159,7 +158,7 @@ function ThermalSolver3D(m::ModelParameters, da_Thermal, da_Veloc, temperature)
     end
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "thermal_")
-    s = ThermalSolver3D(m, ElementMatrices3D(m), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
+    s = ThermalSolver3D(m, ElementSizes{ElementMatrices3D, 3}((dx, dy, dz) -> ElementMatrices3D(m, dx, dy, dz)), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
         global_vec(), ksp, bc_values, mask, local_vec(), local_vec(), local_vec(), local_vec(), local_vec(),
         LibPETSc.DMCreateLocalVector(P, da_Veloc), 0, (v = local_vec(); LibPETSc.VecZeroEntries(P, v); v))
     global_to_local(da_Thermal, mask, s.local_temperature_bc_mask)
@@ -198,13 +197,14 @@ function assemble_lhs3!(s::ThermalSolver3D, velocity_next, dt)      # AssembleA_
         xs, ys, zs = element_ranges3(m, s.da_Thermal)
         for ek in zs, ej in ys, ei in xs
             u, vy, w = mean_velocity3(V, ei, ej, ek)
-            advection_diffusion3!(TCe, s.element, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek))
+            sz3 = (element_dx(m, ei), element_dy(m, ej), element_dz(m, ek)); e = element_at(s.element, sz3...)
+            advection_diffusion3!(TCe, e, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek), sz3...)
             nodes = equation_nodes3(m, ei, ej, ek)
             for a in 1:8
                 index[a] = row(nodes[a]...)
                 free = C[nodes[a]...] != 0
                 for b in 1:8
-                    values[8(a-1)+b] = free ? s.element.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b] : 0.0
+                    values[8(a-1)+b] = free ? e.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b] : 0.0
                 end
             end
             LibPETSc.MatSetValuesLocal(P, A, PInt(8), index, PInt(8), index, values, LibPETSc.ADD_VALUES)
@@ -215,7 +215,7 @@ function assemble_lhs3!(s::ThermalSolver3D, velocity_next, dt)      # AssembleA_
 end
 
 function assemble_rhs3!(s::ThermalSolver3D, velocity, dt)           # AssembleF_Thermal_3d
-    m, e = s.m, s.element
+    m = s.m
     one_minus_theta = 1 - m.thermal_time_theta
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     LibPETSc.VecZeroEntries(P, s.local_thermal_rhs)
@@ -228,7 +228,8 @@ function assemble_rhs3!(s::ThermalSolver3D, velocity, dt)           # AssembleF_
         xs, ys, zs = element_ranges3(m, s.da_Thermal)
         for ek in zs, ej in ys, ei in xs
             u, vy, w = mean_velocity3(V, ei, ej, ek)
-            advection_diffusion3!(TCe, e, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek))
+            sz3 = (element_dx(m, ei), element_dy(m, ej), element_dz(m, ek)); e = element_at(s.element, sz3...)
+            advection_diffusion3!(TCe, e, m, u, vy, w, effective_diffusivity3(m, kappa[ei, ej, ek], T, ei, ej, ek), sz3...)
             nodes = element_nodes3(ei, ej, ek)                     # values
             rows = equation_nodes3(m, ei, ej, ek)                   # equations
             heat = 0.0                                              # H_efetivo
@@ -266,7 +267,7 @@ end
 "Heat flow at the base in 3D (only in 2D in the C++ code): the bottom plane is the plane above plus the step."
 function basal_heat_flow3!(s::ThermalSolver3D, temperature)
     m = s.m
-    step = m.basal_heat_flow * element_size_z(m) / (m.thermal_diffusivity * m.mantle_density * m.heat_capacity)
+    step = m.basal_heat_flow * element_dz(m, 0) / (m.thermal_diffusivity * m.mantle_density * m.heat_capacity)
     sz, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Thermal))[[3, 6]]
     sz == 0 || return temperature
     mz >= 2 || error("basal_heat needs at least two planes of nodes per rank in z")

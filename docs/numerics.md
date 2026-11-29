@@ -125,3 +125,24 @@ initial temperature from a file. In mandyocjll they follow the 2D code:
 - **Outputs**: the lithology on a mesh 2 times finer (5 in 2D) and the trajectories of the first particle of each
   element.
 
+## Refined mesh
+
+With `mesh_from_ascii` the nodes of the structured mesh (DMDA) are not equally spaced. The parts that depend on the
+size of the elements use the size of each one:
+
+- the element matrices of the heat equation and of Stokes (Q1-P0) are built for each size of element and kept
+  (`ElementSizes`): in a mesh with refined zones there are few sizes (those of the zones and of the transitions);
+- the location of a point (particles, surface, interpolation) is a binary search in the nodes of each direction
+  (`locate_x`, `locate_z`); the location of the particles is always that of mandyocjll (the native location of
+  PETSc assumes a uniform mesh);
+- the particles of each element are spread in the element as in a uniform mesh, so their density is higher in the
+  refined zones;
+- the time step uses the smallest element (as the C++ code, the largest velocity of the mesh over the smallest
+  element): it is conservative;
+- the surface keeps regular points spaced by the smallest element over `surface_particles_per_element`, so the
+  surface processes and FastScape keep a regular grid;
+- the outputs have the coordinates of the nodes, and the lithology the nodes of each element split in 5 (2 in 3D);
+- the volume of melt is the integral of Phi on the mesh (trapezoidal rule).
+
+In a uniform mesh nothing changes: the same arithmetic as before, and the same results.
+

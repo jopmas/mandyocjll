@@ -34,7 +34,7 @@ end
 
 mutable struct StokesSolver3D{D, V, M, K}
     m::ModelParameters
-    element::StokesElement3D
+    element::ElementSizes{StokesElement3D, 3}      # matrices of each element size (thermal.jl)
     da_Veloc::D
     da_Thermal::D
     velocity_stiffness_matrix::M         # VA
@@ -90,7 +90,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver3D(m, StokesElement3D(ElementMatrices3D(m)), da_Veloc, da_Thermal,
+    s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
@@ -111,7 +111,8 @@ function assemble_gradient3!(s)
     for ek in zs, ej in ys, ei in xs
         for (n, (i, j, k)) in enumerate(equation_nodes3(s.m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
         col[1] = row(ei, ej, ek, 0)
-        LibPETSc.MatSetValuesLocal(P, G, PInt(24), rows, PInt(1), col, s.element.VCe, LibPETSc.ADD_VALUES)
+        el = element_at(s.element, element_dx(s.m, ei), element_dy(s.m, ej), element_dz(s.m, ek))
+        LibPETSc.MatSetValuesLocal(P, G, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
     finish_matrix(G)
 end
@@ -120,14 +121,14 @@ end
 FSSA term in 3D: theta*dt*d(dRho)/dz*w with nodal integration (dx*dy*dz/8 per node). In the C++ code the term is
 overwritten before it is used, so the 3D FSSA has no effect (bug 29): with fssa_legacy = True there is no term.
 """
-function fssa_term3(m, d, dt)
+function fssa_term3(m, d, dt, dx, dy)
     m.fssa_legacy && return 0.0
     jump = (d[5] + d[6] + d[7] + d[8] - d[1] - d[2] - d[3] - d[4]) / 4
-    return m.fssa_theta * dt * jump * element_size_x(m) * element_size_y(m) / 8
+    return m.fssa_theta * dt * jump * dx * dy / 8
 end
 
 function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)
-    m, A, el = s.m, s.velocity_stiffness_matrix, s.element
+    m, A = s.m, s.velocity_stiffness_matrix
     LibPETSc.MatZeroEntries(P, A)
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     global_to_local(s.da_Veloc, pressure, s.local_pressure)
@@ -159,10 +160,11 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
         for ek in zs, ej in ys, ei in xs
             nodes = element_nodes3(ei, ej, ek)                     # values
             eqs = equation_nodes3(m, ei, ej, ek)                    # equations
+            dx, dy = element_dx(m, ei), element_dy(m, ej); el = element_at(s.element, dx, dy, element_dz(m, ek))
             Ke .= visc[ei, ej, ek] .* el.Ke_veloc
             for n in 1:8; de[n] = D[nodes[n]...]; end
             if m.free_surface_stabilization
-                x = fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt)
+                x = fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy)
                 for n in 1:8; Ke[3n, 3n] += x; end
             end
             for n in 1:8, c in 1:3

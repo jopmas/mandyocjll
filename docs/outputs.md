@@ -20,7 +20,7 @@ of the NetCDF files that tapIOca writes from the text outputs of Mandyoc (`meshe
 | `particles_trajectories.zarr` | `x`, `z`, `lithology`, `strain` of the first particle of each element, by `id` | m | `print_step_files = True` |
 
 The mesh stores have the coordinates `time` (Myr), `step`, `x` and `z` (m, `z` from `-lz` to 0) and the dimensions
-`(time, z, x)`, one chunk per output. In 3D they also have `y` (m, from 0 to `ly`), the dimensions are
+`(time, z, x)`, one chunk per output (with `mesh_from_ascii`, `x` and `z` are the nodes of the refined mesh). In 3D they also have `y` (m, from 0 to `ly`), the dimensions are
 `(time, z, y, x)` and the velocity has `vx`, `vy` and `vz`. In 3D the lithology mesh is 2 times finer than the
 elements in each direction (5 in 2D), and the trajectories also have `y`; their `id` counts the elements with x
 first, then y, then z. The trajectories have the dimensions `(time, id)`; removed particles have
