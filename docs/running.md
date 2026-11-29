@@ -49,7 +49,9 @@ done: 478.3 s, 0.90 s of them writing the outputs (4 times)
 For each step: the time at its end, the time step, the nonlinear iterations of Stokes, the number of particles and
 those added and removed by the particle control. Warnings are printed when Uzawa or the nonlinear iterations stop
 before the tolerance. Errors (missing files, options not ported, an output folder that already has zarr outputs) stop
-all the ranks with a message and exit code 1.
+all the ranks with a message and exit code 1. The message is printed by every rank that fails: the other ranks wait
+2 s before printing and aborting, so an error of all the ranks is printed once (by rank 0), and an error of some
+ranks only is printed with their number (`rank 3: ...`) instead of being lost in the abort.
 
 ## Stopping conditions and outputs
 

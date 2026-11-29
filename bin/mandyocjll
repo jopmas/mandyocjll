@@ -114,6 +114,11 @@ try
     Mandyocjll.run_scenario(FOLDER, OUTPUT; seeds = SEEDS, strain_seeds = STRAIN_SEEDS, h_air = H_AIR, Px = PX, Py = PY, Pz = PZ, petsc_options = PETSC_OPTIONS,
         restart = get(OPTIONS, "-restart", nothing))
 catch e
-    MPI.Comm_rank(MPI.COMM_WORLD) == 0 && (showerror(stderr, e, e isa ErrorException ? [] : catch_backtrace()); println(stderr))
+    # every rank that fails prints the error before the abort: the other ranks wait 2 s first, so when rank 0 fails
+    # too only its message is printed (its abort stops them), and when only other ranks fail theirs is not lost
+    rank = MPI.Comm_rank(MPI.COMM_WORLD)
+    rank == 0 || sleep(2)
+    rank == 0 || print(stderr, "rank $rank: ")
+    showerror(stderr, e, e isa ErrorException ? [] : catch_backtrace()); println(stderr); flush(stderr)
     MPI.Comm_size(MPI.COMM_WORLD) > 1 ? MPI.Abort(MPI.COMM_WORLD, 1) : exit(1)
 end
