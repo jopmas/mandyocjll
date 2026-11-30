@@ -93,5 +93,100 @@ python make_inputs.py
 ~/opt/mandyocjll/bin/mandyocjll -n 4 -seed 0,2 -strain_seed 0.0,1.0
 ```
 
-The outputs have the extra dimension `y` (`T.sel(y=30e3, method="nearest")` gives a section). Magmatism, the surface
-tracking and the periodic boundary are not available in 3D, as in the C++ code.
+The outputs have the extra dimension `y` (`T.sel(y=30e3, method="nearest")` gives a section). The 3D model also has
+what the 3D C++ code does not: magmatism, the periodic boundary, the surface tracking and processes (`surface.zarr`
+then has the dimensions `(time, y, x)`), `T_initial` without `temperature_from_ascii`, and the lithology and
+trajectory outputs.
+
+## 6. Erosion and sedimentation with FastScape
+
+`sp_mode = fastscape` replaces the surface processes of Mandyoc by FastScape (stream power erosion, hillslope
+diffusion and, optionally, marine deposition). In `param.txt`:
+
+```
+sp_surface_tracking  = True
+sp_surface_processes = True
+sp_mode              = fastscape
+fastscape_kf         = 1.0e-5       # m^(1-2m)/yr
+fastscape_kd         = 1.0e-2       # m2/yr
+fastscape_strip_width = 20000       # 2D: width of the river of the profile (m)
+```
+
+and a `sediment_layers.txt` with the layer that receives the sediments: the number of changes over time (here 0),
+then the layer (counted from 0, the deepest), then a pair `time (Myr) layer` per change. A layer of its own for the
+sediments (an interface with the properties of the sediments) makes them easy to see in the lithology:
+
+```
+0
+5
+```
+
+[parameters.md](parameters.md#erosion-and-sedimentation-with-fastscape) lists the other keys (exponents,
+deposition, boundaries, marine transport) and [numerics.md](numerics.md#erosion-and-sedimentation-with-fastscape)
+explains the coupling. The units of the `fastscape_*` keys are those of FastScape: m and years.
+
+## 7. Refined mesh
+
+The mesh can have smaller elements in a band in x and in a band of depth. It stays structured: the band in x refines
+the whole column of elements, the band of depth the whole row.
+
+1. With tapIOca, put the zones in the `setup` (`refine_x = 550 km, 850 km, 2.5 km`, `refine_z = 0 km, 120 km,
+   2.5 km`, the latter in depth below the top of the domain) or on the command line:
+
+```bash
+tapioca-svg rifting.svg -o rifting_refined --dx 10 --dz 10 --code mandyocjll \
+    --refine-x "550, 850, 2.5" --refine-z "0, 120, 2.5"
+```
+
+2. Without tapIOca, start from a uniform scenario and use `tools/refined_mesh.py`, which builds the nodes and
+   interpolates the inputs on them (z is the coordinate of mandyocjll, from -lz to 0):
+
+```bash
+python ~/opt/mandyocjll/tools/refined_mesh.py uniform refined --x 600e3 1000e3 5000 --z -100e3 0 5000
+```
+
+3. The folder has `x_nodes.txt`, `z_nodes.txt`, `mesh_from_ascii = True` and the new `nx` and `nz` in `param.txt`;
+   mandyocjll prints the smallest element at the start (`mesh 205 x 43 (refined: smallest element 4997 x 4992 m)`).
+4. Run as usual; the time step is limited by the smallest element.
+5. The coordinates of the outputs are not equally spaced: plot with `pcolormesh`, not `imshow`:
+
+```python
+T = xr.open_zarr("temperature.zarr").temperature.isel(time=-1)
+plt.pcolormesh(T.x / 1e3, T.z / 1e3, T, shading="auto")
+```
+
+## 8. Checkpoints and restart
+
+1. Ask for checkpoints in `param.txt`: `snapshot_interval = 1000000` (years) and `snapshot_files = 2` (how many to
+   keep). Each one is a folder `checkpoint_<step>` in the output folder (about 40 bytes per particle).
+2. Restart with the options of the run and `-restart last` (or the name of a `checkpoint_<step>` folder):
+
+```bash
+~/opt/mandyocjll/bin/mandyocjll -n 40 -restart last
+```
+
+   The run continues at the step after the checkpoint and appends to the zarr stores; the number of ranks may
+   change, and `time_max`, `step_max`, `step_print` and `snapshot_interval` may be changed before.
+3. On Hypatia, add `-restart last` to the line `MANDYOC_OPTIONS=` of `run_hypatia.sh`, keep the old `FD.out` and
+   `sbatch run_hypatia.sh` again.
+
+## 9. A complete 3D scenario
+
+The 3D model has what the 3D C++ code does not. In the `param.txt` of `examples/continental_rift_non_dimensional/model2`:
+
+```
+RK4                  = Runge-Kutta
+magmatism            = on
+magmatism_extraction = on
+sp_surface_tracking  = True
+sp_surface_processes = True
+sp_mode              = theunissen_sedimentation
+export_lithology     = True
+```
+
+with a `sediment_layers.txt` (`0` and the layer of the sediments) and a `sedimentation_rate.txt` (`1` and `0 25`).
+The sedimentation modes are those of 2D applied to each row in x. `periodic_boundary = True` makes the domain
+periodic in x (with free slip at the top and at the bottom, fix the tangential velocity on one face). The outputs
+have the dimension `y`; `surface.zarr` has `(time, y, x)` and the lithology is on a mesh 2 times finer than the
+elements.
+

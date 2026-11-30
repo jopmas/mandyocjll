@@ -29,7 +29,7 @@ end
 
 mutable struct StokesSolver{D, V, M, K}
     m::ModelParameters
-    element::StokesElement
+    element::ElementSizes{StokesElement, 2}     # matrices of each element size (thermal.jl)
     da_Veloc::D                          # da_Veloc
     da_Thermal::D                        # da_Thermal
     velocity_stiffness_matrix::M         # VA
@@ -76,7 +76,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver(m, StokesElement(m, ElementMatrices(m)), da_Veloc, da_Thermal,
+    s = StokesSolver(m, ElementSizes{StokesElement, 2}((dx, dz) -> StokesElement(m, ElementMatrices(m, dx, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
@@ -99,24 +99,25 @@ function assemble_gradient!(s)
     for ek in zs, ei in xs
         for (n, (i, k)) in enumerate(element_nodes(s.m, ei, ek)); rows[2n-1] = row(i, k, 0); rows[2n] = row(i, k, 1); end
         col[1] = row(ei, ek, 0)
-        LibPETSc.MatSetValuesLocal(P, G, PInt(8), rows, PInt(1), col, s.element.VCe, LibPETSc.ADD_VALUES)
+        el = element_at(s.element, element_dx(s.m, ei), element_dz(s.m, ek))
+        LibPETSc.MatSetValuesLocal(P, G, PInt(8), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
     finish_matrix(G)
 end
 
 # FSSA term (Kaus et al., 2010) added to the diagonal of the w entries of the element. `density_variation`
 # is already the body force (-g*rho), so the force changes by theta*dt*w*d(dRho)/dz.
-function fssa_term(m, d, dt)
+function fssa_term(m, d, dt, dx)
     jump = (-d[1] - d[2] + d[3] + d[4]) / 2                         # rho_mean_bottom
-    consistent = m.fssa_theta * dt * jump * element_size_x(m) / 4   # nodal integration: 4 nodes, 1/4 each
+    consistent = m.fssa_theta * dt * jump * dx / 4                  # nodal integration: 4 nodes, 1/4 each
     # C++: theta*dt*jump*g*dx/2, in a system that is 4 times larger; the extra g is in the units of the C++ run
     # (g = 1 with nondimensionalization, bug 7), so its weight changes with the units
     g = m.gravity_acceleration * m.fssa_legacy_gravity_unit
-    return m.fssa_legacy ? m.fssa_theta * dt * jump * g * element_size_x(m) / 2 / 4 : consistent
+    return m.fssa_legacy ? m.fssa_theta * dt * jump * g * dx / 2 / 4 : consistent
 end
 
 function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)  # build_veloc
-    m, A, el = s.m, s.velocity_stiffness_matrix, s.element
+    m, A = s.m, s.velocity_stiffness_matrix
     LibPETSc.MatZeroEntries(P, A)
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     global_to_local(s.da_Veloc, pressure, s.local_pressure)
@@ -144,10 +145,11 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
         Ke, values, rows, free, fe, de = zeros(8, 8), zeros(64), zeros(PInt, 8), zeros(Bool, 8), zeros(8), zeros(4)
         xs, zs = element_ranges(m, s.da_Veloc)
         for ek in zs, ei in xs
+            dx = element_dx(m, ei); el = element_at(s.element, dx, element_dz(m, ek))
             Ke .= visc[ei, ek] .* el.Ke_veloc
             de[1] = D[ei, ek]; de[2] = D[ei+1, ek]; de[3] = D[ei, ek+1]; de[4] = D[ei+1, ek+1]
             if m.free_surface_stabilization
-                x = fssa_term(m, (D0[ei, ek], D0[ei+1, ek], D0[ei, ek+1], D0[ei+1, ek+1]), dt)
+                x = fssa_term(m, (D0[ei, ek], D0[ei+1, ek], D0[ei, ek+1], D0[ei+1, ek+1]), dt, dx)
                 for n in (2, 4, 6, 8); Ke[n, n] += x; end
             end
             nodes = element_nodes(m, ei, ek)
@@ -250,16 +252,13 @@ end
 function swarm_to_mesh!(m, particle_swarm, da_Thermal, density_field, viscosity_factor, layer_density, layer_viscosity)
     lv() = LibPETSc.DMCreateLocalVector(P, da_Thermal); gv() = LibPETSc.DMCreateGlobalVector(P, da_Thermal)
     l = (lv(), lv(), lv(), lv()); g = (gv(), gv())                  # rho, weight, viscosity, count
-    dx, dz = element_size_x(m), element_size_z(m)
     PETSc.with_local_array!(l...) do ra, ca, va, na
         R, W, V, N = local_view(da_Thermal, ra), local_view(da_Thermal, ca), local_view(da_Thermal, va), local_view(da_Thermal, na)
         fill!(R, 0); fill!(W, 0); fill!(V, 0); fill!(N, 0)
         with_field(particle_swarm, PIC_COORDINATES, Float64) do coor
         with_field(particle_swarm, "layer", PInt) do layer
             for p in eachindex(layer)
-                x, z = coor[2p-1], coor[2p] + m.domain_depth
-                i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); k = clamp(trunc(Int, z / dz), 0, m.Nz - 2)
-                rx = x / dx - i; rz = z / dz - k
+                (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
                 rho = layer_density[layer[p]+1]; eta = layer_viscosity[layer[p]+1]
                 for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
                     R[ii, kk] += w * rho; W[ii, kk] += w

@@ -14,9 +14,11 @@ mesh nodes times the element area) is added to the surface as a Gaussian (sigma 
 shallowest particle that melted in the last particle update, and the air below the new surface becomes
 magmatic_layer. Returns the number of particles that changed layer.
 """
-function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface, say)
+function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface2D, say)
     m, comm = s.m, MPI.COMM_WORLD
-    total = LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m)
+    # uniform mesh: the rule of the C++ code; refined mesh: the integral of Phi (trapezoidal rule)
+    total = uniform_x(m) && uniform_z(m) ? LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m) :
+        melt_volume2(m, s.da_Thermal, s.fields.melt_fraction_field)
     volume = total - ex.previous_melt_volume
     ex.previous_melt_volume = total
     say(@sprintf("Volume of magmatism created: %g m2", volume))
@@ -35,3 +37,69 @@ function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface, say)
     end
     return update_particles_with_surface!(sf, m, s.layers, s.particle_swarm; new_layer = m.magmatic_layer)
 end
+
+"""
+Volume of melt in 3D: integral of Phi on the mesh (trapezoidal rule: weight 1/2 per boundary plane). The 2D code
+uses, as the C++ code, the sum of Phi on the nodes times the element area, which counts the boundary nodes fully.
+"""
+function melt_volume3(m, da_Thermal, Phi)
+    uniform_mesh(m) || return melt_volume_refined(m, da_Thermal, Phi)
+    v = 0.0
+    PETSc.with_local_array!(Phi; write = false) do a
+        A = owned_view3(da_Thermal, a)
+        for k in axes(A, 3), j in axes(A, 2), i in axes(A, 1)
+            w = (i == 0 || i == m.Nx - 1 ? 0.5 : 1.0) * (j == 0 || j == m.Ny - 1 ? 0.5 : 1.0) * (k == 0 || k == m.Nz - 1 ? 0.5 : 1.0)
+            v += w * A[i, j, k]
+        end
+    end
+    return MPI.Allreduce(v, +, MPI.COMM_WORLD) * element_size_x(m) * element_size_y(m) * element_size_z(m)
+end
+
+"""
+The same in 3D (not in the C++ code): the volume is the integral of Phi (melt_volume3), and it
+is added to the surface as a 2D Gaussian (sigma = 10 km, as in 2D) centered on the shallowest particle that melted
+(ties won by the smallest x, then the smallest y).
+"""
+function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface3D, say)
+    m, comm = s.m, MPI.COMM_WORLD
+    total = melt_volume3(m, s.da_Thermal, s.fields.melt_fraction_field)
+    volume = total - ex.previous_melt_volume
+    ex.previous_melt_volume = total
+    say(@sprintf("Volume of magmatism created: %g m3", volume))
+    volume > 0 || return 0
+    x, y, z = s.shallowest_melt
+    z_high = MPI.Allreduce(z, max, comm)
+    tied = z >= z_high - MELT_TIE_DEPTH
+    x_high = MPI.Allreduce(tied ? x : Inf, min, comm)
+    y_high = MPI.Allreduce(tied && x == x_high ? y : Inf, min, comm)
+    say(@sprintf("x_magma_high: %f\ny_magma_high: %f\nz_magma_high: %f", x_high, y_high, z_high))
+    sigma = 10000.0
+    amplitude = volume / (2 * 3.14159 * sigma * sigma)
+    for j in eachindex(sf.y), i in eachindex(sf.x)
+        d2 = (sf.x[i] - x_high)^2 + (sf.y[j] - y_high)^2
+        sf.z[i, j] += amplitude * exp(-d2 / (2 * sigma * sigma))
+    end
+    return update_particles_with_surface!(sf, m, s.layers, s.particle_swarm; new_layer = m.magmatic_layer)
+end
+
+"Length of the node i along a direction (half of each element around it): the weight of the trapezoidal rule."
+nodal_length(size, i, N) = ((i > 0 ? size(i - 1) : 0.0) + (i < N - 1 ? size(i) : 0.0)) / 2
+
+"Integral of Phi on a refined mesh (trapezoidal rule), in 2D (m2) or 3D (m3)."
+function melt_volume_refined(m, da_Thermal, Phi)
+    lx(i) = nodal_length(e -> element_dx(m, e), i, m.Nx); lz(k) = nodal_length(e -> element_dz(m, e), k, m.Nz)
+    v = 0.0
+    PETSc.with_local_array!(Phi; write = false) do a
+        if m.dimensions == 3
+            A = owned_view3(da_Thermal, a); ly(j) = nodal_length(e -> element_dy(m, e), j, m.Ny)
+            for k in axes(A, 3), j in axes(A, 2), i in axes(A, 1); v += lx(i) * ly(j) * lz(k) * A[i, j, k]; end
+        else
+            sx, sz, _, mx, mz, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Thermal))
+            A = OffsetArray(reshape(a, mx, mz), sx:sx+mx-1, sz:sz+mz-1)
+            for k in axes(A, 2), i in axes(A, 1); v += lx(i) * lz(k) * A[i, k]; end
+        end
+    end
+    return MPI.Allreduce(v, +, MPI.COMM_WORLD)
+end
+melt_volume2(m, da_Thermal, Phi) = melt_volume_refined(m, da_Thermal, Phi)
+

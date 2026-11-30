@@ -26,6 +26,7 @@ ln -s ~/opt/mandyocjll/bin/mandyocjll ~/.local/bin/
 | `-seed L1,L2,...` | layers (0 = bottom layer) with initial strain |
 | `-strain_seed S1,S2,...` | initial strain of these layers (default: 0.5 for each) |
 | `-h_air H` | thickness of the air layer [m], needed by the depth dependent rheology (`viscosity_dependence = depth`) |
+| `-restart C` | continue from the checkpoint `C`: a `checkpoint_<step>` folder (in the output folder, or a path), or `last`, the latest one in the output folder |
 | `-Px N`, `-Py N`, `-Pz N` | number of ranks in x, y (3D) and z (default: chosen by PETSc) |
 | `-h`, `--help` | help |
 
@@ -48,13 +49,36 @@ done: 478.3 s, 0.90 s of them writing the outputs (4 times)
 For each step: the time at its end, the time step, the nonlinear iterations of Stokes, the number of particles and
 those added and removed by the particle control. Warnings are printed when Uzawa or the nonlinear iterations stop
 before the tolerance. Errors (missing files, options not ported, an output folder that already has zarr outputs) stop
-all the ranks with a message and exit code 1.
+all the ranks with a message and exit code 1. The message is printed by every rank that fails: the other ranks wait
+2 s before printing and aborting, so an error of all the ranks is printed once (by rank 0), and an error of some
+ranks only is printed with their number (`rank 3: ...`) instead of being lost in the abort.
 
 ## Stopping conditions and outputs
 
 The run stops at `step_max` or when the next step would pass `time_max`. Outputs are written at step 0 and every
 `step_print` steps (every `initial_print_step` steps while the time is below `initial_print_max_time`). mandyocjll
-refuses to write to a folder that already has its zarr outputs: move or delete them first.
+refuses to write to a folder that already has its zarr outputs: move or delete them first (except with `-restart`).
+
+## Checkpoints and restart
+
+With `snapshot_interval = T` (years) in `param.txt`, a checkpoint is written at the end of the first step after
+each multiple of T, to the folder `checkpoint_<step>` in the output folder; the last `snapshot_files` (default 2)
+are kept. To continue a run that stopped (the time limit of SLURM, a failure of the node):
+
+```bash
+mandyocjll -n 40 -seed 0,2 -strain_seed 0.0,1.0 -restart last      # same options as the first run
+```
+
+The run continues at the step after the checkpoint and appends to the zarr outputs (the outputs written after the
+checkpoint are written again). The inputs must be the same (the mesh is checked); `time_max`, `step_max`,
+`step_print` and `snapshot_interval` may be changed in `param.txt` before the restart. The number of ranks may be
+different: the meshes are saved in natural order and the particles are redistributed among the ranks.
+
+A checkpoint has the vectors of the meshes, all the particles (each rank writes its own, zlib compressed), the
+surface and the state of FastScape, the times of the outputs already written and the state of the time loop
+(`checkpoint.txt`): about 40 bytes per particle, e.g. 0.7 GB for 17 million particles. With the same number of
+ranks, the restarted run is the same as the run without the restart, within the differences between two runs of the
+same scenario (see [validation.md](validation.md)).
 
 ## With tapIOca
 

@@ -18,3 +18,6 @@ examples/**/plot_*.png
 examples/**/inputs/
 examples/**/__pycache__/
 !examples/examples_svg/two_layers_with_variable_conductivity/initial_temperature/*.txt
+examples/**/sediment_layers.txt
+examples/**/precipitation.txt
+examples/**/climate.txt

@@ -18,7 +18,7 @@ Código analisado: `mandyoc_jpm`, commit `64dc7d1`. Foi compilado com PETSc 3.24
 | 2 | RK4 lê fora dos ghosts | RK4, 2D, em paralelo | Confirmado (SEGV) | Resolvido e testado |
 | 3 | `MPI_Bcast` de 8 bytes em variável de 4 | Em paralelo | Confirmado (ASan) | Não se aplica |
 | 4 | Contorno periódico aborta com 1 processo em x | Periódico | Confirmado | Resolvido e testado |
-| 5 | RK4 não move a superfície | RK4 com rastreamento da superfície | Por leitura | Ainda não implementado |
+| 5 | RK4 não move a superfície | RK4 com rastreamento da superfície | Por leitura | Resolvido e testado |
 | 6 | `local_divV` é perdido e vira `NULL` | Magmatismo | Por leitura | Ainda não implementado |
 | 7 | Peso do FSSA não é `theta_FSSA` (5 vezes maior com g = 10) | FSSA ativo (padrão), 2D | Confirmado | Resolvido e testado |
 | 8 | FSSA usa o `dRho` da montagem anterior | FSSA ativo (padrão), 2D | Confirmado | Resolvido e testado |
@@ -33,6 +33,8 @@ Código analisado: `mandyoc_jpm`, commit `64dc7d1`. Foi compilado com PETSc 3.24
 | 17 | Padrão de `viscosity_per_element` é uma opção removida | `param.txt` sem a chave | Por leitura | Interrompe com mensagem clara |
 
 O RK4 já é marcado como `not working yet!` em `header.h:50`, e todos os testes usam Euler. Os itens 1, 2 e 5 só afetam quem ativar `RK4 = Runge-Kutta`.
+No mandyoc_jpm (branch `rk4`), os itens 1, 2 e 5 foram corrigidos, e o RK4 passou a usar a velocidade variando no
+tempo (de `Veloc` a `Veloc_fut`) em vez de `Veloc_fut` nos quatro estágios. O Julia usa o mesmo esquema.
 
 \newpage
 
@@ -144,7 +146,7 @@ if (RK4==1){
 }
 ```
 
-Convém conferir como `sp_move_surface_swarm` integra no tempo. **Julia:** a superfície ainda não foi portada.
+Convém conferir como `sp_move_surface_swarm` integra no tempo. **Julia:** resolvido; a superfície usa o mesmo RK4 das partículas (com a velocidade variando no tempo).
 
 # 6. `local_divV` é perdido na inicialização do magmatismo
 
@@ -425,7 +427,7 @@ Com o `denok` equivalente, os dois modos coincidem no passo 0; a diferença que 
 
 **Onde:** `src/DMv.cpp:608-614`.
 
-As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o divergente integrado, em m²/s em SI), fica abaixo de `denok_min`. O limite é absoluto: em SI esse resíduo é da ordem de 1e-7 a 1e-11 nos modelos de litosfera, então o padrão `denok = 1e-4` (e o 1e-5 do exemplo `continental_rift_non_dimensional`) para o Uzawa já na iteração 0 e deixa a velocidade compressível. Com `nondimensionalization = True` o mesmo valor é 1/(veloc0·h0)² = 1,3e8 vezes mais exigente.
+As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o divergente integrado, em m²/s em SI), fica abaixo de `denok_min`. Em 3D o divergente integrado tem um comprimento a mais (m³/s em SI). O limite é absoluto: em SI esse resíduo é da ordem de 1e-7 a 1e-11 nos modelos de litosfera, então o padrão `denok = 1e-4` (e o 1e-5 do exemplo `continental_rift_non_dimensional`) para o Uzawa já na iteração 0 e deixa a velocidade compressível. Com `nondimensionalization = True` o mesmo valor é 1/(veloc0·h0)² = 1,3e8 vezes mais exigente em 2D, e 1/(veloc0·h0²)² em 3D.
 
 **Evidência:** no mesmo caso do item 27, passo 0:
 
@@ -437,7 +439,7 @@ As iterações de Uzawa param quando `denok`, o quadrado da norma de $G^T v$ (o 
 
 Os cenários do tapioca usam `denok = 1e-14` e não são afetados.
 
-**Sugestão** (não executada): usar um critério relativo, por exemplo `denok` dividido pelo resíduo inicial ou por $\lVert G\rVert\,\lVert v\rVert$, ou ao menos mudar o padrão para 1e-14. **Julia:** repete o C++, converte `denok` no modo adimensional e avisa quando `denok` > 1e-10.
+**Sugestão** (não executada): usar um critério relativo, por exemplo `denok` dividido pelo resíduo inicial ou por $\lVert G\rVert\,\lVert v\rVert$, ou ao menos mudar o padrão para 1e-14. **Julia:** repete o C++, converte `denok` no modo adimensional (por (veloc0·h0)² em 2D e (veloc0·h0²)² em 3D) e avisa quando `denok` > 1e-10 em 2D, ou > 1e-10·dz² em 3D. Até a versão de 29/11/2026 o Julia usava o fator do 2D também em 3D: a tolerância ficava (h0)² = 9e10 vezes mais exigente que a do C++ no `model2` 3D, com cerca de 89 iterações de Uzawa por iteração não linear em vez de 5 a 15, e a rodada ficava cerca de 20 vezes mais lenta que a do C++. Com a correção, o resíduo do Julia convertido coincide com o do C++ (76 em SI = 1,07e-3 × (veloc0·h0²)² na primeira iteração) e o `model2` em 81 × 5 × 17 nós passa de 308 s para 34 s, contra 47 s do C++, com 4 processos.
 
 # 29. O FSSA não tem efeito em 3D
 

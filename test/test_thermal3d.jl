@@ -55,6 +55,17 @@ function main()
     T, d, _ = run_case(m, (i, j, k) -> 1000 * (1 - j / 40), (i, j, k) -> (0.0, v, 0.0), 60, 1e17)
     e = max_error(T, d, (i, j, k) -> 1000 * (1 - exp(Pe * (j / 40 - 1))) / (1 - exp(-Pe)))
     report(e < 1, @sprintf("3D steady advection-diffusion in y, mesh Pe %.0f: max. error %.3g of 1000", Pe / 40 / 2, e))
+    # 5. periodic_boundary: a wave advected once around the domain in x returns to the initial position, with decay
+    errs = map((21, 41, 81)) do n
+        m = ModelParameters(; dimensions = 3, Nx = n, Ny = 3, Nz = 3, Lx = L, Ly = L, domain_depth = L, solver_relative_tolerance = 1e-13,
+            periodic_boundary = true, temperature_bc_top = false, temperature_bc_bottom = false,
+            temperature_bc_front = false, temperature_bc_back = false)
+        U = 1e-9; steps = 4(n - 1); kp = U * L / 20; t = L / U
+        T, d, _ = run_case(m, (i, j, k) -> 1000sinpi(2i / (n - 1)), (i, j, k) -> (U, 0.0, 0.0), steps, t / steps; kappa = (i, j, k) -> kp)
+        max_error(T, d, (i, j, k) -> 1000sinpi(2i / (n - 1)) * exp(-4pi^2 * kp * t / L^2))
+    end
+    ord = log2(errs[2] / errs[3])
+    report(1.8 < ord < 2.2, @sprintf("3D periodic, advection+diffusion: errors %.3g %.3g %.3g, order %.2f", errs..., ord))
     PETSc.finalize(P)
 end
 main()

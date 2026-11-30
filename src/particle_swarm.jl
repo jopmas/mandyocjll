@@ -45,17 +45,17 @@ const POINT_NOT_FOUND = -367   # DMLOCATEPOINT_POINT_NOT_FOUND
 function owned_cell(c::CellContext, x, z)
     m = c.m
     (x < 0 || x > m.Lx || z < -m.domain_depth || z > 0) && return POINT_NOT_FOUND
-    mi = trunc(Int, x / element_size_x(m)) - c.si
-    mk = trunc(Int, (z + m.domain_depth) / element_size_z(m)) - c.sk
+    mi = element_index_x(m, x) - c.si
+    mk = element_index_z(m, z) - c.sk
     (0 <= mi < c.milocal && 0 <= mk < c.mklocal) || return POINT_NOT_FOUND
     return mi + mk * c.milocal
 end
 function owned_cell(c::CellContext, x, y, z)
     m = c.m
     (x < 0 || x > m.Lx || y < 0 || y > m.Ly || z < -m.domain_depth || z > 0) && return POINT_NOT_FOUND
-    mi = trunc(Int, x / element_size_x(m)) - c.si
-    mj = trunc(Int, y / element_size_y(m)) - c.sj
-    mk = trunc(Int, (z + m.domain_depth) / element_size_z(m)) - c.sk
+    mi = element_index_x(m, x) - c.si
+    mj = element_index_y(m, y) - c.sj
+    mk = element_index_z(m, z) - c.sk
     (0 <= mi < c.milocal && 0 <= mj < c.mjlocal && 0 <= mk < c.mklocal) || return POINT_NOT_FOUND
     return mi + (mj + mk * c.mjlocal) * c.milocal
 end
@@ -136,7 +136,6 @@ function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, i
     end
     LibPETSc.DMSwarmFinalizeFieldRegister(petsclib, particle_swarm)
 
-    dx, dz = element_size_x(m), element_size_z(m)                   # dx_const, dz_const
     ppe = particles_per_element(m)                                  # particles_per_ele
     cells = [(i, k) for k in sk:min(sk + mklocal, m.Nz - 1)-1 for i in si:min(si + milocal, m.Nx - 1)-1]
     LibPETSc.DMSwarmSetLocalSizes(petsclib, particle_swarm, PInt(length(cells) * ppe), PInt(4))
@@ -150,8 +149,10 @@ function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, i
             p += 1
             id = (k * (m.Nx - 1) + i) * ppe + cx * m.particles_per_element_z + cz + 1
             rx = unit_random(m.random_seed, id, 1); rz = unit_random(m.random_seed, id, 2)
-            coor[2p-1] = i * dx + (0.5 + cx + rx * m.particles_perturb_factor) * dx / m.particles_per_element_x
-            coor[2p] = -m.domain_depth + k * dz + (0.5 + cz + rz * m.particles_perturb_factor) * dz / m.particles_per_element_z
+            dx, dz = element_dx(m, i), element_dz(m, k)                # dx_const, dz_const in a uniform mesh
+            x0 = uniform_x(m) ? i * dx : node_x(m, i); z0 = uniform_z(m) ? -m.domain_depth + k * dz : node_z(m, k)
+            coor[2p-1] = x0 + (0.5 + cx + rx * m.particles_perturb_factor) * dx / m.particles_per_element_x
+            coor[2p] = z0 + (0.5 + cz + rz * m.particles_perturb_factor) * dz / m.particles_per_element_z
             itag[p] = id; strain[p] = 0.0
             layer[p], viscosity_factor[p] = init(coor[2p-1], coor[2p], id)
         end
@@ -168,10 +169,7 @@ linear_interpolation(rx, rz, v0, v1, v2, v3) =
     (1 - rx) * (1 - rz) * v0 + rx * (1 - rz) * v1 + (1 - rx) * rz * v2 + rx * rz * v3
 
 function interpolate_velocity(m, V, x, z)                           # V: VV
-    dx, dz = element_size_x(m), element_size_z(m)
-    i = clamp(trunc(Int, x / dx), 0, m.Nx - 2)
-    k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
-    rx = x / dx - i; rz = (z + m.domain_depth) / dz - k
+    (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z)
     if m.periodic_boundary                  # use the periodic image available on this rank
         i < firstindex(V, 2) && (i += m.Nx)
         i + 1 > lastindex(V, 2) && (i -= m.Nx)
@@ -189,16 +187,31 @@ function keep_inside(m, x, z)
     return x, clamp(z, e - m.domain_depth, -e)
 end
 
+"Velocity at the time t_n + f*dt of the step: linear between V0 (t_n, Veloc) and V1 (t_n+1, Veloc_fut)."
+function velocity_in_time(m, V0, V1, x, z, f)
+    u0, w0 = interpolate_velocity(m, V0, x, z)
+    V1 === V0 && return u0, w0
+    u1, w1 = interpolate_velocity(m, V1, x, z)
+    return (1 - f) * u0 + f * u1, (1 - f) * w0 + f * w1
+end
+
+"""
+Mean velocity of the step by the fourth-order Runge-Kutta (x_n+1 = x_n + dt*v), with the velocity varying linearly
+in time from V0 (t_n) to V1 (t_n+1); V1 = V0 for a velocity constant in the step. V0 and V1 need ghosts for the
+stages in the neighbor element (da_advection, stencil 2).
+"""
+function runge_kutta_4_velocity(m, V0, V1, x, z, dt)
+    uA, wA = velocity_in_time(m, V0, V1, x, z, 0.0)
+    uB, wB = velocity_in_time(m, V0, V1, keep_inside(m, x + uA * dt / 2, z + wA * dt / 2)..., 0.5)
+    uC, wC = velocity_in_time(m, V0, V1, keep_inside(m, x + uB * dt / 2, z + wB * dt / 2)..., 0.5)
+    uD, wD = velocity_in_time(m, V0, V1, keep_inside(m, x + uC * dt, z + wC * dt)..., 1.0)
+    return (uA + 2uB + 2uC + uD) / 6, (wA + 2wB + 2wC + wD) / 6
+end
+
 function advect_coordinates!(m, coor, V, dt)
     for p in 1:length(coor)÷2
         x, z = coor[2p-1], coor[2p]
-        uA, wA = interpolate_velocity(m, V, x, z)                   # vxA, vzA
-        if m.use_runge_kutta_4
-            uB, wB = interpolate_velocity(m, V, keep_inside(m, x + uA * dt / 2, z + wA * dt / 2)...)
-            uC, wC = interpolate_velocity(m, V, keep_inside(m, x + uB * dt / 2, z + wB * dt / 2)...)
-            uD, wD = interpolate_velocity(m, V, keep_inside(m, x + uC * dt, z + wC * dt)...)
-            uA = (uA + 2uB + 2uC + uD) / 6; wA = (wA + 2wB + 2wC + wD) / 6
-        end
+        uA, wA = m.use_runge_kutta_4 ? runge_kutta_4_velocity(m, V, V, x, z, dt) : interpolate_velocity(m, V, x, z)
         # final position: particles crossing an open boundary leave, and DMSwarmMigrate removes them
         x += dt * uA
         coor[2p-1] = m.periodic_boundary ? mod(x, m.Lx) : x

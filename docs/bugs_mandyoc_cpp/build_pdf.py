@@ -1,4 +1,4 @@
-"""Builds bugs_mandyoc_cpp.pdf from the .md, using only Python and xelatex: python3 docs/build_pdf.py"""
+"""Builds bugs_mandyoc_cpp.pdf from the .md, using only Python and xelatex: python3 docs/bugs_mandyoc_cpp/build_pdf.py"""
 import re
 import shutil
 import subprocess

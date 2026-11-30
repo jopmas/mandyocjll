@@ -16,7 +16,7 @@ O objetivo do porte foi ter um código:
 - **comparável com o C++**: cada parte foi validada contra o Mandyoc com as mesmas entradas, em geral até a precisão de máquina ou do solver;
 - **mais fácil de ler e modificar**: o código tem cerca de 3.400 linhas de Julia (o C++ tem mais de 10.000), com nomes descritivos e comentários que apontam a função equivalente do C++;
 - **independente da partição**: os resultados não dependem do número de processos MPI, o que no C++ não acontece em vários pontos;
-- **com os bugs do C++ corrigidos e documentados**: 31 itens estão no documento `docs/bugs_mandyoc_cpp.pdf`, com uma sugestão de correção para o C++ e o tratamento dado no Julia.
+- **com os bugs do C++ corrigidos e documentados**: 31 itens estão no documento `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf`, com uma sugestão de correção para o C++ e o tratamento dado no Julia.
 
 Esta apostila explica o modelo físico, os métodos numéricos, a organização do código, como montar, rodar e processar um cenário, e como o código foi validado. Ela foi escrita para quem vai trabalhar no código depois: a ideia é que, ao terminar, o leitor saiba onde está cada parte do modelo e como testar uma mudança.
 
@@ -29,13 +29,17 @@ Esta apostila explica o modelo físico, os métodos numéricos, a organização 
 | Stokes Q1-P0 com iterações de Uzawa, FSSA, iterações não lineares e rampa de viscosidade | sim | sim |
 | 13 reologias, plasticidade de Drucker-Prager com amolecimento, cicatrização da deformação | sim | sim |
 | Calor radiogênico, adiabático e por cisalhamento; difusividade por camada; fluxo de calor na base | sim | sim |
-| Superfície livre rastreada e processos superficiais (difusão e três modos de sedimentação) | sim | não (como no C++) |
-| Magmatismo: fusão parcial, calor latente, extração e extrusão | sim | não (como no C++) |
-| Fronteira periódica | sim | não (como no C++) |
+| Superfície livre rastreada e processos superficiais (difusão e três modos de sedimentação) | sim | sim (novo; o C++ não tem) |
+| Erosão e sedimentação com a FastScape (`sp_mode = fastscape`, novo) | sim | sim |
+| Magmatismo: fusão parcial, calor latente, extração e extrusão | sim | sim (novo; o C++ não tem) |
+| Fronteira periódica | sim | sim (novo; o C++ não tem) |
+| `T_initial` analítico, saídas de litologia e de trajetórias | sim | sim (novo; o C++ não tem) |
 | Velocidades variáveis no tempo (`scale_bcv.txt`, `multi_velocity`) | sim | sim |
 | `nondimensionalization` | sim (em unidades SI) | sim |
 | Saídas zarr, conversão para NetCDF | sim | sim |
-| Runge-Kutta 4 (`RK4`) | aguardando a correção no C++ | aguardando |
+| Runge-Kutta 4 (`RK4`), com a velocidade variando no tempo | sim | sim |
+| Checkpoints e restart (`snapshot_interval`, `-restart`; no C++ só num branch em desenvolvimento) | sim (novo) | sim (novo) |
+| Malha refinada (`mesh_from_ascii`; o C++ só tem malha uniforme) | sim (novo) | sim (novo) |
 
 ## Como ler esta apostila
 
@@ -120,6 +124,14 @@ com $\theta$ = `theta_FSSA`. No C++ o peso efetivo do termo é diferente do nomi
 ## Processos superficiais
 
 Com `sp_surface_tracking`, uma linha de pontos acompanha a superfície da rocha. Ela é transportada com a velocidade e reamostrada em pontos igualmente espaçados a cada passo. Com `sp_surface_processes`, a superfície também muda por difusão ($\partial h / \partial t = \kappa_s \nabla^2 h$, modo `diffusion`) ou por sedimentação (`sedimentation_only`, `sedimentation_rate_limited` e `theunissen_sedimentation`, este com progradação a partir das margens). Depois da mudança, as partículas de ar abaixo da superfície viram sedimento (a camada ativa de `sediment_layers.txt`), e as de rocha acima dela viram ar.
+
+O modo `fastscape` (novo, não existe no C++) entrega a superfície à FastScape (Braun & Willett, 2013; Yuan et al., 2019), que resolve a erosão fluvial pela lei de potência do canal (*stream power law*), a difusão das encostas e, opcionalmente, o transporte e a deposição marinhos:
+
+$$
+\frac{\partial h}{\partial t} = U - K_f A^m S^n + K_d \nabla^2 h + \frac{G}{A} \int_A \left( U - \frac{\partial h}{\partial t} \right) dA
+$$
+
+onde $U$ é o soerguimento (aqui, a mudança tectônica da superfície calculada pelo mandyocjll), $A$ a área de drenagem, $S$ a declividade, $K_f$ = `fastscape_kf`, $K_d$ = `fastscape_kd` e $G$ = `fastscape_g` o coeficiente de deposição. Em 2D a superfície é um perfil: a FastScape o vê como uma faixa de rios paralelos de largura `fastscape_strip_width`, de modo que a área de drenagem de um ponto é o comprimento do perfil a montante vezes essa largura.
 
 ## Magmatismo
 
@@ -209,11 +221,28 @@ As caixas tracejadas só existem quando a opção correspondente está ligada.
 
 A superfície rastreada é um vetor de pontos $(x, z)$ replicado em todos os processos. A advecção de cada ponto é feita pelo processo dono do elemento onde ele está, e o resultado é somado entre os processos. Isso evita os problemas da superfície dividida entre processos do C++ (bugs 18 a 21) e mantém os resultados independentes da partição.
 
+Em 3D (novo) a superfície é a altura de uma grade regular de pontos em $(x, y)$, também replicada. Ela é transportada por um passo semi-Lagrangiano: a altura nova de um ponto da grade é a altura no ponto de partida $(x, y) - \Delta t\, \mathbf{v}$ (achado com duas iterações de ponto fixo), mais $\Delta t$ vezes a velocidade vertical ali. Em primeira ordem em $\Delta t$ é o mesmo esquema do 2D (mover os pontos e reamostrar).
+
+O acoplamento com a FastScape (`src/fastscape.jl`) chama a biblioteca em Fortran (`Fastscapelib_jll`) só no processo 0, porque ela guarda uma única grade em variáveis globais; a superfície nova é enviada aos outros processos. A grade da FastScape é a própria grade dos pontos da superfície (em 2D, a faixa de 4 linhas idênticas e periódica em y). A cada passo: (1) a mudança da superfície desde a última chamada é passada como taxa de soerguimento; (2) a FastScape roda durante $\Delta t$ em subpassos de no máximo `fastscape_dt_max` anos, aplicando o soerguimento e a erosão em cada um; (3) a altura nova substitui a superfície e as partículas cruzadas por ela mudam de camada. A FastScape guarda o seu próprio embasamento, e por isso sabe onde há sedimento.
+
 A fusão é calculada em cada atualização das partículas (`melt_particle!`), em precisão simples, como no C++. O calor latente entra na equação do calor com o $\Delta\phi$ projetado na malha, e a extração (`extract_melt!`, em `src/magmatism.jl`) soma o aumento de $\phi$ nos nós desde a última extração.
 
 ## Três dimensões
 
-O 3D usa os mesmos métodos com hexaedros trilineares: 27 pontos de Gauss, $K$ de 24 × 24 por elemento, o mesmo Uzawa (a função `uzawa!` é compartilhada) e a advecção de Euler. As partículas são localizadas pela mesma regra, com a biblioteca em C. As saídas têm as dimensões `(time, z, y, x)`. Como no C++, não há superfície rastreada, magmatismo nem fronteira periódica em 3D; diferente do C++, o mandyocjll tem em 3D a difusividade por camada, o aquecimento por cisalhamento, o fluxo de calor na base e o FSSA.
+O 3D usa os mesmos métodos com hexaedros trilineares: 27 pontos de Gauss, $K$ de 24 × 24 por elemento, o mesmo Uzawa (a função `uzawa!` é compartilhada) e a advecção de Euler. As partículas são localizadas pela mesma regra, com a biblioteca em C. As saídas têm as dimensões `(time, z, y, x)`. Diferente do C++, o mandyocjll tem em 3D a difusividade por camada, o aquecimento por cisalhamento, o fluxo de calor na base e o FSSA, e também o que o 3D do C++ não tem:
+
+- **Magmatismo**: a fusão das partículas, o calor latente e os campos de fusão são os do 2D. A extração soma o volume novo à superfície como uma gaussiana 2D ($\sigma$ = 10 km) centrada na partícula mais rasa que fundiu. O volume é a integral de $\phi$ na malha (regra do trapézio); o 2D mantém a regra do C++ (soma nos nós vezes a área do elemento).
+- **Fronteira periódica** em x: como no 2D, os nós 0 e Nx-1 são o mesmo ponto. O último elemento em x escreve as suas equações no nó Nx (a imagem do nó 0, `equation_nodes3`), a equação do nó Nx-1 o iguala ao nó 0, os campos nodais das partículas são somados nos dois nós (`sum_periodic3!`), e as partículas e a superfície que cruzam x = 0 ou Lx dão a volta.
+- **Superfície e processos superficiais**: a superfície é uma grade regular em (x, y), transportada por um passo semi-Lagrangiano; os modos de sedimentação do 2D são aplicados a cada linha em x, com um nível do mar único.
+- **`T_initial`** 0 e 1 sem arquivo, e as **saídas** de litologia (malha 2 vezes mais fina em cada direção) e de trajetórias.
+
+## Malha refinada
+
+Com `mesh_from_ascii = True`, os nós da malha estruturada (a mesma DMDA) não são igualmente espaçados: as coordenadas vêm de `x_nodes.txt`, `z_nodes.txt` (e `y_nodes.txt`). O que depende do tamanho dos elementos passa a usar o de cada um: as matrizes de elemento do calor e do Stokes são calculadas para cada tamanho de elemento e guardadas (`ElementSizes`; numa malha com zonas refinadas, são poucos tamanhos), a localização de um ponto é uma busca binária nos nós de cada direção (`locate_x`, `locate_z`), as partículas de cada elemento se espalham nele como na malha uniforme (por isso ficam mais densas nas zonas refinadas), o passo de tempo usa o menor elemento e a superfície guarda pontos regulares com o espaçamento do menor elemento, para a FastScape e os processos superficiais continuarem numa grade regular. Na malha uniforme, as contas são exatamente as de antes. A localização das partículas é sempre a do mandyocjll (o *shim*), porque a localização nativa do PETSc supõe malha uniforme.
+
+## Checkpoints e restart
+
+Um checkpoint (`src/checkpoint.jl`) é uma pasta `checkpoint_<passo>` em zarr, gravada a cada `snapshot_interval` anos: os vetores das malhas em ordem natural (independente da partição), as partículas de cada processo, a superfície e o estado da FastScape, os tempos das saídas já escritas e o estado do laço de tempo. A pasta é escrita como `.tmp` e renomeada só quando completa. No restart, o modelo é montado a partir das entradas como numa rodada nova e depois recebe o estado do checkpoint; com outro número de processos, cada processo lê todos os arquivos de partículas e fica com as dos seus elementos, porque a migração do DMSwarm só alcança os processos vizinhos.
 
 ## Adimensionalização
 
@@ -232,16 +261,20 @@ No C++, `nondimensionalization = True` resolve as equações em unidades da prof
 | `src/stokes.jl`, `src/stokes3d.jl` | Stokes Q1-P0, FSSA, iterações de Uzawa (`uzawa!`) |
 | `src/rheology.jl` | `LayerProperties`, viscosidade das partículas, partículas $\to$ malha, ar, pressão, o `Model` e o passo de tempo |
 | `src/rheology3d.jl` | as mesmas funções em 3D e o construtor `Model3D` |
-| `src/surface.jl` | superfície rastreada e processos superficiais |
+| `src/surface.jl` | superfície rastreada e processos superficiais, em 2D e 3D |
+| `src/fastscape.jl` | acoplamento com a FastScape: chamadas da API em Fortran, no processo 0 |
 | `src/magmatism.jl` | extração e extrusão do magma |
 | `src/reader.jl` | leitura de `param.txt`, `interfaces.txt`, campos ASCII e arquivos com tempos |
 | `src/particle_control.jl` | adição e remoção de partículas em 2D |
 | `src/output.jl` | escritor de zarr (formato v2, sem dependências externas) |
+| `src/checkpoint.jl` | checkpoints (`snapshot_interval`) e restart (`-restart`) |
+| `src/fastscape.jl` | acoplamento com a FastScape |
 | `src/main.jl` | `run_scenario`: lê o cenário, monta o modelo e roda o laço de tempo |
 | `bin/mandyocjll` | linha de comando, lançamento do MPI e uso da imagem compilada |
 | `csrc/cell_dm_shim.c` | 12 linhas de C que ligam a localização das partículas em Julia ao PETSc |
 | `tools/use_petsc.jl` | escolhe o PETSc e o MPI (`LocalPreferences.toml`) |
 | `tools/zarr2nc.py` | converte as saídas zarr em NetCDF |
+| `tools/refined_mesh.py` | nós de uma malha refinada a partir de zonas, e um cenário uniforme interpolado neles |
 | `test/` | testes e comparações com o C++ |
 | `examples/` | exemplos do Mandyoc, também como cenários SVG do tapIOca |
 | `docs/` | documentação, a tabela de nomes, o documento de bugs e esta apostila |
@@ -400,6 +433,123 @@ python make_inputs.py
 
 e as saídas são lidas da mesma forma, com a dimensão `y` a mais (`T.sel(y=30e3, method="nearest")` dá uma seção).
 
+# Tutoriais das novidades
+
+Os tutoriais deste capítulo cobrem o que o mandyocjll tem a mais que o Mandyoc em C++: a FastScape, a malha refinada, os checkpoints e o restart, e o 3D completo. Cada um foi executado para esta apostila; os tutoriais equivalentes no tapIOca (desenhar o cenário no Inkscape e pôr estas opções no `setup`) estão na apostila do tapIOca.
+
+## Erosão e sedimentação com a FastScape
+
+1. **Escolha um cenário com uma camada de sedimentos.** Com o tapIOca, parta de `examples/svg_scenarios/rifting_sedimentation`; sem ele, acrescente às entradas uma camada de espessura nula com as propriedades dos sedimentos.
+2. **Ligue o modo `fastscape`** no `param.txt` (unidades da FastScape: m e anos):
+
+```
+sp_surface_tracking   = True
+sp_surface_processes  = True
+sp_mode               = fastscape
+fastscape_kf          = 1.0e-5     # erodibilidade dos rios (m^(1-2m)/ano)
+fastscape_kd          = 1.0e-2     # difusividade das encostas (m2/ano)
+fastscape_strip_width = 20000      # 2D: largura do rio que o perfil representa (m)
+fastscape_marine      = True       # deposição marinha abaixo do nível do mar
+surface_particles_per_element = 6
+```
+
+3. **Diga qual camada recebe os sedimentos** em `sediment_layers.txt`: o número de mudanças no tempo, a camada (contada de 0, a mais funda) e um par `tempo (Myr) camada` por mudança. O tapIOca escreve esse arquivo. Sem mudanças:
+
+```
+0
+6
+```
+
+4. **Rode** como no capítulo anterior. A cada passo, a mudança tectônica da superfície vira soerguimento para a FastScape, que erode e deposita; as partículas de rocha acima da superfície nova viram ar, e as de ar abaixo dela, sedimento.
+5. **Veja a superfície** em `surface.zarr` (uma linha por saída):
+
+```python
+import xarray as xr
+s = xr.open_zarr("surface.zarr").surface
+(s.isel(time=-1) - s.isel(time=0)).plot()                # mudança da superfície
+```
+
+## Malha refinada
+
+A malha refinada diminui os elementos numa faixa em $x$ e numa faixa de profundidade; a malha continua estruturada, então a faixa em $x$ refina a coluna inteira de elementos e a faixa de profundidade, a linha inteira.
+
+1. **Com o tapIOca**, ponha as zonas no `setup` (`refine_x = 550 km, 850 km, 2.5 km` e `refine_z = 0 km, 120 km, 2.5 km`, este em profundidade abaixo do topo do domínio) ou na linha de comando:
+
+```bash
+tapioca-svg rifting.svg -o rifting_refinado --dx 10 --dz 10 --code mandyocjll \
+    --refine-x "550, 850, 2.5" --refine-z "0, 120, 2.5"
+```
+
+2. **Sem o tapIOca**, parta de um cenário uniforme e use `tools/refined_mesh.py`, que gera os nós e interpola as entradas neles (aqui $z$ é a coordenada do mandyocjll, de $-l_z$ a 0):
+
+```bash
+python ~/opt/mandyocjll/tools/refined_mesh.py uniforme refinado \
+    --x 600e3 1000e3 5000 --z -100e3 0 5000
+```
+
+3. **Confira** a pasta nova: `x_nodes.txt` e `z_nodes.txt` (uma coordenada por linha), `mesh_from_ascii = True` e os novos `nx` e `nz` no `param.txt`. No início da rodada, o mandyocjll escreve o menor elemento: `mesh 205 x 43 (refined: smallest element 4997 x 4992 m)`.
+4. **Rode** normalmente. O passo de tempo é limitado pelo menor elemento.
+5. **Leia as saídas** com as coordenadas dos nós, que não são igualmente espaçadas: use `pcolormesh` (o `imshow` supõe espaçamento constante):
+
+```python
+import xarray as xr, matplotlib.pyplot as plt
+T = xr.open_zarr("temperature.zarr").temperature.isel(time=-1)
+plt.pcolormesh(T.x / 1e3, T.z / 1e3, T, shading="auto")
+```
+
+   No rift de validação, uma malha refinada (5 km numa faixa central e nos 100 km de cima, 10 km fora) ficou 30 vezes mais perto da malha uniforme de 5 km na temperatura do que a malha uniforme de 10 km, e levou 16 s contra 39 s da malha fina.
+
+## Checkpoints e restart
+
+1. **Peça checkpoints** no `param.txt`: o intervalo em anos e quantos guardar.
+
+```
+snapshot_interval = 1000000
+snapshot_files    = 2
+```
+
+   A cada 1 Myr, o mandyocjll grava a pasta `checkpoint_<passo>` na pasta de saída, com os campos, todas as partículas (cada processo grava as suas), a superfície, o estado da FastScape e o estado do laço de tempo (`checkpoint.txt`, legível). São cerca de 40 bytes por partícula: 0,7 GB para os 17 milhões de partículas do `rft_sed_melt`.
+2. **Recomece** com as mesmas opções da rodada e `-restart last` (ou o nome de uma pasta `checkpoint_<passo>`):
+
+```bash
+~/opt/mandyocjll/bin/mandyocjll -n 40 -restart last
+```
+
+   A rodada continua no passo seguinte ao checkpoint e acrescenta as saídas aos `.zarr` que já existem. O número de processos pode mudar. Antes de recomeçar, pode-se mudar `time_max`, `step_max`, `step_print` e `snapshot_interval` no `param.txt`; a malha tem de ser a mesma.
+3. **No Hypatia**, edite a linha `MANDYOC_OPTIONS=` do `run_hypatia.sh` (acrescentando `-restart last`), guarde o `FD.out` anterior e submeta de novo com `sbatch run_hypatia.sh`.
+4. **O que esperar:** com o mesmo número de processos, a rodada recomeçada é igual à rodada sem restart, dentro da diferença entre duas rodadas iguais; com outro número de processos, dentro da diferença que a troca de processos já causa.
+
+## Um cenário 3D completo
+
+O 3D do mandyocjll tem o que o 3D do C++ não tem: magmatismo, superfície e processos superficiais, fronteira periódica, RK4, `T_initial` sem arquivo, litologia e trajetórias.
+
+1. **Gere o rift 3D** do exemplo `model2`:
+
+```bash
+cd ~/opt/mandyocjll/examples/continental_rift_non_dimensional/model2
+python make_inputs.py
+```
+
+2. **Ligue as opções** no `param.txt`:
+
+```
+RK4                  = Runge-Kutta
+magmatism            = on
+magmatism_extraction = on
+sp_surface_tracking  = True
+sp_surface_processes = True
+sp_mode              = theunissen_sedimentation
+export_lithology     = True
+```
+
+   e crie `sediment_layers.txt` (`0` e a camada dos sedimentos) e `sedimentation_rate.txt` (`1` e `0 25`: a partir de 0 Myr, 25 m²/ano). Os modos de sedimentação são os do 2D aplicados a cada linha em $x$, e `sedimentation_rate` é o volume por unidade de comprimento em $y$. `periodic_boundary = True` torna o domínio periódico em $x$; com deslizamento livre no topo e na base, fixe a velocidade tangencial numa das faces, porque uma translação em $x$ fica livre.
+3. **Rode:** `~/opt/mandyocjll/bin/mandyocjll -n 4 -seed 0,2 -strain_seed 0.0,1.0`.
+4. **Leia as saídas,** que têm a dimensão $y$: `T.sel(y=30e3, method="nearest")` dá uma seção; `surface.zarr` tem as dimensões `(time, y, x)`; a litologia está numa malha 2 vezes mais fina que os elementos em cada direção.
+
+## RK4
+
+`RK4 = Runge-Kutta` troca os 4 subpassos de Euler da advecção por um passo de Runge-Kutta de quarta ordem, com a velocidade variando linearmente no tempo ao longo do passo, em 2D e em 3D (também com a fronteira periódica). O teste `test/test_runge_kutta_4.jl` mostra a ordem 5 do erro de um passo, contra a ordem 2 do Euler.
+
 # Validação
 
 Cada parte do código foi validada de duas formas: por testes com solução conhecida (`test/`) e por comparação com o C++ nas mesmas entradas. As comparações usam o erro relativo na norma L2, $\|a - b\|/\|b\|$. Os detalhes de cada caso estão em `docs/validation.md`; esta seção mostra os principais.
@@ -412,10 +562,13 @@ julia --project=. test/mpirun.jl 4 test_thermal.jl       # 4 processos
 julia --project=. test/mpirun.jl 4 test_stokes.jl
 julia --project=. test/mpirun.jl 4 test_thermal3d.jl
 julia --project=. test/mpirun.jl 4 test_stokes3d.jl
+julia --project=. test/mpirun.jl 4 test_surface.jl
+julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
+julia --project=. test/mpirun.jl 4 test_runge_kutta_4.jl
 julia --project=. test/mpirun.jl 4 test_particle_control.jl native
 ```
 
-Cada teste imprime `RESULT OK` ou `RESULT FAIL`. Eles verificam, entre outros: a ordem de convergência 2 da difusão e do Stokes, soluções estacionárias exatas nos nós (duas camadas de difusividade diferente, calor radiogênico, escoamento de Couette em duas camadas), o peso efetivo do FSSA, a migração de 243.000 partículas entre processos e o controle de partículas, sempre com 1 e 4 processos.
+Cada teste imprime `RESULT OK` ou `RESULT FAIL`. Eles verificam, entre outros: a ordem de convergência 2 da difusão e do Stokes, soluções estacionárias exatas nos nós (duas camadas de difusividade diferente, calor radiogênico, escoamento de Couette em duas camadas), o peso efetivo do FSSA, a migração de 243.000 partículas entre processos e o controle de partículas, sempre com 1 e 4 processos. `test_surface.jl` move a superfície 2D e 3D com uma velocidade prescrita e compara com a altura exata (erro de 30 m para um soerguimento de 3 km, vindo da interpolação no espaço, igual em 2D e 3D), e compara o perfil estacionário de um rio da FastScape, com soerguimento uniforme, com a solução discreta exata (erro relativo de 5e-15, na faixa 2D e na grade 3D). Em 3D, `test_thermal3d.jl` e `test_stokes3d.jl` também testam a fronteira periódica: uma onda transportada uma volta inteira no domínio (ordem 2, com os mesmos erros do teste 2D), o escoamento de Couette em duas camadas (erro de 1e-14) e um modo de deslizamento livre periódico em x (ordem 2), com 1, 3 e 4 processos. O magmatismo e a fronteira periódica do 3D foram comparados com o 2D em cenários extrudados em y: no rift com fusão desde o início, a fração de fusão e a depleção ficam a 1% do 2D e o volume extraído por unidade de comprimento em y é o mesmo (5,71e9 contra 5,72e9 m²); no caso de van Keken periódico, a velocidade fica a 2-3% do 2D (as partículas estão em posições diferentes), com a velocidade em x = 0 e x = Lx igual até 1e-16. `test_refined_mesh.jl` resolve o calor e o Stokes em malhas esticadas (espaçamento variando por um fator 3, ordem 2) e em malhas com zonas refinadas (duas camadas de difusividade e Couette exatos nos nós) e confere que todas as partículas ficam no elemento e no processo certos. O restart foi conferido recomeçando rodadas 2D (com magmatismo, com FastScape e numa malha refinada) e 3D no meio: com o mesmo número de processos, o resultado é igual ao da rodada sem restart dentro da diferença entre duas rodadas iguais; com 2, 3 e 4 processos a partir de um checkpoint de 4, o número de partículas ao fim é o mesmo.
 
 ![Duas camadas de difusividade diferente (exemplo `two_layers_with_variable_conductivity`): temperatura após 50 Myr contra a solução analítica estacionária; erro máximo de 0,87 °C.](figures/fig_two_layers.png)
 
@@ -444,6 +597,10 @@ Cada teste imprime `RESULT OK` ou `RESULT FAIL`. Eles verificam, entre outros: a
 
 ![Processos superficiais: mudança da superfície após 3 passos nos quatro modos. Nos modos `diffusion` e `sedimentation_only` a mudança é pequena e o C++ só a escreve com resolução de 0,1 m (6 algarismos em 40 km), daí os degraus; nos modos de sedimentação as curvas se sobrepõem.](figures/fig_surface_processes.png)
 
+A FastScape não existe no C++, então sua validação é feita contra soluções exatas. Com soerguimento uniforme e um único nível de base, o perfil estacionário de um rio com $n = 1$ é exato na forma discreta: $h_i - h_0 = \sum_{j \le i} (U/K_f)\, \Delta x\, A_j^{-m}$, com $A_j$ a área a montante. A FastScape acoplada reproduz esse perfil com erro relativo de $10^{-15}$, tanto na faixa 2D quanto na grade 3D. No rift do exemplo `continental_rift_with_surface_processes` (malha de 10 km, 20 Myr, 4 processos), a FastScape erode os ombros e preenche a bacia, e o relevo fica muito menor que sem processos. A difusão com o `sp_d_c = 1 m²/s` do exemplo aplaina tudo. Com os 6.401 pontos de superfície que o tapIOca escreve (`surface_particles_per_element = 40`), a rodada com FastScape levou 663 s, contra 402 s sem processos. A difusão explícita do Mandyoc precisou de 2 pontos por elemento: com 40, ela exige cerca de $2 \times 10^7$ subpassos por passo de tempo.
+
+![Acima: perfil estacionário de um rio da FastScape (soerguimento de 1 mm/ano, $K_f = 2 \times 10^{-5}$, $m = 0{,}4$, largura de 20 km) contra a solução discreta exata (`test/test_surface.jl`). Abaixo: superfície do rift de `continental_rift_with_surface_processes` (malha de 10 km) de 0 a 20 Myr sem processos superficiais, com difusão (`sp_d_c = 1 m²/s`) e com a FastScape (com transporte marinho).](figures/fig_fastscape.png)
+
 ![Magmatismo: fração de fusão, extrusão (nos dois códigos em x = 0, bug 25) e a queda do incremento de fusão com o número de iterações não lineares (bug 22).](figures/fig_magmatism.png)
 
 ![O critério de Uzawa e a adimensionalização: divergente relativo da velocidade e velocidade vertical a 100 km de profundidade. Com `denok = 1e-5` em SI, o C++ para o Uzawa sem impor a incompressibilidade (bug 28); com o `denok` equivalente, o C++ dimensional, o C++ adimensional e o mandyocjll coincidem.](figures/fig_denok_nondimensional.png)
@@ -456,7 +613,7 @@ Em todas as comparações, o mandyocjll foi rodado também com 4 processos. Os r
 
 # Diferenças em relação ao C++
 
-O documento `docs/bugs_mandyoc_cpp.pdf` lista 31 problemas do C++, cada um com o local no código, a evidência, uma sugestão de correção e o que o mandyocjll faz. Os mais relevantes para quem usa o código são:
+O documento `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf` lista 31 problemas do C++, cada um com o local no código, a evidência, uma sugestão de correção e o que o mandyocjll faz. Os mais relevantes para quem usa o código são:
 
 | Item | Problema no C++ | No mandyocjll |
 |---|---|---|
@@ -480,7 +637,7 @@ Além disso, algumas opções foram mantidas exatamente como no C++ para que as 
 - Nomes descritivos, com o nome do Mandyoc no comentário (`docs/rename_table.csv`, que também registra cada nome novo).
 - Comentários e mensagens em inglês.
 - Uma opção de `param.txt` que muda o resultado e não foi portada deve interromper a rodada (`check_unsupported` em `src/main.jl`), nunca ser ignorada em silêncio.
-- Um bug do C++ é corrigido no Julia, documentado em `docs/bugs_mandyoc_cpp.md` (refaça o PDF com `python3 docs/build_pdf.py`) e, quando útil, reproduzível com uma opção.
+- Um bug do C++ é corrigido no Julia, documentado em `docs/bugs_mandyoc_cpp/bugs_mandyoc_cpp.md` (refaça o PDF com `python3 docs/bugs_mandyoc_cpp/build_pdf.py`) e, quando útil, reproduzível com uma opção.
 - O resultado não pode depender do número de processos.
 
 ## Roteiro para uma mudança
@@ -517,8 +674,10 @@ O C++ deve ser compilado numa cópia temporária, sem alterar os repositórios d
 
 # Pendências
 
-- **RK4**: o Runge-Kutta do C++ não funciona (bugs 1 e 2); será portado quando for corrigido no C++.
-- **Restart** e `T_initial` diferente de 0 e 1 (use `temperature_from_ascii`).
-- **3D**: superfície rastreada, processos superficiais, magmatismo e fronteira periódica, que também não existem no 3D do C++.
-- **Saídas**: litologia e trajetórias de partículas em 3D.
+- **RK4**: comparar com o Runge-Kutta corrigido do C++ (teste em andamento no Hypatia).
+- `T_initial` diferente de 0 e 1 (use `temperature_from_ascii`).
+- **Malha refinada**: os *snapshots* e o vídeo do `post_processing` usam `imshow` e saem distorcidos; o passo de tempo usa o menor elemento em todo o domínio.
+- **3D**: duas rodadas 3D iguais não se repetem bit a bit (ordem das partículas depois da migração).
+- **3D**: uma validação longa de um cenário 3D completo.
+- **FastScape**: $K_f$ e $K_d$ por litologia da superfície (hoje são uniformes) e a estratigrafia da FastScape (`FastScape_Strati`).
 - **Validação longa**: comparar um cenário completo com fusão natural (por exemplo, os casos `Ho35S1` de `tests_rft`) ao longo de dezenas de Myr, e o caso de referência `continental_rift_with_magmatism` dos testes do Mandyoc.

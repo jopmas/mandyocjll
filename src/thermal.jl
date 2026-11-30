@@ -8,8 +8,8 @@ struct ElementMatrices
     TKe::Matrix{Float64}; TMe::Matrix{Float64}; TFe::Vector{Float64}   # TKe, TMe, TFe
 end
 
-function ElementMatrices(m::ModelParameters)                        # montaKeThermal_general_2d
-    dx, dz = element_size_x(m), element_size_z(m)                   # dx_const, dz_const
+# montaKeThermal_general_2d, for an element of size dx x dz
+function ElementMatrices(m::ModelParameters, dx, dz)
     g = (-sqrt(0.6), 0.0, sqrt(0.6)); w = (5 / 9, 8 / 9, 5 / 9)      # r06, r5p9, r8p9
     NT, NT_x, NT_z = zeros(4, 9), zeros(4, 9), zeros(4, 9); gw = zeros(9)
     q = 0
@@ -28,10 +28,21 @@ function ElementMatrices(m::ModelParameters)                        # montaKeThe
     TFe = [sum(gw[q] * NT[i, q] for q in 1:9) / m.heat_capacity for i in 1:4]
     return ElementMatrices(NT, NT_x, NT_z, gw, TKe, TMe, TFe)
 end
+ElementMatrices(m::ModelParameters) = ElementMatrices(m, element_size_x(m), element_size_z(m))   # uniform mesh
+
+"""
+Element matrices of each size of element, built when first used: a single one in a uniform mesh, a few in a
+refined mesh (the sizes of the refined zones and of the transitions).
+"""
+struct ElementSizes{E, N}
+    make::Function                       # (sizes...) -> matrices
+    table::Dict{NTuple{N, Float64}, E}
+end
+ElementSizes{E, N}(make) where {E, N} = ElementSizes{E, N}(make, Dict{NTuple{N, Float64}, E}())
+element_at(es::ElementSizes, sizes...) = get!(() -> es.make(sizes...), es.table, sizes)
 
 # montaKeThermal_simplif_2d: advection + artificial diffusion + diffusion
-function advection_diffusion!(TCe, e::ElementMatrices, m, u, w, kappa)
-    dx, dz = element_size_x(m), element_size_z(m)
+function advection_diffusion!(TCe, e::ElementMatrices, m, u, w, kappa, dx, dz)
     eps_upwind(a) = a < -1 ? -1 - 1 / a : a <= 1 ? 0.0 : 1 - 1 / a   # eps
     kappa_arti = (eps_upwind(u * dx / 2kappa) * u * dx + eps_upwind(w * dz / 2kappa) * w * dz) / 2
     speed2 = u^2 + w^2                                              # mod_vv^2
@@ -49,7 +60,7 @@ end
 
 mutable struct ThermalSolver{D, V, M, K}
     m::ModelParameters
-    element::ElementMatrices
+    element::ElementSizes{ElementMatrices, 2}   # matrices of each element size
     da_Thermal::D                        # da_Thermal
     da_Veloc::D                          # da_Veloc
     thermal_matrix_lhs::M                # TA
@@ -105,7 +116,7 @@ function ThermalSolver(m::ModelParameters, da_Thermal, da_Veloc, temperature)   
     end
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "thermal_")
-    s = ThermalSolver(m, ElementMatrices(m), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
+    s = ThermalSolver(m, ElementSizes{ElementMatrices, 2}((dx, dz) -> ElementMatrices(m, dx, dz)), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
         global_vec(), ksp, bc_values, mask, local_vec(), local_vec(), local_vec(), local_vec(), local_vec(), local_vec(),
         LibPETSc.DMCreateLocalVector(P, da_Veloc), 0)
     global_to_local(da_Thermal, mask, s.local_temperature_bc_mask)
@@ -155,14 +166,15 @@ function assemble_lhs!(s::ThermalSolver, velocity_next, dt)         # AssembleA_
         TCe = zeros(4, 4); values = zeros(16); index = zeros(PInt, 4)
         for ek in element_ranges(m, s.da_Thermal)[2], ei in element_ranges(m, s.da_Thermal)[1]
             u, w = mean_velocity(V, ei, ek)
-            advection_diffusion!(TCe, s.element, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek))
+            dx, dz = element_dx(m, ei), element_dz(m, ek); e = element_at(s.element, dx, dz)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), dx, dz)
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             nodes = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))
             for a in 1:4
                 index[a] = row(nodes[a]...)
                 free = C[nodes[a]...] != 0
                 for b in 1:4                                        # PETSc reads row by row
-                    values[4(a-1)+b] = free ? s.element.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b] : 0.0
+                    values[4(a-1)+b] = free ? e.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b] : 0.0
                 end
             end
             LibPETSc.MatSetValuesLocal(P, A, PInt(4), index, PInt(4), index, values, LibPETSc.ADD_VALUES)
@@ -173,7 +185,7 @@ function assemble_lhs!(s::ThermalSolver, velocity_next, dt)         # AssembleA_
 end
 
 function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_Thermal_2d
-    m, e = s.m, s.element
+    m = s.m
     one_minus_theta = 1 - m.thermal_time_theta                      # comp_alpha_thermal
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     LibPETSc.VecZeroEntries(P, s.local_thermal_rhs)
@@ -185,7 +197,8 @@ function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_
         TCe = zeros(4, 4)
         for ek in element_ranges(m, s.da_Thermal)[2], ei in element_ranges(m, s.da_Thermal)[1]
             u, w = mean_velocity(V, ei, ek)
-            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek))
+            dx, dz = element_dx(m, ei), element_dz(m, ek); e = element_at(s.element, dx, dz)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), dx, dz)
             old = ((ei, ek), (ei + 1, ek), (ei, ek + 1), (ei + 1, ek + 1))
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             new = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))
@@ -228,7 +241,7 @@ temperature step of the flow through one element, with the conductivity of the m
 """
 function basal_heat_flow!(s::ThermalSolver, temperature)
     m = s.m
-    step = m.basal_heat_flow * element_size_z(m) / (m.thermal_diffusivity * m.mantle_density * m.heat_capacity)  # delta_T_basal
+    step = m.basal_heat_flow * element_dz(m, 0) / (m.thermal_diffusivity * m.mantle_density * m.heat_capacity)  # delta_T_basal
     _, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, s.da_Thermal))
     sk == 0 || return temperature        # the rank does not own the bottom row
     mk >= 2 || error("basal_heat needs at least two rows of nodes per rank in z")

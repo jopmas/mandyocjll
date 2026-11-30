@@ -11,11 +11,12 @@ end
 
 # same sequence as the C++ code with 1 rank; here it does not depend on the rank
 function candidate_points(m, step, i, k)
-    dx, dz = element_size_x(m), element_size_z(m)
+    dx, dz = element_dx(m, i), element_dz(m, k)
+    x0 = uniform_x(m) ? i * dx : node_x(m, i); z0 = uniform_z(m) ? k * dz - m.domain_depth : node_z(m, k)
     seed = Ref{Cuint}((UInt64(step) * 1234577 + UInt64(k) * UInt64(m.Nx) + UInt64(i)) % Cuint)   # cell_seed
     uniform() = 2.0 * Float32(ccall(:rand_r, Cint, (Ptr{Cuint},), seed)) / Float64(Float32(typemax(Int32))) - 1.0
     return [(rx = uniform(); rz = uniform();
-        (i * dx + (0.5rx + 0.5) * dx, k * dz - m.domain_depth + (0.5rz + 0.5) * dz)) for _ in 1:10]
+        (x0 + (0.5rx + 0.5) * dx, z0 + (0.5rz + 0.5) * dz)) for _ in 1:10]
 end
 
 "Indices of the particles of the element or, if it is empty, of the closest neighboring elements."
@@ -37,13 +38,13 @@ tie in the removal: the C++ code breaks the tie by the order in the rank (`cpp_o
 broken by the position, so the result does not depend on the number of ranks.
 """
 function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :native, cpp_order = false)
-    dx, dz, e = element_size_x(m), element_size_z(m), m.boundary_offset
+    e = m.boundary_offset
     coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64)
     n = length(coor) ÷ 2
     buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
     for p in 1:n
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
-        c = (clamp(trunc(Int, x / dx), 0, m.Nx - 2), clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2))
+        c = (locate_x(m, x)[1], locate_z(m, z)[1])
         push!(get!(() -> Int[], buckets, c), p)
     end
     ppe = particles_per_element(m)                                  # particles_per_ele

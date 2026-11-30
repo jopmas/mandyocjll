@@ -9,6 +9,7 @@ zarr_type(::Type{Float32}) = "<f4"
 zarr_type(::Type{Float64}) = "<f8"
 zarr_type(::Type{Int8}) = "|i1"
 zarr_type(::Type{Int32}) = "<i4"
+zarr_type(::Type{Int64}) = "<i8"
 json(x::AbstractString) = "\"" * replace(x, "\\" => "\\\\", "\"" => "\\\"") * "\""
 json(x::Real) = string(x)
 json(x::Nothing) = "null"
@@ -117,13 +118,13 @@ function write_times(w, store)
 end
 
 # regular mesh: one chunk per step; `fields` = [(name, type, unit, matrix [x, z])]
-function write_mesh_store(w, variable, Nx, Nz, Lx, Lz, fields)
+function write_mesh_store(w, variable, Nx, Nz, Lx, Lz, fields; xs = range(0, Lx, length = Nx), zs = range(-Lz, 0, length = Nz))
     store = joinpath(w.path, "$variable.zarr"); nt = length(w.times)
     x, z = axis_array("x", Nx), axis_array("z", Nz)
     arrays = vcat(time_arrays(), [x, z], [ZarrArray(n, T, ["time", "z", "x"], [1, Nz, Nx],
         Dict{String, Any}("long_name" => n, "units" => u)) for (n, T, u, _) in fields])
     if nt == 1
-        write_chunk(store, x, (0,), range(0, Lx, length = Nx), w.level); write_chunk(store, z, (0,), range(-Lz, 0, length = Nz), w.level)
+        write_chunk(store, x, (0,), xs, w.level); write_chunk(store, z, (0,), zs, w.level)
     end
     for (a, (_, _, _, data)) in zip(arrays[5:end], fields); write_chunk(store, a, (nt - 1, 0, 0), data, w.level); end
     write_times(w, store)
@@ -149,20 +150,32 @@ function gather_field3(vec, da, dof, Nx, Ny, Nz, root)
 end
 
 # regular 3D mesh: one chunk per step, dims (time, z, y, x); `fields` = [(name, type, unit, array [x, y, z])]
-function write_mesh_store3(w, variable, m, fields)
-    store = joinpath(w.path, "$variable.zarr"); nt = length(w.times)
-    x, y, z = axis_array("x", m.Nx), axis_array("y", m.Ny), axis_array("z", m.Nz)
-    arrays = vcat(time_arrays(), [x, y, z], [ZarrArray(n, T, ["time", "z", "y", "x"], [1, m.Nz, m.Ny, m.Nx],
+function write_mesh_store3(w, variable, m, fields; sizes = (m.Nx, m.Ny, m.Nz),
+    coordinates = (x_coordinates(m), y_coordinates(m), z_coordinates(m)))
+    store = joinpath(w.path, "$variable.zarr"); nt = length(w.times); Nx, Ny, Nz = sizes
+    x, y, z = axis_array("x", Nx), axis_array("y", Ny), axis_array("z", Nz)
+    arrays = vcat(time_arrays(), [x, y, z], [ZarrArray(n, T, ["time", "z", "y", "x"], [1, Nz, Ny, Nx],
         Dict{String, Any}("long_name" => n, "units" => u)) for (n, T, u, _) in fields])
     if nt == 1
-        write_chunk(store, x, (0,), range(0, m.Lx, length = m.Nx), w.level); write_chunk(store, y, (0,), range(0, m.Ly, length = m.Ny), w.level)
-        write_chunk(store, z, (0,), range(-m.domain_depth, 0, length = m.Nz), w.level)
+        write_chunk(store, x, (0,), coordinates[1], w.level); write_chunk(store, y, (0,), coordinates[2], w.level)
+        write_chunk(store, z, (0,), coordinates[3], w.level)
     end
     for (a, (_, _, _, data)) in zip(arrays[6:end], fields); write_chunk(store, a, (nt - 1, 0, 0, 0), data, w.level); end
     write_times(w, store)
-    shapes = Dict{String, Vector{Int}}("time" => [nt], "step" => [nt], "x" => [m.Nx], "y" => [m.Ny], "z" => [m.Nz])
-    for (n, _, _, _) in fields; shapes[n] = [nt, m.Nz, m.Ny, m.Nx]; end
+    shapes = Dict{String, Vector{Int}}("time" => [nt], "step" => [nt], "x" => [Nx], "y" => [Ny], "z" => [Nz])
+    for (n, _, _, _) in fields; shapes[n] = [nt, Nz, Ny, Nx]; end
     write_metadata(store, arrays, shapes, w.level)
+end
+
+"Cell of a point in a mesh with each element split in r: r * element + the cell inside it (0 to r - 1)."
+fine_index(element, fraction, r) = r * element + clamp(trunc(Int, fraction * r), 0, r - 1)
+"Nodes of the mesh with each element split in r, along :x, :y or :z (as the lithology)."
+function fine_coordinates(m, axis, r)
+    nodes = axis == :x ? collect(x_coordinates(m)) : axis == :y ? collect(y_coordinates(m)) : collect(z_coordinates(m))
+    axis == :x && uniform_x(m) && return range(0, m.Lx, length = r * (m.Nx - 1) + 1)
+    axis == :y && uniform_y(m) && return range(0, m.Ly, length = r * (m.Ny - 1) + 1)
+    axis == :z && uniform_z(m) && return range(-m.domain_depth, 0, length = r * (m.Nz - 1) + 1)
+    return vcat([nodes[e] + q * (nodes[e+1] - nodes[e]) / r for e in 1:length(nodes)-1 for q in 0:r-1], nodes[end])
 end
 
 "Lithology on a 5 times finer mesh, as tapIOca does with the litho_* files."
@@ -172,20 +185,39 @@ function lithology_mesh(m, particle_swarm, root)
     with_field(particle_swarm, PIC_COORDINATES, Float64) do c
         with_field(particle_swarm, "layer", PInt) do layer
             for p in eachindex(layer)
-                i = trunc(Int, c[2p-1] * 5 / element_size_x(m)); j = trunc(Int, -c[2p] * 5 / element_size_z(m))
-                0 <= i < n && 0 <= j < k && (local_mesh[i+1, k-j] = layer[p])
+                if uniform_x(m) && uniform_z(m)
+                    i = trunc(Int, c[2p-1] * 5 / element_size_x(m)); j = trunc(Int, -c[2p] * 5 / element_size_z(m))
+                    0 <= i < n && 0 <= j < k && (local_mesh[i+1, k-j] = layer[p])
+                else                     # each element split in 5 x 5 cells; the cell goes to its upper node, as above
+                    i, j = fine_index(locate_x(m, c[2p-1])..., 5), fine_index(locate_z(m, c[2p])..., 5)
+                    local_mesh[i+1, min(j + 2, k)] = layer[p]
+                end
             end
         end
     end
     mesh = MPI.Reduce(local_mesh, max, MPI.COMM_WORLD; root)
     mesh === nothing && return nothing
-    while any(<(0), mesh)                # cells without particles: copy from a neighbor
+    return fill_empty_cells!(mesh)
+end
+
+"""
+Cells without particles (-1) get the layer of a neighbor, repeated until all are filled. The neighbors are tried
+in the order of the 2D code: above, below, left, right (and, in 3D, then front and back).
+"""
+function fill_empty_cells!(mesh)
+    N = ndims(mesh)
+    steps = N == 2 ? (CartesianIndex(0, 1), CartesianIndex(0, -1), CartesianIndex(-1, 0), CartesianIndex(1, 0)) :
+        (CartesianIndex(0, 0, 1), CartesianIndex(0, 0, -1), CartesianIndex(-1, 0, 0), CartesianIndex(1, 0, 0),
+         CartesianIndex(0, -1, 0), CartesianIndex(0, 1, 0))
+    inside = CartesianIndices(mesh)
+    while any(<(0), mesh)
         old = copy(mesh); changed = false
-        for j in 1:k, i in 1:n
-            old[i, j] < 0 || continue
-            for (a, b) in ((i, j + 1), (i, j - 1), (i - 1, j), (i + 1, j))
-                if 1 <= a <= n && 1 <= b <= k && old[a, b] >= 0
-                    mesh[i, j] = old[a, b]; changed = true
+        for c in inside
+            old[c] < 0 || continue
+            for d in steps
+                a = c + d
+                if a in inside && old[a] >= 0
+                    mesh[c] = old[a]; changed = true
                     break
                 end
             end
@@ -195,31 +227,72 @@ function lithology_mesh(m, particle_swarm, root)
     return mesh
 end
 
-"Trajectories of the first particle of each element (those the C++ code writes to step_*)."
+"""
+Lithology in 3D on a mesh `LITHOLOGY_REFINEMENT_3D` times finer than the elements in each direction (5 in 2D; less
+in 3D to keep the memory and the files small): dimensions [x, y, z].
+"""
+const LITHOLOGY_REFINEMENT_3D = 2
+function lithology_mesh3(m, particle_swarm, root)
+    r = LITHOLOGY_REFINEMENT_3D
+    n, q, k = r * (m.Nx - 1) + 1, r * (m.Ny - 1) + 1, r * (m.Nz - 1) + 1
+    local_mesh = fill(Int8(-1), n, q, k)
+    with_field(particle_swarm, PIC_COORDINATES, Float64) do c
+        with_field(particle_swarm, "layer", PInt) do layer
+            for p in eachindex(layer)
+                if uniform_mesh(m)
+                    i = trunc(Int, c[3p-2] * r / element_size_x(m)); j = trunc(Int, c[3p-1] * r / element_size_y(m))
+                    l = trunc(Int, -c[3p] * r / element_size_z(m))
+                    0 <= i < n && 0 <= j < q && 0 <= l < k && (local_mesh[i+1, j+1, k-l] = layer[p])
+                else
+                    i, j = fine_index(locate_x(m, c[3p-2])..., r), fine_index(locate_y(m, c[3p-1])..., r)
+                    l = fine_index(locate_z(m, c[3p])..., r)
+                    local_mesh[i+1, j+1, min(l + 2, k)] = layer[p]
+                end
+            end
+        end
+    end
+    mesh = MPI.Reduce(local_mesh, max, MPI.COMM_WORLD; root)
+    mesh === nothing && return nothing
+    return fill_empty_cells!(mesh)
+end
+
+"""
+Trajectories of the first particle of each element (those the C++ code writes to step_*); in 3D with y, and the
+id is the element (x first, then y, then z), as in 2D.
+"""
 function write_trajectories(w, m, particle_swarm, root)
-    comm = MPI.COMM_WORLD; ppe = particles_per_element(m)
+    comm = MPI.COMM_WORLD; ppe = particles_per_element(m); three = m.dimensions == 3; d = three ? 3 : 2
     tag = with_field(copy, particle_swarm, "itag", PInt); coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64)
     layer = with_field(copy, particle_swarm, "layer", PInt); strain = with_field(copy, particle_swarm, "strain_fac", Float64)
     keep = findall(t -> t > 0 && (t - 1) % ppe == 0, tag)
-    local_values = zeros(5, length(keep))
+    nv = d + 3                           # element, coordinates, layer, strain
+    local_values = zeros(nv, length(keep))
     for (n, p) in enumerate(keep)
-        local_values[:, n] .= ((tag[p] - 1) ÷ ppe, coor[2p-1], coor[2p], layer[p], strain[p])
+        local_values[1, n] = (tag[p] - 1) ÷ ppe
+        for c in 1:d; local_values[1+c, n] = coor[d*(p-1)+c]; end
+        local_values[d+2, n] = layer[p]; local_values[d+3, n] = strain[p]
     end
     counts = MPI.Gather(Int32(length(local_values)), comm; root)
     MPI.Comm_rank(comm) == root || (MPI.Gatherv!(local_values, nothing, comm; root); return)
-    all_values = zeros(5, sum(counts) ÷ 5); MPI.Gatherv!(local_values, VBuffer(all_values, counts), comm; root)
-    ne = (m.Nx - 1) * (m.Nz - 1); nt = length(w.times); store = joinpath(w.path, "particles_trajectories.zarr")
-    x, z, l, s = fill(-999.0, ne), fill(-999.0, ne), fill(-1, ne), fill(-999.0, ne)   # removed particles, as in particles2netcdf.jl
-    for c in eachcol(all_values); i = Int(c[1]) + 1; x[i] = c[2]; z[i] = c[3]; l[i] = Int(c[4]); s[i] = c[5]; end
+    all_values = zeros(nv, sum(counts) ÷ nv); MPI.Gatherv!(local_values, VBuffer(all_values, counts), comm; root)
+    ne = (m.Nx - 1) * (m.Nz - 1) * (three ? m.Ny - 1 : 1); nt = length(w.times); store = joinpath(w.path, "particles_trajectories.zarr")
+    xyz = [fill(-999.0, ne) for _ in 1:d]; l, s = fill(-1, ne), fill(-999.0, ne)   # removed particles, as in particles2netcdf.jl
+    for c in eachcol(all_values)
+        i = Int(c[1]) + 1
+        for q in 1:d; xyz[q][i] = c[1+q]; end
+        l[i] = Int(c[d+2]); s[i] = c[d+3]
+    end
     variable(n, T, a) = ZarrArray(n, T, ["time", "id"], [1, ne], Dict{String, Any}("long_name" => n, a...))
     id = ZarrArray("id", Int32, ["id"], [ne], Dict{String, Any}("long_name" => "particle_id", "cf_role" => "trajectory_id"))
-    arrays = vcat(time_arrays(), [id, variable("x", Float32, ("units" => "m", "axis" => "X")), variable("z", Float32, ("units" => "m", "axis" => "Z")),
-        variable("lithology", Int8, ("coordinates" => "time z x",)), variable("strain", Float32, ("units" => "dimensionless",))])
+    names = three ? ("x", "y", "z") : ("x", "z")
+    coords = [variable(n, Float32, ("units" => "m", "axis" => uppercase(n))) for n in names]
+    arrays = vcat(time_arrays(), [id], coords, [variable("lithology", Int8, ("coordinates" => "time " * join(reverse(names), " "),)),
+        variable("strain", Float32, ("units" => "dimensionless",))])
     nt == 1 && write_chunk(store, id, (0,), 10000 .+ (0:ne-1), w.level)
-    for (a, data) in zip(arrays[4:7], (x, z, l, s)); write_chunk(store, a, (nt - 1, 0), data, w.level); end
+    for (a, data) in zip(arrays[4:end], (xyz..., l, s)); write_chunk(store, a, (nt - 1, 0), data, w.level); end
     write_times(w, store)
     shapes = Dict{String, Vector{Int}}("time" => [nt], "step" => [nt], "id" => [ne])
-    for a in arrays[4:7]; shapes[a.name] = [nt, ne]; end
+    for a in arrays[4:end]; shapes[a.name] = [nt, ne]; end
     write_metadata(store, arrays, shapes, w.level, Dict{String, Any}("Conventions" => "CF-1.8", "featureType" => "trajectory",
         "description" => "particle trajectories", "reference_timestep" => "0"))
 end
@@ -234,6 +307,20 @@ function write_surface_store(w, surface, Lx)
     write_chunk(store, height, (nt - 1, 0), surface.z, w.level)
     write_times(w, store)
     write_metadata(store, arrays, Dict{String, Vector{Int}}("time" => [nt], "step" => [nt], "x" => [n], "surface" => [nt, n]), w.level)
+end
+
+"Surface in 3D (surface.zarr): the height of the regular points, dimensions (time, y, x)."
+function write_surface_store(w, surface::Surface3D, Lx)
+    store = joinpath(w.path, "surface.zarr"); nt = length(w.times); nx, ny = size(surface.z)
+    x, y = axis_array("x", nx), axis_array("y", ny)
+    height = ZarrArray("surface", Float32, ["time", "y", "x"], [1, ny, nx], Dict{String, Any}("long_name" => "surface", "units" => "m"))
+    arrays = vcat(time_arrays(), [x, y, height])
+    if nt == 1
+        write_chunk(store, x, (0,), surface.x, w.level); write_chunk(store, y, (0,), surface.y, w.level)
+    end
+    write_chunk(store, height, (nt - 1, 0, 0), surface.z, w.level)
+    write_times(w, store)
+    write_metadata(store, arrays, Dict{String, Vector{Int}}("time" => [nt], "step" => [nt], "x" => [nx], "y" => [ny], "surface" => [nt, ny, nx]), w.level)
 end
 
 "Appends the current state of the model to the zarr stores."
@@ -260,6 +347,13 @@ function write_output!(w::OutputWriter, s::Model, step; surface = nothing)
                 [(name, T, u, a[1, :, :, :])]
             write_mesh_store3(w, name, m, fields)
         end
+        if w.export_lithology
+            root = length(w.variables) % np; mesh = lithology_mesh3(m, s.particle_swarm, root)
+            mesh === nothing || write_mesh_store3(w, "lithology", m, [("lithology", Int8, "ID", mesh)]; sizes = size(mesh),
+                coordinates = Tuple(fine_coordinates(m, a, LITHOLOGY_REFINEMENT_3D) for a in (:x, :y, :z)))
+        end
+        w.write_particles && write_trajectories(w, m, s.particle_swarm, (length(w.variables) + 1) % np)
+        surface !== nothing && rank == length(w.variables) % np && write_surface_store(w, surface, m.Lx)
         MPI.Barrier(comm); w.seconds += MPI.Wtime() - start
         return
     end
@@ -269,11 +363,12 @@ function write_output!(w::OutputWriter, s::Model, step; surface = nothing)
         a === nothing && continue
         a[abs.(a) .< 1e-50] .= 0
         fields = dof == 2 ? [("vx", T, u, a[1, :, :]), ("vz", T, u, a[2, :, :])] : [(name, T, u, a[1, :, :])]
-        write_mesh_store(w, name, m.Nx, m.Nz, m.Lx, m.domain_depth, fields)
+        write_mesh_store(w, name, m.Nx, m.Nz, m.Lx, m.domain_depth, fields; xs = x_coordinates(m), zs = z_coordinates(m))
     end
     if w.export_lithology
         root = length(w.variables) % np; mesh = lithology_mesh(m, s.particle_swarm, root)
-        mesh === nothing || write_mesh_store(w, "lithology", size(mesh)..., m.Lx, m.domain_depth, [("lithology", Int8, "ID", mesh)])
+        mesh === nothing || write_mesh_store(w, "lithology", size(mesh)..., m.Lx, m.domain_depth, [("lithology", Int8, "ID", mesh)];
+            xs = fine_coordinates(m, :x, 5), zs = fine_coordinates(m, :z, 5))
     end
     w.write_particles && write_trajectories(w, m, s.particle_swarm, (length(w.variables) + 1) % np)
     surface !== nothing && rank == (length(w.variables) + 2) % np && write_surface_store(w, surface, m.Lx)

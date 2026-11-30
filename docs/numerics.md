@@ -2,7 +2,7 @@
 
 mandyocjll follows the algorithms of Mandyoc (Sacek et al., 2022, and the C++ code) step by step. This page lists
 them briefly and then what is different. The bugs of the C++ code found during the port, and how they are handled
-here, are in [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf).
+here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf).
 
 ## Model
 
@@ -26,7 +26,8 @@ here, are in [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf).
 - **Surface**: the surface of `sp_surface_tracking`, advected with the particles and resampled every step, and the
   surface processes of `sp_mode` (diffusion and the sedimentation modes, with `sediment_layers.txt`,
   `sedimentation_rate.txt` and `base_level.txt`), which turn air particles below the surface into sediment and rock
-  above it into air (`sp.cpp`).
+  above it into air (`sp.cpp`). New: the coupling with FastScape (`sp_mode = fastscape`) and the surface in 3D
+  (below).
 - **Magmatism**: melt fraction, depletion and last increment of each particle, from a solidus that rises with the
   pressure and the depletion; the viscosity factor of the melt (Lu & Huismans, 2021); the latent heat in the heat
   equation; and, at the output steps, the extraction of the new melt to the surface as a Gaussian (sigma = 10 km)
@@ -49,7 +50,7 @@ here, are in [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf).
 | FSSA weight | the term is not weighted by `theta_FSSA` as intended (5 times larger with g = 10) and uses the `dRho` of the previous assembly (bugs 7 and 8) | consistent weight and the current `dRho`; `fssa_legacy = True` reproduces the C++ term |
 | Initial positions of the particles | depend on the number of ranks (`rand_r` per rank) | independent of the number of ranks |
 | Removal of particles | depends on the order of the particles in the rank (bug 15) | sorted by position: independent of the number of ranks |
-| RK4 | `break` stops the advection of the other particles; reads outside the ghosts (bugs 1, 2) | not available yet (the run stops) |
+| RK4 | `break` stops the advection of the other particles; reads outside the ghosts (bugs 1, 2); `Veloc_fut` in the four stages (corrected in mandyoc_jpm, branch `rk4`) | velocity linear in time from `Veloc` to `Veloc_fut`, stages kept inside the domain, 2D and 3D |
 | Advection mesh | stencil of `da_Veloc` | separate DMDA with stencil 2 |
 | Time step with dx ≠ dz | uses the wrong element size (bug 11) | corrected |
 | Nonlinear loop with zero initial velocity | stops at the first iteration (`Xi = nan`, bug 10) | continues |
@@ -66,3 +67,82 @@ here, are in [bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp.pdf).
 
 With these differences, the results of the two codes are not bit-identical. See [validation.md](validation.md) for
 the size of the differences.
+
+## Surface in 3D
+
+The C++ code has no surface in 3D. Here the surface is the height of a regular grid of points
+(`surface_particles_per_element` per element in x and in y), replicated on every rank. At each advection substep
+it moves with the velocity of the substep by a semi-Lagrangian step: the point that the velocity brings to the grid
+point (x, y) starts at (x, y) - dt v, found with two fixed point iterations, and the new height is the height there
+(bilinear interpolation) plus dt times the vertical velocity there. To first order in dt this is the 2D scheme (the
+points move with the velocity and the surface is resampled on the regular points). The velocity of each point is
+computed by the rank that owns its element and summed over the ranks, so the surface does not depend on the number
+of ranks. The particles above the surface become air, and the air below it the active sediment layer, with the
+height interpolated at the particle (in 2D the C++ code uses the mean of the two neighbors). `sp_mode = diffusion`
+is explicit in x and y, with the edges kept at the height of their neighbors, as in 2D.
+
+## Erosion and sedimentation with FastScape
+
+`sp_mode = fastscape` calls FastScapeLib (`Fastscapelib_jll`, the Fortran library of FastScape) on rank 0; the new
+surface is broadcast to the other ranks. The grid of FastScape is the grid of the surface points, so no
+interpolation is needed: in 3D the regular points; in 2D the profile of regular points (from 0 to `lx`) is extended
+to a strip of 4 identical rows spaced by `fastscape_strip_width`, periodic in y, so that each row is a river of
+that width (with 3 rows the periodic boundary of FastScape mixes the rows).
+
+At each step, after the advection of the surface:
+
+1. the change of the surface since the end of the last call of FastScape (the tectonics, and the extrusion of the
+   melt) is given to FastScape as an uplift rate, `(z - z_previous) / dt`;
+2. FastScape runs during dt in `ceil(dt / fastscape_dt_max)` substeps; each substep applies the uplift and then the
+   stream power law, the hillslope diffusion and, with `fastscape_marine`, the marine transport;
+3. the new height (in 2D the mean of the rows) replaces the surface, and the particles crossed by it change layer.
+
+FastScape keeps its own basement, so it knows where the sediments are (`fastscape_kfsed`, `fastscape_kdsed`,
+`fastscape_gsed`). The sides with a fixed base level (`fastscape_boundary`) are not eroded, but they move with the
+tectonics. `test/test_surface.jl` checks the steady river profile with uniform uplift against the exact discrete
+solution, in the 2D strip and on a 3D grid.
+
+## 3D features not in the C++ code
+
+The 3D C++ code has no magmatism, periodic boundary, surface, lithology and trajectory outputs, and only reads the
+initial temperature from a file. In mandyocjll they follow the 2D code:
+
+- **Magmatism**: the melting of the particles (`melt_particle!`, the same function), the latent heat in the heat
+  equation and the melt fields on the mesh are those of 2D. The extraction (`extract_melt!` for `Surface3D`) adds
+  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted
+  (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
+  code keeps the rule of the C++ code (sum of Phi on the nodes times the element area).
+- **Periodic boundary** (in x): as in 2D, nodes 0 and Nx-1 are the same point. The mesh is periodic in x with
+  stencil 2, the last element in x writes its equations on the node Nx (the image of node 0, `equation_nodes3`),
+  the equation of node Nx-1 makes it equal to node 0, the nodal fields of the particles are summed on the two
+  nodes (`sum_periodic3!`), the particles that cross x = 0 or Lx are wrapped (also the RK4 stages, which read the velocity of the periodic image of
+  the element when the rank has it only as a ghost), and so is the surface. With free slip
+  at the top and at the bottom a uniform velocity in x is free, as in 2D: fix the tangential velocity on one face.
+- **Sedimentation modes**: those of 2D applied to each row in x (each profile y = constant), with the sea level of
+  the whole surface (the mean height of its first quarter in x plus `sea_level`); `sedimentation_rate` is the
+  volume per unit length in y.
+- **`T_initial`** 0 and 1, as in the 3D C++ code (DM1_3d.cpp): 1 also varies in y.
+- **Outputs**: the lithology on a mesh 2 times finer (5 in 2D) and the trajectories of the first particle of each
+  element.
+
+## Refined mesh
+
+With `mesh_from_ascii` the nodes of the structured mesh (DMDA) are not equally spaced. The parts that depend on the
+size of the elements use the size of each one:
+
+- the element matrices of the heat equation and of Stokes (Q1-P0) are built for each size of element and kept
+  (`ElementSizes`): in a mesh with refined zones there are few sizes (those of the zones and of the transitions);
+- the location of a point (particles, surface, interpolation) is a binary search in the nodes of each direction
+  (`locate_x`, `locate_z`); the location of the particles is always that of mandyocjll (the native location of
+  PETSc assumes a uniform mesh);
+- the particles of each element are spread in the element as in a uniform mesh, so their density is higher in the
+  refined zones;
+- the time step uses the smallest element (as the C++ code, the largest velocity of the mesh over the smallest
+  element): it is conservative;
+- the surface keeps regular points spaced by the smallest element over `surface_particles_per_element`, so the
+  surface processes and FastScape keep a regular grid;
+- the outputs have the coordinates of the nodes, and the lithology the nodes of each element split in 5 (2 in 3D);
+- the volume of melt is the integral of Phi on the mesh (trapezoidal rule).
+
+In a uniform mesh nothing changes: the same arithmetic as before, and the same results.
+

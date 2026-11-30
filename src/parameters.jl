@@ -20,6 +20,10 @@ Base.@kwdef struct ModelParameters
     periodic_boundary::Bool = false            # periodic_boundary
     boundary_offset::Float64 = 1.0e-7          # epsilon_x
     advection_stencil_width::Int = 2           # new: mesh used only for advection (see the RK4 bug)
+    # new: coordinates of the nodes of a mesh refined in x, y or z (mesh_from_ascii, x_nodes.txt...); empty: uniform
+    x_nodes::Vector{Float64} = Float64[]       # 0 to Lx
+    y_nodes::Vector{Float64} = Float64[]       # 0 to Ly (3D)
+    z_nodes::Vector{Float64} = Float64[]       # -depth to 0
     thermal_time_theta::Float64 = 0.5          # alpha_thermal
     thermal_diffusivity::Float64 = 1.0e-6      # kappa
     thermal_expansion_coefficient::Float64 = 3.28e-5  # alpha_exp_thermo
@@ -90,9 +94,76 @@ Base.@kwdef struct ModelParameters
     velocity_bc_back_normal::Bool = true       # bcv_back_normal
     velocity_bc_back_tangential::Bool = false  # bcv_back_slip
 end
-element_size_x(m::ModelParameters) = m.Lx / (m.Nx - 1)            # dx_const
-element_size_y(m::ModelParameters) = m.Ly / (m.Ny - 1)            # dy_const
-element_size_z(m::ModelParameters) = m.domain_depth / (m.Nz - 1)  # dz_const
+# ---- geometry of the mesh ----------------------------------------------------------------------------
+# A uniform mesh (the C++ code) uses the constant element sizes; a refined mesh (x_nodes, y_nodes, z_nodes) the
+# coordinates of its nodes. element_size_* is the constant size and stops in a direction that is refined, so that
+# no code assumes a uniform mesh by mistake; the functions below work for both.
+uniform_x(m::ModelParameters) = isempty(m.x_nodes)
+uniform_y(m::ModelParameters) = isempty(m.y_nodes)
+uniform_z(m::ModelParameters) = isempty(m.z_nodes)
+uniform_mesh(m::ModelParameters) = uniform_x(m) && uniform_y(m) && uniform_z(m)
+element_size_x(m::ModelParameters) = (uniform_x(m) || refined_error("x"); m.Lx / (m.Nx - 1))            # dx_const
+element_size_y(m::ModelParameters) = (uniform_y(m) || refined_error("y"); m.Ly / (m.Ny - 1))            # dy_const
+element_size_z(m::ModelParameters) = (uniform_z(m) || refined_error("z"); m.domain_depth / (m.Nz - 1))  # dz_const
+refined_error(d) = error("internal: constant element size asked in the refined direction $d")
+
+"Coordinate of the node i (0-based) in x, y or z (z from -depth to 0)."
+node_x(m::ModelParameters, i) = uniform_x(m) ? i * element_size_x(m) : m.x_nodes[i+1]
+node_y(m::ModelParameters, j) = uniform_y(m) ? j * element_size_y(m) : m.y_nodes[j+1]
+node_z(m::ModelParameters, k) = uniform_z(m) ? -m.domain_depth + k * element_size_z(m) : m.z_nodes[k+1]
+"Size of the element i (0-based) in x, y or z."
+element_dx(m::ModelParameters, i) = uniform_x(m) ? element_size_x(m) : m.x_nodes[i+2] - m.x_nodes[i+1]
+element_dy(m::ModelParameters, j) = uniform_y(m) ? element_size_y(m) : m.y_nodes[j+2] - m.y_nodes[j+1]
+element_dz(m::ModelParameters, k) = uniform_z(m) ? element_size_z(m) : m.z_nodes[k+2] - m.z_nodes[k+1]
+"Smallest element in x, y or z."
+min_element_dx(m::ModelParameters) = uniform_x(m) ? element_size_x(m) : minimum(diff(m.x_nodes))
+min_element_dy(m::ModelParameters) = uniform_y(m) ? element_size_y(m) : minimum(diff(m.y_nodes))
+min_element_dz(m::ModelParameters) = uniform_z(m) ? element_size_z(m) : minimum(diff(m.z_nodes))
+
+"""
+Element (0-based, kept in the mesh) of the coordinate and position inside it (0 to 1 inside). In a uniform direction
+the arithmetic is that of the C++ code (trunc(x / dx)); in a refined one, a binary search.
+"""
+function locate_x(m::ModelParameters, x)
+    if uniform_x(m)
+        dx = element_size_x(m); i = clamp(trunc(Int, x / dx), 0, m.Nx - 2)
+        return i, x / dx - i
+    end
+    i = clamp(searchsortedlast(m.x_nodes, x) - 1, 0, m.Nx - 2)
+    return i, (x - m.x_nodes[i+1]) / (m.x_nodes[i+2] - m.x_nodes[i+1])
+end
+function locate_y(m::ModelParameters, y)
+    if uniform_y(m)
+        dy = element_size_y(m); j = clamp(trunc(Int, y / dy), 0, m.Ny - 2)
+        return j, y / dy - j
+    end
+    j = clamp(searchsortedlast(m.y_nodes, y) - 1, 0, m.Ny - 2)
+    return j, (y - m.y_nodes[j+1]) / (m.y_nodes[j+2] - m.y_nodes[j+1])
+end
+function locate_z(m::ModelParameters, z)                           # z from -depth to 0
+    if uniform_z(m)
+        dz = element_size_z(m); k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
+        return k, (z + m.domain_depth) / dz - k
+    end
+    k = clamp(searchsortedlast(m.z_nodes, z) - 1, 0, m.Nz - 2)
+    return k, (z - m.z_nodes[k+1]) / (m.z_nodes[k+2] - m.z_nodes[k+1])
+end
+
+"""
+Element of a point for the location of the particles (owned_cell): trunc(x / dx) in a uniform direction, as in the
+C++ code (a point outside the mesh gives an element outside it); in a refined one, the element of the binary search.
+"""
+element_index_x(m::ModelParameters, x) = uniform_x(m) ? trunc(Int, x / element_size_x(m)) :
+    (x >= m.Lx ? m.Nx - 1 : searchsortedlast(m.x_nodes, x) - 1)
+element_index_y(m::ModelParameters, y) = uniform_y(m) ? trunc(Int, y / element_size_y(m)) :
+    (y >= m.Ly ? m.Ny - 1 : searchsortedlast(m.y_nodes, y) - 1)
+element_index_z(m::ModelParameters, z) = uniform_z(m) ? trunc(Int, (z + m.domain_depth) / element_size_z(m)) :
+    (z >= 0 ? m.Nz - 1 : searchsortedlast(m.z_nodes, z) - 1)
+
+"Nodes along x (0 to Lx), y (0 to Ly) and z (-depth to 0), for the outputs."
+x_coordinates(m::ModelParameters) = uniform_x(m) ? range(0, m.Lx, length = m.Nx) : m.x_nodes
+y_coordinates(m::ModelParameters) = uniform_y(m) ? range(0, m.Ly, length = m.Ny) : m.y_nodes
+z_coordinates(m::ModelParameters) = uniform_z(m) ? range(-m.domain_depth, 0, length = m.Nz) : m.z_nodes
 particles_per_element(m::ModelParameters) =                       # particles_per_ele
     m.particles_per_element_x * m.particles_per_element_z * (m.dimensions == 3 ? m.particles_per_element_y : 1)
 stencil_width(m::ModelParameters) = m.periodic_boundary ? 2 : 1   # stencil_width (create_veloc)

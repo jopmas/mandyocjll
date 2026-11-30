@@ -86,7 +86,7 @@ function particle_viscosity(m::ModelParameters, range::ViscosityRange, l::LayerP
     return range.computed_min_viscosity * exp(f1 * log(eta / m.min_viscosity) / log(m.max_viscosity / m.min_viscosity))
 end
 
-# ---- moveSwarm: T, P, strain, viscosity and (Euler) position ----------------
+# ---- moveSwarm: T, P, strain, viscosity and (Euler or RK4) position --------
 "Calls f with the melt fields of the particles (X, Phi, dPhi), or with nothing without the magmatism."
 function with_melt_fields(f, m, swarm)
     m.use_magmatism || return f(nothing)
@@ -101,22 +101,25 @@ end
 
 """
 Updates the strain rate, the accumulated strain, the viscosity and the melt of the particles, and moves them
-(Euler) if `move`. `local_velocity` is from `da_advection`. Without `move`, dt only accumulates strain.
+if `move`: Euler with `local_velocity`, or RK4 with the local velocities at the start and at the end of the step
+(`runge_kutta_4 = (V0, V1)`); all from `da_advection`. Without `move`, dt only accumulates strain.
 Returns the position (x, z) of the shallowest particle that melted in this call (x_magma_high, z_magma_high),
 or (0, -depth) if none did.
 """
 function update_particles!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
-    local_pressure_thermal_mesh, dt; move = false)
+    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
     shallowest = Ref((0.0, -m.domain_depth))
-    PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh; write = false) do v, t, pr
+    extra = runge_kutta_4 === nothing ? () : runge_kutta_4
+    PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view(da_advection, v, 2), local_view(da_Thermal, t), local_view(da_Thermal, pr)
+        stages = isempty(rk) ? nothing : map(a -> local_view(da_advection, a, 2), rk)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do viscosity
         with_field(swarm, "strain_fac", Float64) do strain
         with_field(swarm, "strain_rate_fac", Float64) do strain_rate
         with_melt_fields(m, swarm) do melt
-            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move)
+            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages)
         end end end end end end
     end
     move && LibPETSc.DMSwarmMigrate(petsclib, swarm, LibPETSc.PETSC_TRUE)
@@ -157,14 +160,13 @@ end
 const MELT_TIE_DEPTH = 0.01              # (m)
 shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && x < x0)
 
-function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move)
-    dx, dz = element_size_x(m), element_size_z(m); e = m.boundary_offset
+function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing)
+    e = m.boundary_offset
     shallowest_x, shallowest_z = 0.0, -m.domain_depth           # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
     for p in eachindex(layer)
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
-        i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); k = clamp(trunc(Int, (z + m.domain_depth) / dz), 0, m.Nz - 2)
-        rx = x / dx - i; rz = (z + m.domain_depth) / dz - k
+        (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z); dx, dz = element_dx(m, i), element_dz(m, k)
         j = image(i, V, 2); q = image(i, T, 1)
         Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
         Pp = linear_interpolation(rx, rz, Pn[q, k], Pn[q+1, k], Pn[q, k+1], Pn[q+1, k+1])
@@ -179,8 +181,12 @@ function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain
         mean = (exx + ezz) / 3
         e2 = sqrt(((exx - mean)^2 + mean^2 + (ezz - mean)^2 + g^2 / 2) / 2)
         if move
-            u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1])
-            w = linear_interpolation(rx, rz, V[2, j, k], V[2, j+1, k], V[2, j, k+1], V[2, j+1, k+1])
+            if stages === nothing
+                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1])
+                w = linear_interpolation(rx, rz, V[2, j, k], V[2, j+1, k], V[2, j, k+1], V[2, j+1, k+1])
+            else    # RK4 from the position at t_n; T, P and the strain rate stay there, as in Euler
+                u, w = runge_kutta_4_velocity(m, stages..., x, z, dt)
+            end
             xn = coor[2p-1] + dt * u
             coor[2p-1] = m.periodic_boundary ? mod(xn, m.Lx) : xn
             coor[2p] += dt * w
@@ -222,7 +228,6 @@ MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
     L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
-    dx, dz = element_size_x(m), element_size_z(m)
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
         R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view(da_Thermal, a), arrays)
@@ -233,9 +238,8 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
             for p in eachindex(layer)
-                x, z = coor[2p-1], coor[2p] + m.domain_depth
-                i = clamp(trunc(Int, x / dx), 0, m.Nx - 2); k = clamp(trunc(Int, z / dz), 0, m.Nz - 2)
-                rx = clamp(x / dx - i, 0, 1); rz = clamp(z / dz - k, 0, 1); n = layer[p] + 1
+                (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
+                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1
                 h = layers.layer_radiogenic_heat[n]
                 m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
                 for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
@@ -358,6 +362,8 @@ mutable struct Model{D, V, S, F, TS, SS}
     pressure::V                          # Pressure
     pressure_thermal_mesh::V             # Pressure_aux
     local_velocity_advection::V          # local_V (da_advection)
+    local_velocity_start::V              # RK4: Veloc on da_advection
+    local_velocity_end::V                # RK4: Veloc_fut on da_advection
     local_temperature::V                 # local_Temper
     local_pressure_thermal_mesh::V       # local_P_aux
     stokes::SS
@@ -366,14 +372,14 @@ mutable struct Model{D, V, S, F, TS, SS}
     time_step_seconds::Float64           # dt_calor_sec
     time::Float64                        # tempo (s)
     nonlinear_iterations::Int
-    shallowest_melt::Tuple{Float64, Float64}   # x_magma_high, z_magma_high (of this rank, last particle update)
+    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, last particle update)
 end
 
 function Model(m, layers; temperature, velocity, velocity_mask = nothing, location = :native, initial_strain = (x, z, layer) -> 0.0)
     dv, dT = create_velocity_mesh(m), create_thermal_mesh(m); da = create_advection_mesh(m, dv)
     n = size(layers.interface_depths, 2)
     function layer_at(x, z, id)
-        i = clamp(trunc(Int, x / element_size_x(m)), 0, m.Nx - 2); rx = x / element_size_x(m) - i
+        i, rx = locate_x(m, x)
         for q in 1:n
             z < layers.interface_depths[i+1, q] * (1 - rx) + layers.interface_depths[i+2, q] * rx && return (q - 1, layers.layer_viscosity_factor[q])
         end
@@ -399,17 +405,31 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
         pressure_to_nodes!(m, dv, dT, pr, stokes.local_pressure, pn)
     end
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
-        LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
+        LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
+        LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
         stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
 end
 
-function particles!(s::Model, dt; move = false)
+function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
     global_to_local(s.da_advection, s.velocity_advection, s.local_velocity_advection)
     global_to_local(s.da_Thermal, s.temperature, s.local_temperature)
     global_to_local(s.da_Thermal, s.pressure_thermal_mesh, s.local_pressure_thermal_mesh)
-    update = s.m.dimensions == 3 ? update_particles3! : update_particles!
-    s.shallowest_melt = update(s.m, s.range, s.layers, s.particle_swarm, s.da_advection, s.local_velocity_advection,
-        s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt; move)
+    args = (s.m, s.range, s.layers, s.particle_swarm, s.da_advection, s.local_velocity_advection,
+        s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt)
+    s.shallowest_melt = if s.m.dimensions == 3
+        update_particles3!(args...; move, runge_kutta_4 = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing)
+    elseif runge_kutta_4
+        update_particles!(args...; move, runge_kutta_4 = runge_kutta_4_velocities!(s))
+    else
+        update_particles!(args...; move)
+    end
+end
+
+"Local Veloc (t_n) and Veloc_fut (t_n+1) on da_advection, for the RK4 stages."
+function runge_kutta_4_velocities!(s::Model)
+    global_to_local(s.da_advection, s.velocity, s.local_velocity_start)
+    global_to_local(s.da_advection, s.velocity_next, s.local_velocity_end)
+    return (s.local_velocity_start, s.local_velocity_end)
 end
 
 "One assembly and solve (build_veloc + solve_veloc)."
@@ -497,7 +517,7 @@ function time_step(s::Model)
         u = maximum(abs, @view a[1:2:end]; init = 0.0); w = maximum(abs, @view a[2:2:end]; init = 0.0)
     end
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
-    h = u >= w ? element_size_x(s.m) : element_size_z(s.m)
+    h = u >= w ? min_element_dx(s.m) : min_element_dz(s.m)       # refined mesh: the smallest element (conservative)
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 
@@ -520,12 +540,24 @@ function rescale_velocity!(s::Model, scale)
     s.m.initial_dynamic_range && s.m.max_viscosity > s.m.min_viscosity && ramp_velocity!(s)
 end
 
-"One time step: temperature, velocity and advection (4 Euler substeps, as in the C++ code)."
+"""
+One time step: temperature, velocity and advection, with 4 Euler substeps (velocity interpolated in time at the
+middle of each substep, as in the C++ code) or one RK4 step (RK4 = Runge-Kutta; velocity varying linearly in time
+from Veloc to Veloc_fut, and strain rate with the velocity at the middle of the step).
+"""
 function step!(s::Model; substeps = 4, surface = nothing)
     dt = s.time_step_seconds
     thermal_step!(s.thermal, s.temperature, s.velocity, s.velocity_next, s.fields.radiogenic_heat_field, s.fields.thermal_diffusivity_field, dt;
         melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
     solve_velocity_total!(s)
+    if s.m.use_runge_kutta_4
+        PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
+            a .= 0.5 .* v1 .+ 0.5 .* v0
+        end
+        particles!(s, dt; move = true, runge_kutta_4 = true)
+        surface === nothing || advect_surface_runge_kutta_4!(surface, s, dt)
+        substeps = 0
+    end
     for c in 0:substeps-1
         f = (0.5 + c) / substeps
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1

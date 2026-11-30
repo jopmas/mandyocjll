@@ -19,6 +19,9 @@ julia --project=. test/mpirun.jl 4 test_open_boundary.jl shim
 julia --project=. test/mpirun.jl 4 test_particle_control.jl native
 julia --project=. test/mpirun.jl 4 test_thermal3d.jl
 julia --project=. test/mpirun.jl 4 test_stokes3d.jl
+julia --project=. test/mpirun.jl 4 test_surface.jl
+julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
+julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -32,6 +35,9 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_stokes.jl` | two-layer Couette flow, closed and periodic; effective weight of the FSSA | 1e-14; FSSA as intended and as in C++ |
 | `test_open_boundary.jl` | particles leaving at an open boundary | exact count, positions 1e-10 m |
 | `test_particle_control.jl` | particles per element and layers after adding and removing | within the limits, same hash for any number of ranks |
+| `test_refined_mesh.jl` | refined meshes: transient diffusion and the free-slip mode on meshes stretched in x and z (spacing varying by 3), two-layer heat conduction and Couette flow on a mesh with a refined zone (interface at a node), particles on a mesh refined in x and z | order 2 (errors 2.29, 0.571, 0.143 and 0.0171, 0.00427, 0.00107); 2e-11 and 2e-14 (exact at the nodes); all particles in their element and rank, with 1 and 4 ranks |
+| `test_surface.jl` | surface moved by a prescribed velocity (uniform horizontal, vertical varying in x and y) in 2D and 3D, against the exact height; steady river profile of FastScape with uniform uplift, in the 2D strip and on a 3D grid, against the exact discrete profile | surface within 30 m of an uplift of 3 km (interpolation in space), the same in 2D and 3D and with 1, 2 and 4 ranks; river profile 5e-15 |
+| `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
@@ -77,3 +83,53 @@ above `Xi_min = 1e-12`, so the differences are at the level of the last iteratio
 The zarr stores were read with the official `zarr` 3.4.2 and xarray, and `tools/zarr2nc.py` gives the same values
 as the NetCDF files written by tapIOca from the text outputs. The compiled image gives the same results as the
 uncompiled code (1e-11).
+
+## Surface in 3D and FastScape (not in the C++ code)
+
+Besides `test_surface.jl`, full runs:
+
+- `continental_rift_with_surface_processes` from its SVG (10 km mesh, 20 Myr, 4 ranks) without surface processes,
+  with `sp_mode = diffusion` and with `sp_mode = fastscape` (`fastscape_marine = True`): FastScape erodes the
+  shoulders and fills the basin (figure in the handbook, `docs/apostila`). With the 6,401 surface points written by
+  tapIOca (`surface_particles_per_element = 40`) the run took 663 s, against 402 s without surface processes. The
+  explicit diffusion of Mandyoc with 40 points per element needs about 2e7 substeps per step (2 were used).
+- The rift of `continental_rift_with_surface_processes` (161 × 31) extruded in y (161 × 3 × 31, free front and back
+  faces), with surface tracking only, `diffusion` and `fastscape`: the runs end without errors; the 3D surface
+  differs from the 2D one by about 25% of its change in 1 Myr, as the vertical velocity at the surface (10%,
+  and 20% between the rows in y, from the random positions of the particles), so this is not a test of the surface.
+- The 2D surface code is unchanged: without the compiled image, the outputs of a 2D run with `sp_mode = diffusion`
+  are the same as those of the previous commit (to 1e-22 in the velocity). With the image the nonlinear iterations
+  differ (rounding), as before.
+
+## 3D features not in the C++ code
+
+- `test_thermal3d.jl` and `test_stokes3d.jl` also test the periodic boundary: a wave advected once around the domain
+  (order 2, the same errors as the 2D test), the two-layer Couette flow (1e-14) and a free-slip mode periodic in x
+  (order 2), with 1, 3 and 4 ranks.
+- Magmatism: `rifting_sedimentation` from its SVG (121 × 41, solidus lowered to melt from the start, extraction,
+  `theunissen_sedimentation`) against its extrusion in y (121 × 3 × 41), 14 steps: Phi and depletion within 1%,
+  temperature within 7e-4 (relative L2 norm, each row in y). The first extracted volume, per unit length in y, is
+  5.71e9 m2 (5.72e9 m2 in 2D); the run was made with the C++ rule (sum on the nodes), which with 3 nodes in y gave
+  3/2 of it, and the integral (trapezoidal rule) was adopted after it.
+- Periodic boundary: van Keken case 1a (41 × 41, `periodic_boundary = True`) against its extrusion in y, 5 steps:
+  velocity within 2-3% (particles in different positions), the velocity at x = 0 and x = Lx equal to 1e-16, vy 1e-4
+  of vx.
+- `T_initial = 1`, the 3D sedimentation modes, the lithology and the trajectories: a 3D rift (161 × 3 × 31) runs
+  and writes them.
+- The 2D outputs (magmatism, `theunissen_sedimentation`, lithology and trajectories) are the same as those of the
+  previous commit within the differences between two runs of the same code (1e-13 in Phi, 1e-10 relative in the
+  velocity; MUMPS).
+
+
+## Restart
+
+A run of 20 steps with checkpoints every 20 kyr, restarted from the checkpoint of step 10 after the outputs written
+after it were deleted, against the run without the restart (all the zarr stores at all the output steps):
+
+| Case | Restart | Result |
+|---|---|---|
+| 2D rift (121 × 41) with magmatism, extraction, `theunissen_sedimentation`, lithology and trajectories, 2 ranks | 2 ranks | the same step lines in `FD.out`; temperature, density, pressure, surface and lithology identical; Phi 2e-14, velocity 2e-20 m/s: the differences between two runs without restart (MUMPS) |
+| the same | 3 ranks | Phi 3e-8, temperature 1e-3 °C: smaller than between the runs without restart with 2 and 3 ranks (Phi 5e-7, temperature 5e-3 °C) |
+| 2D rift (161 × 31) with `sp_mode = fastscape` (marine), 2 ranks | 2 ranks | surface identical (FastScape restored), the rest within the differences between two runs |
+| rift of `examples/svg_scenarios/rifting` of tapIOca on a refined mesh (264 × 73 nodes, 2.5 km zones, magmatism), 4 ranks | 2, 3 and 4 ranks | the same number of particles at the end; temperature 2e-3 °C, surface 4e-3 m, velocity 9e-16 m/s (with another number of ranks each rank reads all the particle files and keeps those of its elements: the migration of DMSwarm only reaches the neighbor ranks) |
+| 3D van Keken (41 × 3 × 41), periodic, RK4, lithology and trajectories, 4 ranks | 4 and 2 ranks | the same differences as between two runs without restart (density 0.23 kg/m3): the 3D runs are not exactly repeatable (order of the particles after the migration) |

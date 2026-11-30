@@ -4,14 +4,6 @@ using Printf
 # options that change the result and have not been ported yet: stop instead of ignoring them
 function check_unsupported(d)
     on(k) = lowercase(get(d, k, "false")) in ("true", "on")
-    bad = String[]
-    get(d, "RK4", "Euler") == "Euler" || push!(bad, "RK4")
-    if parse(Int, get(d, "dimensions", "2")) == 3     # options the 3D C++ code does not have either
-        on("magmatism") && push!(bad, "magmatism in 3D")
-        (on("sp_surface_tracking") || on("sp_surface_processes")) && push!(bad, "surface tracking and processes in 3D")
-        on("periodic_boundary") && push!(bad, "periodic_boundary in 3D")
-    end
-    isempty(bad) || error("options of param.txt not ported yet: " * join(bad, ", "))
     # as in the C++ code, where "variable" (its default) is no longer available and stops the run
     get(d, "viscosity_per_element", "variable") == "constant" ||
         error("use viscosity_per_element = constant (variable, the default of Mandyoc, is no longer available)")
@@ -38,6 +30,32 @@ function write_dimensional_scales(sc, folders, say)
     say("nondimensionalization = True: solved in SI units (same solution, outputs in SI units); scales in dimensional_convertion.txt")
 end
 
+"""
+mesh_from_ascii = True (new): the nodes of a mesh refined in x, y or z are read from x_nodes.txt, y_nodes.txt (3D)
+and z_nodes.txt, one coordinate (m) per line, increasing: x from 0 to lx, y from 0 to ly, z from -lz to 0 (as the
+z of the outputs). A missing file keeps that direction uniform. Their numbers of nodes must be nx, ny and nz.
+Returns the keywords of ModelParameters.
+"""
+function read_mesh_nodes(d, dir)
+    lowercase(get(d, "mesh_from_ascii", "false")) == "true" || return (;)
+    dims = parse(Int, get(d, "dimensions", "2"))
+    out = Pair{Symbol, Vector{Float64}}[]
+    for (a, n, lo, hi) in (("x", "nx", 0.0, parse(Float64, d["lx"])), ("y", "ny", 0.0, parse(Float64, get(d, "ly", "0"))),
+        ("z", "nz", -parse(Float64, d["lz"]), 0.0))
+        (a == "y" && dims != 3) && continue
+        file = joinpath(dir, "$(a)_nodes.txt")
+        isfile(file) || continue
+        v = [parse(Float64, first(split(l))) for l in eachline(file) if !isempty(strip(l)) && !startswith(strip(l), "#")]
+        length(v) == parse(Int, first(split(d[n]))) || error("$(a)_nodes.txt has $(length(v)) nodes, but $n = $(d[n])")
+        all(diff(v) .> 0) || error("$(a)_nodes.txt: the coordinates must increase")
+        (isapprox(v[1], lo; atol = 1e-6 * (hi - lo)) && isapprox(v[end], hi; atol = 1e-6 * (hi - lo))) ||
+            error("$(a)_nodes.txt must go from $lo to $hi m (found $(v[1]) to $(v[end]))")
+        v[1], v[end] = lo, hi
+        push!(out, Symbol("$(a)_nodes") => v)
+    end
+    return NamedTuple(out)
+end
+
 "-seed and -strain_seed: initial strain of the given layers (parse_options and reader in the C++ code)."
 function apply_seeds!(layers, seeds, strains, say)
     isempty(seeds) && (isempty(strains) || error("specify the seed layers with -seed (required by -strain_seed)"); return)
@@ -58,33 +76,40 @@ function apply_seeds!(layers, seeds, strains, say)
     end
 end
 
-function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[])
+function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
+    restart = nothing)
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
-    rank == 0 && check_output_folder(out)
+    restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
     overrides = h_air === nothing ? (;) : (; air_layer_thickness = h_air)
+    overrides = (; overrides..., read_mesh_nodes(d, dir)...)        # mesh_from_ascii: refined mesh
     m = ModelParameters(d; fssa_legacy = lowercase(get(d, "fssa_legacy", "false")) == "true", Px, Py, Pz, overrides...)
     if lowercase(get(d, "nondimensionalization", "false")) == "true"
-        # denok bounds the squared divergence of the velocity (G^T v, in m2/s): in the C++ code it is in units of
-        # veloc0*h0, so it is converted to SI units
+        # denok bounds the squared divergence of the velocity integrated on the elements (G^T v): in the C++ code it
+        # is in units of veloc0*h0 in 2D (m2/s) and of veloc0*h0^2 in 3D (m3/s), so it is converted to SI units
         sc = nondimensional_scales(d, m)
+        unit = sc.veloc0 * sc.h0^(m.dimensions - 1)
         m = ModelParameters(d; fssa_legacy = m.fssa_legacy, Px, Py, Pz, overrides...,
-            uzawa_residual_tolerance = m.uzawa_residual_tolerance * (sc.veloc0 * sc.h0)^2, fssa_legacy_gravity_unit = 1 / sc.g0)
+            uzawa_residual_tolerance = m.uzawa_residual_tolerance * unit^2, fssa_legacy_gravity_unit = 1 / sc.g0)
     end
     # denok bounds the squared divergence (G^T v) in SI units: a large value stops the Uzawa iterations at once (bug 28)
-    m.uzawa_residual_tolerance > 1e-10 && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14", m.uzawa_residual_tolerance))
+    # in 3D G^T v has one more length (m3/s), so the bound grows with the square of the element size
+    denok_warning = m.dimensions == 3 ? 1e-10 * min_element_dz(m)^2 : 1e-10
+    m.uzawa_residual_tolerance > denok_warning && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14 in 2D", m.uzawa_residual_tolerance))
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
     layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
     three = m.dimensions == 3
-    mesh = three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)"
+    mesh = (three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)") * (uniform_mesh(m) ? "" :
+        @sprintf(" (refined: smallest element %.4g x %s%.4g m)", min_element_dx(m), three ? @sprintf("%.4g x ", min_element_dy(m)) : "", min_element_dz(m)))
     say("mandyocjll: $np MPI rank(s), mesh $mesh, $(particles_per_element(m)) particles per element")
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
     T_initial = Int(num("T_initial", 0))
-    three && !on("temperature_from_ascii") && error("in 3D, use temperature_from_ascii = True")
-    T0 = on("temperature_from_ascii") ? read_ascii_field(joinpath(dir, "input_temperature_0.txt")) : [initial_temperature(m, T_initial, i, k) for k in 0:m.Nz-1 for i in 0:m.Nx-1]
+    T0 = on("temperature_from_ascii") ? read_ascii_field(joinpath(dir, "input_temperature_0.txt")) :
+        three ? [initial_temperature(m, T_initial, i, j, k) for k in 0:m.Nz-1 for j in 0:m.Ny-1 for i in 0:m.Nx-1] :
+        [initial_temperature(m, T_initial, i, k) for k in 0:m.Nz-1 for i in 0:m.Nx-1]
     mask = on("bcv_extern") ? read_ascii_field(joinpath(dir, "bcv_0.txt")) : nothing       # 1 = free, 0 = fixed
     # nodal fields of the ascii files: x first, then y (3D), then z
     node(i, k) = k * m.Nx + i; node(i, j, k) = (k * m.Ny + j) * m.Nx + i
@@ -96,16 +121,13 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     velocity_file = 0                                                # i_veloc - 1
     random_strain = num("random_initial_strain", 0.0)
     initial_strain(x, z, l) = random_strain * (unit_random(m.random_seed, hash((x, z)), 3) + 0.5)
-    location = m.periodic_boundary ? :shim : :native                 # the periodic DMDA has a different node spacing
+    # the periodic DMDA has a different node spacing, and the native location of PETSc assumes a uniform mesh
+    location = m.periodic_boundary || !uniform_mesh(m) ? :shim : :native
     s = three ? Model3D(m, layers; temperature = (i, j, k) -> T0[node(i, j, k)+1], velocity = (i, j, k) -> Tuple(V0[3node(i, j, k)+c] for c in 1:3),
             velocity_mask, initial_strain = (x, y, z, l) -> random_strain * (unit_random(m.random_seed, hash((x, y, z)), 3) + 0.5)) :
         Model(m, layers; temperature = (i, k) -> T0[node(i, k)+1], velocity = (i, k) -> (V0[2node(i, k)+1], V0[2node(i, k)+2]), location, initial_strain, velocity_mask)
-    if three && (on("export_lithology") || on("print_step_files"))
-        say("warning: export_lithology and print_step_files are not available in 3D (ignored)")
-        d["export_lithology"] = d["print_step_files"] = "False"
-    end
-    surface = three ? nothing : Surface(d, m, layers, dir)
-    surface === nothing || say("surface: $(length(surface.x)) points" * (surface.processes ? ", sp_mode = $(surface.mode)" : ""))
+    surface = Surface(d, m, layers, dir)
+    surface === nothing || say("surface: " * join(size(surface.z), " x ") * " points" * (surface.processes ? ", sp_mode = $(surface.mode)" : ""))
     extraction = m.use_magmatism && m.use_melt_extraction && surface !== nothing ? MeltExtraction() : nothing
     m.use_magmatism && m.use_melt_extraction && surface === nothing &&
         say("magmatism_extraction = on needs sp_surface_tracking = True: the melt is not extracted (as in the C++ code)")
@@ -119,12 +141,25 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     step_max, time_max = Int(num("step_max", 1e9)), num("time_max", 1e30) * SECONDS_PER_YEAR
     step_print = Int(num("step_print", 10)); initial_print_step = Int(num("initial_print_step", 0))
     initial_print_max_time = num("initial_print_max_time", 1e6) * SECONDS_PER_YEAR
+    # checkpoints (checkpoint.jl): every snapshot_interval years (0: none), the last snapshot_files kept
+    snapshot_interval, snapshot_files = num("snapshot_interval", 0.0), Int(num("snapshot_files", 2))
     start = MPI.Wtime()
-    warned_above_top = false
-    initial_velocity!(s)
-    say(@sprintf("step 0: %d nonlinear iterations, %.1f s", s.nonlinear_iterations, MPI.Wtime() - start))
-    write_output!(w, s, 0; surface)
-    for step in 1:step_max
+    state = RunState(velocity_changes_left = length(velocity_changes), velocity_files_left = length(velocity_files))
+    if restart === nothing
+        initial_velocity!(s)
+        say(@sprintf("step 0: %d nonlinear iterations, %.1f s", s.nonlinear_iterations, MPI.Wtime() - start))
+        write_output!(w, s, 0; surface)
+        state.next_snapshot_time = snapshot_interval > 0 ? snapshot_interval : Inf
+    else
+        state = read_checkpoint!(checkpoint_folder(restart, out), s, surface, extraction, w, say; location)
+        while length(velocity_changes) > state.velocity_changes_left; popfirst!(velocity_changes); end
+        while length(velocity_files) > state.velocity_files_left; popfirst!(velocity_files); end
+        velocity_file = state.velocity_file
+        # snapshot_interval of param.txt (it may have changed) from the time of the checkpoint on
+        state.next_snapshot_time = snapshot_interval > 0 ? (floor(s.time / SECONDS_PER_YEAR / snapshot_interval) + 1) * snapshot_interval : Inf
+    end
+    warned_above_top = state.warned_above_top
+    for step in state.first_step:step_max
         s.time + s.time_step_seconds <= time_max || break
         dt = s.time_step_seconds
         # as in the C++ code, the time compared is that of the end of the step, and one change is applied per step
@@ -163,6 +198,13 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         n = MPI.Allreduce(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), +, comm)
         say(@sprintf("step %d: t = %.4g yr, dt = %.4g yr, %d nonlinear iterations, %d particles (+%d -%d)", step, s.time / SECONDS_PER_YEAR,
             dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed))
+        if s.time / SECONDS_PER_YEAR >= state.next_snapshot_time
+            state.velocity_changes_left, state.velocity_files_left = length(velocity_changes), length(velocity_files)
+            state.velocity_file, state.warned_above_top = velocity_file, warned_above_top
+            while state.next_snapshot_time <= s.time / SECONDS_PER_YEAR; state.next_snapshot_time += snapshot_interval; end
+            seconds = write_checkpoint(out, step, s, surface, extraction, w, state; keep = snapshot_files)
+            say(@sprintf("checkpoint of step %d written (%.1f s)", step, seconds))
+        end
     end
     say(@sprintf("done: %.1f s, %.2f s of them writing the outputs (%d times)", MPI.Wtime() - start, w.seconds, length(w.times)))
     PETSc.finalize(P)

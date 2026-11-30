@@ -48,6 +48,29 @@ function main()
     solve!(c)
     e = owned((v, i, j, k) -> max(abs(v[1] - ex(k)), abs(v[2]), abs(v[3])), c.Vn, c.dv)
     report(e < 1e-7, @sprintf("3D two-layer Couette: error %.3g (Uzawa %d)", e, c.s.uzawa_iterations))
+    # 3. the same with periodic_boundary (no boundary in x)
+    m = ModelParameters(; Nx = n, Ny = 5, Nz = n, base..., periodic_boundary = true)
+    c = setup(m; v0 = (i, j, k) -> (k == 20 ? 1.0 : 0.0, 0.0, 0.0), eta = (i, j, k) -> k < 10 ? 1.0 : 100.0,
+        mask = (i, j, k) -> (k == 0 || k == 20) ? (0.0, 0.0, 0.0) : j in (0, 4) ? (1.0, 0.0, 1.0) : (1.0, 1.0, 1.0))
+    solve!(c)
+    e = owned((v, i, j, k) -> max(abs(v[1] - ex(k)), abs(v[2]), abs(v[3])), c.Vn, c.dv)
+    report(e < 1e-7, @sprintf("3D two-layer Couette, periodic: error %.3g (Uzawa %d)", e, c.s.uzawa_iterations))
+    # 4. periodic, free-slip mode shifted in x (sin instead of cos): the mode is periodic in x, the walls are not
+    # needed; u is fixed (exact) on the plane x = 0 only to remove the uniform translation in x, which is free
+    a = pi^2 / (4pi^4)                           # kx = pi (wavelength 2 = Lx), kz = pi: same amplitude as test 1
+    errs = map((11, 21, 41)) do n
+        m = ModelParameters(; Nx = n, Ny = 3, Nz = n, base..., Lx = 2.0, periodic_boundary = true)
+        c = setup(m; drho = (i, j, k) -> sinpi(2(i / (n - 1))) * sinpi(k / (n - 1)),
+            v0 = (i, j, k) -> (i == 0 ? a * cospi(k / (n - 1)) : 0.0, 0.0, 0.0),
+            mask = (i, j, k) -> (i == 0 ? 0.0 : 1.0, j in (0, 2) ? 0.0 : 1.0, k in (0, n - 1) ? 0.0 : 1.0))
+        solve!(c)
+        owned(c.Vn, c.dv) do v, i, j, k
+            X, Z = 2i / (n - 1), k / (n - 1)
+            max(abs(v[1] - a * cospi(X) * cospi(Z)), abs(v[2]), abs(v[3] - a * sinpi(X) * sinpi(Z))) / a
+        end
+    end
+    o = log2(errs[2] / errs[3])
+    report(1.8 < o < 2.2, @sprintf("3D periodic free-slip mode: relative errors %.3g %.3g %.3g, order %.2f", errs..., o))
     PETSc.finalize(P)
 end
 main()
