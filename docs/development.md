@@ -24,7 +24,7 @@
 | `csrc/` | C shim that fills `cell_dm->ops` for the DMSwarm location (option `shim`) |
 | `tools/zarr2nc.py`, `tools/use_petsc.jl` | zarr to NetCDF; choice of PETSc and MPI |
 | `tools/refined_mesh.py` | nodes of a refined mesh from zones, and a uniform scenario interpolated on them |
-| `docs/apostila/` | handbook (Portuguese): `build_apostila.py` builds the PDF, `scripts/make_figures.py` the figures |
+| `docs/apostila/` | handbook (Portuguese): LaTeX source `apostila_mandyocjll.tex` (built by `build_apostila.py`) and Markdown version `apostila_mandyocjll.md`, `scripts/make_figures.py` the figures |
 | `test/` | tests and comparisons with the C++ code |
 | `examples/` | examples of Mandyoc, also as SVG scenarios |
 
@@ -70,4 +70,3 @@ In practice:
 
 Runs with magmatism also differ between two runs in the same mode, by about 1e-13 in Phi and 1e-10 (relative) in
 the velocity (MUMPS); see [validation.md](validation.md).
-

@@ -1,0 +1,822 @@
+% Apostila de Julia para quem vem do Python. A versao em Markdown e apostila_julia.md: mantenha as duas em dia.
+% Os exemplos sao testados com Julia 1.12: python3 docs/apostila/scripts/test_julia_examples.py
+% Build: python3 docs/apostila/build_apostila.py apostila_julia
+\documentclass[10pt,a4paper,oneside]{report}
+\usepackage[portuguese]{babel}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{fontspec,longtable,booktabs,array,fancyvrb,needspace,graphicx,amsmath,xcolor,caption}
+\usepackage[obeyspaces,spaces]{url}
+\usepackage[hidelinks]{hyperref}
+\setmainfont{Helvetica Neue}\setmonofont[Scale=0.82]{Menlo}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}\raggedbottom\emergencystretch=3em
+\captionsetup{font=small,labelfont=bf}
+\usepackage{titlesec}
+\titleformat{\chapter}[hang]{\Huge\bfseries}{\thechapter}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{-10pt}{18pt}
+
+% inline code, with line breaks at / . _ and the like
+\DeclareUrlCommand\code{\urlstyle{tt}}
+% table column of a fraction of the line width
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1\linewidth}}
+% code block
+\DefineVerbatimEnvironment{codeblock}{Verbatim}{fontsize=\footnotesize,frame=leftline,framesep=3mm}
+
+\begin{document}
+
+\begin{titlepage}\centering
+\vspace*{5cm}{\Huge\bfseries Julia para quem vem do Python\par}
+\vspace{8mm}{\Large O básico da linguagem para ler e escrever o mandyocjll e os scripts do grupo\par}
+\vspace{14mm}{\large Apostila do laboratório\par}
+\vspace{4mm}{26 de novembro de 2026\par}
+\vfill
+\end{titlepage}
+
+\tableofcontents
+
+\chapter{Introdução}
+
+\section{Por que Julia}
+
+Julia é uma linguagem dinâmica, como o Python, mas compilada na hora (\textit{just-in-time}): um laço escrito em Julia roda tão rápido quanto em C ou Fortran, sem precisar vetorizar o código nem escrever partes em outra linguagem. Por isso o mandyocjll, o porte do Mandyoc, é escrito em Julia, assim como os scripts que convertem as saídas em NetCDF (\code{meshes2netcdf.jl}).
+
+Quem sabe Python lê Julia sem muito esforço. As diferenças que mais confundem no começo são:
+
+\begin{itemize}
+\item os índices começam em \textbf{1}, e não em 0;
+\item os blocos terminam com \code{end}, e a indentação não tem significado;
+\item as operações elemento a elemento levam um ponto: \code{a .* b}, \code{sin.(x)};
+\item não há classes: há \code{struct}s (só dados) e funções, escolhidas pelo tipo dos argumentos (\textit{multiple dispatch});
+\item a primeira chamada de uma função é lenta, porque é quando ela é compilada.
+\end{itemize}
+
+Esta apostila cobre o básico, sempre comparando com o Python. Os exemplos foram testados com Julia 1.12. A documentação oficial (\href{https://docs.julialang.org}{docs.julialang.org}) tem uma página só com as diferenças para o Python, \textit{Noteworthy differences from other languages}, que vale a leitura.
+
+\section{Instalação}
+
+A forma recomendada é o \code{juliaup}, que instala e atualiza as versões de Julia:
+
+\begin{codeblock}
+curl -fsSL https://install.julialang.org | sh    # macOS e Linux
+juliaup add release                              # instala a versão estável
+julia --version
+\end{codeblock}
+
+No Hypatia, Julia já está instalado para o mandyocjll (veja a apostila do mandyocjll, capítulo 5).
+
+\section{O REPL}
+
+O comando \code{julia} abre o REPL, o equivalente ao \code{ipython}. Ele tem modos, escolhidos pela primeira tecla da linha:
+
+\needspace{8\baselineskip}
+{\small\begin{longtable}{L{0.18}L{0.74}}\toprule
+\textbf{Tecla} & \textbf{Modo}\\\midrule\endhead\bottomrule\endlastfoot
+\code{]} & gerenciador de pacotes: \code{add CSV}, \code{status}, \code{update}, \code{activate .}\\
+\code{?} & ajuda: \code{?sum} mostra a documentação de \code{sum}\\
+\code{;} & shell: \code{;ls} roda \code{ls}\\
+Backspace & volta ao modo Julia\\
+\end{longtable}}
+
+No REPL, \code{ans} é o último resultado, a seta para cima busca no histórico e Tab completa nomes. Um ponto e vírgula no fim da linha esconde o resultado, como no IPython.
+
+Para rodar um script: \code{julia script.jl}, ou, dentro do REPL, \code{include("script.jl")}. Os argumentos da linha de comando ficam em \code{ARGS} (o \code{sys.argv[1:]} do Python).
+
+\section{Pacotes e ambientes}
+
+Cada projeto tem um ambiente, descrito por dois arquivos: \code{Project.toml} (os pacotes que o projeto usa, como um \code{requirements.txt}) e \code{Manifest.toml} (as versões exatas de tudo, como um \textit{lock file}). O mandyocjll tem os dois na raiz.
+
+\begin{codeblock}
+julia --project=.          # abre o REPL no ambiente da pasta atual
+\end{codeblock}
+
+\begin{codeblock}
+using Pkg
+Pkg.activate(".")          # o mesmo que ] activate .
+Pkg.instantiate()          # instala as versões do Manifest.toml
+Pkg.add("NCDatasets")      # o mesmo que ] add NCDatasets
+\end{codeblock}
+
+Um pacote é carregado com \code{using}, que traz para o escopo os nomes que o pacote exporta, ou com \code{import}, que só traz o nome do pacote:
+
+\begin{codeblock}
+using Statistics           # como "from statistics import *": mean, std, median...
+import LinearAlgebra       # como "import numpy.linalg": LinearAlgebra.norm
+using LinearAlgebra: norm  # como "from numpy.linalg import norm"
+\end{codeblock}
+
+Fora de um ambiente de projeto, os pacotes vão para o ambiente global (\code{~/.julia/environments/v1.12}). Os pacotes do mandyocjll não precisam ser instalados à mão: o \code{make} faz isso.
+
+\textbf{Dica:} o pacote \code{Revise} recarrega o código alterado sem reiniciar o REPL, o que evita pagar de novo o tempo de compilação. Coloque \code{using Revise} antes de carregar o seu código.
+
+\chapter{O básico}
+
+\section{Variáveis e tipos}
+
+\begin{codeblock}
+n = 10                     # Int64
+x = 2.5                    # Float64
+z = 1 + 2im                # Complex{Int64}
+s = "texto"                # String
+c = 'a'                    # Char: aspas simples são um caractere, não uma string
+ok = true                  # Bool: true e false, em minúsculas
+nada = nothing             # o None do Python
+
+typeof(x)                  # Float64
+x isa Float64              # true, como isinstance(x, float)
+\end{codeblock}
+
+Os nomes podem ter Unicode: no REPL, \code{\alpha} seguido de Tab vira \code{α}. O código do mandyocjll usa nomes em ASCII, mas fórmulas como \code{Δt} e \code{ρ} são comuns em pacotes científicos.
+
+\section{Números}
+
+\needspace{10\baselineskip}
+{\small\begin{longtable}{L{0.3}L{0.3}L{0.32}}\toprule
+\textbf{Python} & \textbf{Julia} & \textbf{Observação}\\\midrule\endhead\bottomrule\endlastfoot
+\code{2 ** 3} & \code{2 ^ 3} & \code{**} não existe\\
+\code{7 // 2} & \code{7 ÷ 2} ou \code{div(7, 2)} & divisão inteira\\
+\code{7 / 2} & \code{7 / 2} & sempre \code{Float64}: 3.5\\
+\texttt{7 \% 2} & \texttt{7 \% 2} ou \code{mod(7, 2)} & \texttt{\%} é o resto; \code{mod} difere com negativos\\
+\code{1e-5} & \code{1e-5} & \\
+\code{float("inf")} & \code{Inf} & também \code{NaN}, \code{pi} (ou \code{π})\\
+\code{int(x)} & \code{round(Int, x)} & \code{Int(2.5)} dá erro: não é inteiro\\
+\code{float(n)} & \code{float(n)} ou \code{Float64(n)} & \\
+\code{abs, min, max} & \code{abs, min, max} & \code{min} de um vetor é \code{minimum}\\
+\end{longtable}}
+
+Os inteiros têm 64 bits e \textbf{transbordam} em silêncio: \code{2^64} dá 0. Para números grandes use \code{big(2)^64} ou um \code{Float64}. Um número pode ser multiplicado por uma variável sem o asterisco: \code{2x} é \code{2 * x}.
+
+\section{Strings e impressão}
+
+\begin{codeblock}
+nome = "Mandyoc"
+passo = 42
+println("rodada $nome, passo $passo")          # interpolação, como f"{nome}"
+println("tempo = $(passo * 0.5) Myr")           # expressão dentro de $( )
+s = "a" * "b"                                   # concatenação com *, não com +
+length("abc")                                   # 3
+uppercase("abc"), split("a,b,c", ","), strip("  x  ")
+occursin("and", nome)                           # true, como "and" in nome
+startswith("temperature_3.txt", "temp")         # true
+
+using Printf
+@printf("%.3e  %5d\n", 1.234e-5, 7)            # formatação no estilo C
+s = @sprintf("%06.2f", pi)                      # "003.14"
+\end{codeblock}
+
+\code{print} não pula linha e \code{println} pula. Strings de várias linhas usam três aspas, como no Python. O \code{$} dentro de uma string é sempre interpolação: para um cifrão literal, escreva \code{\$}.
+
+\chapter{Condicionais e laços}
+
+\section{Condicionais}
+
+\begin{codeblock}
+T = 1400.0
+if T > 1350
+    println("acima da LAB")
+elseif T > 550
+    println("litosfera quente")
+else
+    println("litosfera fria")
+end
+
+fase = T > 1350 ? "astenosfera" : "litosfera"   # operador ternário
+\end{codeblock}
+
+A condição precisa ser um \code{Bool}: \code{if 1} ou \code{if []} dão erro, ao contrário do Python. Os operadores lógicos são \code{&&}, \code{||} e \code{!} (e não \code{and}, \code{or}, \code{not}). Como eles param no primeiro resultado que decide, são usados como um \code{if} curto:
+
+\begin{codeblock}
+x = -1.0
+x < 0 && println("negativo")            # imprime só se x < 0
+x >= 0 || println("ainda negativo")     # imprime só se x >= 0 for falso
+\end{codeblock}
+
+Comparações podem ser encadeadas, como no Python: \code{0 < x < 1}. A igualdade é \code{==}; \code{===} verifica se dois objetos são o mesmo (o \code{is} do Python). Para números de ponto flutuante, use \code{isapprox(a, b)} ou \code{a ≈ b}.
+
+\section{Laços}
+
+\begin{codeblock}
+for i in 1:5                 # 1, 2, 3, 4, 5: o fim está incluído!
+    println(i)
+end
+
+for i in 0:2:10              # início:passo:fim -> 0, 2, 4, 6, 8, 10
+    print(i, " ")
+end
+println()
+
+for i in 10:-1:1             # contagem regressiva
+end
+
+function conta_ate(n)
+    k = 0
+    while k < n
+        k += 1
+    end
+    return k
+end
+conta_ate(3)                 # 3
+\end{codeblock}
+
+\textbf{Atenção}: \code{1:5} inclui o 5, enquanto \code{range(1, 5)} do Python para no 4. O equivalente de \code{range(n)} é \code{0:n-1}, mas como os índices começam em 1, o laço sobre um vetor é \code{for i in 1:n}, ou melhor, \code{for i in eachindex(v)}.
+
+\begin{codeblock}
+v = [10, 20, 30]
+for x in v                          # sobre os elementos
+    println(x)
+end
+for (i, x) in enumerate(v)          # i começa em 1
+    println(i, " => ", x)
+end
+for (a, b) in zip(v, ["a", "b", "c"])
+    println(a, b)
+end
+for i in 1:3, j in 1:2              # dois laços aninhados numa linha
+    println((i, j))
+end
+\end{codeblock}
+
+\code{break} e \code{continue} funcionam como no Python. Não há \code{for ... else}.
+
+\textbf{Escopo}: num script (escopo global), um laço que muda uma variável criada fora dele, como o \code{k} acima, dá o erro \code{UndefVarError: k not defined in local scope}. No REPL e dentro de funções isso não acontece. É mais um motivo para pôr o código em funções (capítulo 9); num script, a alternativa é escrever \code{global k += 1} dentro do laço.
+
+\section{Compreensões e geradores}
+
+\begin{codeblock}
+quadrados = [i^2 for i in 1:5]                  # [1, 4, 9, 16, 25]
+pares = [i for i in 1:10 if iseven(i)]          # [2, 4, 6, 8, 10]
+tabela = [i * j for i in 1:3, j in 1:4]         # matriz 3x4!
+total = sum(i^2 for i in 1:5)                   # gerador, sem criar o vetor
+\end{codeblock}
+
+Uma compreensão com dois \code{for} separados por vírgula cria uma \textbf{matriz}, não uma lista achatada.
+
+\chapter{Funções}
+
+\section{Definição}
+
+\begin{codeblock}
+function area_retangulo(largura, altura)
+    return largura * altura
+end
+
+area_circulo(r) = pi * r^2          # forma curta, numa linha
+
+function divide(a, b)
+    q = a ÷ b
+    r = a % b
+    q, r                            # sem return: devolve a última expressão
+end
+q, r = divide(17, 5)                # devolve uma tupla, como no Python
+\end{codeblock}
+
+\section{Argumentos}
+
+Os argumentos com nome (\textit{keyword}) vêm depois de um ponto e vírgula, na definição:
+
+\begin{codeblock}
+function perfil(z; T_topo=0.0, T_base=1350.0, espessura=120e3)
+    return T_topo + (T_base - T_topo) * z / espessura
+end
+
+perfil(60e3)                         # 675.0
+perfil(60e3; T_base=1300.0)          # na chamada, o ; é opcional
+perfil(60e3, T_base=1300.0)
+
+media(xs...) = sum(xs) / length(xs)  # número variável de argumentos (*args)
+media(1, 2, 3)
+v = [1, 2, 3]
+media(v...)                          # "desempacota" o vetor, como *v
+\end{codeblock}
+
+\section{Funções anônimas e blocos do}
+
+\begin{codeblock}
+dobro = x -> 2x                      # lambda x: 2*x
+map(x -> x^2, [1, 2, 3])             # [1, 4, 9]
+filter(iseven, 1:10)                 # [2, 4, 6, 8, 10]
+\end{codeblock}
+
+Quando o primeiro argumento de uma função é outra função, ela pode ser escrita como um bloco \code{do} depois da chamada. É muito usado para arquivos, como o \code{with} do Python:
+
+\begin{codeblock}
+open("saida.txt", "w") do io         # fecha o arquivo no fim, como "with open(...)"
+    println(io, "linha 1")
+end
+
+map([1, 2, 3]) do x                  # o mesmo que map(x -> x + 1, [1, 2, 3])
+    x + 1
+end
+\end{codeblock}
+
+O mandyocjll usa esse padrão para os vetores do PETSc: \code{PETSc.with_local_array!(vec) do a ... end}.
+
+\section{Funções que modificam os argumentos}
+
+Por convenção, uma função cujo nome termina em \code{!} modifica um dos argumentos (em geral, o primeiro):
+
+\begin{codeblock}
+v = [3, 1, 2]
+sort(v)                  # devolve um vetor novo; v não muda
+sort!(v)                 # ordena o próprio v
+push!(v, 4)              # acrescenta (o append do Python)
+
+function zera_negativos!(a)
+    for i in eachindex(a)
+        a[i] < 0 && (a[i] = 0)
+    end
+    return a
+end
+\end{codeblock}
+
+Os arrays são passados por referência, como no Python: uma função pode mudar o conteúdo deles. O \code{!} só avisa quem lê o código. No mandyocjll, \code{uzawa!}, \code{assemble_lhs!} e afins escrevem nos vetores e matrizes que recebem.
+
+\section{Tipos nos argumentos e multiple dispatch}
+
+Os tipos nos argumentos são opcionais. Quando aparecem, servem para escolher qual \textbf{método} da função será chamado:
+
+\begin{codeblock}
+descreve(x::Integer) = "inteiro $x"
+descreve(x::AbstractFloat) = "real $x"
+descreve(x::AbstractString) = "texto \"$x\""
+descreve(x) = "outra coisa"                  # vale para qualquer tipo
+
+descreve(3), descreve(3.0), descreve("3"), descreve([3])
+methods(descreve)                            # lista os 4 métodos
+\end{codeblock}
+
+Isso é o \textit{multiple dispatch}: Julia escolhe o método pelo tipo de \textbf{todos} os argumentos, não só do primeiro (como \code{self} no Python). É o que substitui os métodos das classes (capítulo 5). Colocar tipos nos argumentos \textbf{não} deixa o código mais rápido: Julia compila uma versão para cada combinação de tipos de qualquer forma.
+
+\chapter{Structs no lugar de classes}
+
+\section{Structs}
+
+Julia não tem classes. Os dados ficam em \code{struct}s, e o comportamento, em funções que recebem a struct:
+
+\begin{codeblock}
+struct Camada                   # imutável: os campos não mudam depois de criada
+    nome::String
+    densidade::Float64          # kg/m3
+    espessura::Float64          # m
+end
+
+crosta = Camada("crosta superior", 2700.0, 20e3)
+crosta.densidade                # 2700.0
+# crosta.densidade = 2800.0     # erro: a struct é imutável
+
+pressao_base(c::Camada; g=10.0) = c.densidade * g * c.espessura
+pressao_base(crosta)            # 5.4e8
+\end{codeblock}
+
+O equivalente em Python seria uma classe com \code{__init__} e um método \code{pressao_base(self)}. Em Julia, \code{crosta.pressao_base()} vira \code{pressao_base(crosta)}.
+
+Uma struct imutável pode conter um array, e o \textbf{conteúdo} do array pode mudar; só não se pode trocar o array por outro. Para mudar os campos, use \code{mutable struct}:
+
+\begin{codeblock}
+mutable struct Relogio
+    tempo::Float64
+    passo::Int
+end
+
+function avanca!(r::Relogio, dt)
+    r.tempo += dt
+    r.passo += 1
+    return r
+end
+
+r = Relogio(0.0, 0)
+avanca!(r, 0.5)
+r.tempo, r.passo                # (0.5, 1)
+\end{codeblock}
+
+No mandyocjll, \code{ModelParameters} é imutável (as opções não mudam durante a rodada) e o \code{Model}, que guarda o tempo e o passo, é mutável.
+
+\section{Construtores e valores padrão}
+
+O construtor padrão recebe os campos na ordem. Outros construtores são só funções com o nome do tipo. A macro \code{Base.@kwdef} cria um construtor com argumentos por nome e valores padrão, o que lembra um \code{dataclass}:
+
+\begin{codeblock}
+Base.@kwdef struct Opcoes
+    dt_max::Float64 = 1e5
+    passos::Int = 1000
+    solver::String = "direct"
+end
+
+Opcoes()                         # todos os padrões
+o = Opcoes(passos=50)            # muda só um campo
+
+Camada(nome::String) = Camada(nome, 3300.0, 0.0)    # outro construtor
+Camada("manto")
+\end{codeblock}
+
+\section{Tipos abstratos e herança}
+
+Não há herança de campos. Um tipo abstrato só agrupa tipos concretos, para que funções possam valer para todos eles:
+
+\begin{codeblock}
+abstract type Reologia end
+
+struct Linear <: Reologia
+    viscosidade::Float64
+end
+
+struct LeiDePotencia <: Reologia
+    A::Float64
+    n::Float64
+end
+
+viscosidade(r::Linear, taxa) = r.viscosidade
+viscosidade(r::LeiDePotencia, taxa) = r.A^(-1 / r.n) * taxa^((1 - r.n) / r.n) / 2
+
+reologias = [Linear(1e21), LeiDePotencia(2.4e-16, 3.5)]
+[viscosidade(r, 1e-15) for r in reologias]
+\end{codeblock}
+
+\code{<:} quer dizer ``é subtipo de''. A função \code{viscosidade} tem um método para cada reologia, e o laço chama o certo para cada elemento: é o polimorfismo das classes, feito com \textit{dispatch}.
+
+\section{Como uma struct aparece}
+
+Para mudar o que o REPL mostra (o \code{__repr__} do Python), defina um método de \code{Base.show}:
+
+\begin{codeblock}
+Base.show(io::IO, c::Camada) = print(io, "Camada($(c.nome), $(c.espessura / 1e3) km)")
+crosta                           # Camada(crosta superior, 20.0 km)
+\end{codeblock}
+
+\chapter{Arrays}
+
+\section{Criação}
+
+Os arrays de Julia fazem parte da linguagem: não é preciso um pacote como o NumPy.
+
+\begin{codeblock}
+v = [1.0, 2.0, 3.0]              # Vector{Float64}: um vetor (coluna)
+M = [1 2 3; 4 5 6]               # Matrix{Int64} 2x3: espaços separam colunas, ; linhas
+linha = [1 2 3]                  # matriz 1x3, diferente do vetor [1, 2, 3]
+
+zeros(3)                         # np.zeros(3)
+zeros(2, 3)                      # np.zeros((2, 3))
+ones(Int, 4)                     # np.ones(4, dtype=int)
+fill(1350.0, 5)                  # np.full(5, 1350.0)
+rand(3, 3)                       # np.random.rand(3, 3)
+x = range(0, 100e3, length=11)   # np.linspace(0, 100e3, 11)
+collect(0:0.5:2)                 # np.arange(0, 2.5, 0.5), com o fim incluído
+similar(M)                       # np.empty_like(M)
+Float64[]                        # vetor vazio de Float64
+\end{codeblock}
+
+\code{range} não cria o vetor: guarda só o início, o passo e o fim. Use \code{collect} quando precisar do vetor de fato.
+
+\section{Tamanho e indexação}
+
+\begin{codeblock}
+A = reshape(1:12, 3, 4)          # matriz 3x4
+size(A)                          # (3, 4), como A.shape
+size(A, 1)                       # 3 linhas
+length(A)                        # 12, como A.size
+ndims(A)                         # 2
+
+A[1, 1]                          # primeiro elemento: os índices começam em 1
+A[end, end]                      # último: end no lugar de -1
+A[end-1, 1]                      # penúltima linha
+A[2, :]                          # segunda linha (um vetor)
+A[:, 2]                          # segunda coluna
+A[1:2, 2:3]                      # submatriz: o fim está incluído
+A[A .> 6]                        # máscara booleana
+findall(>(6), A[:, 3])           # índices dos elementos > 6, como np.where
+\end{codeblock}
+
+\section{Ordem na memória}
+
+Julia guarda as matrizes por \textbf{colunas} (como o Fortran), enquanto o NumPy usa linhas (como o C). Dois efeitos práticos:
+
+\begin{itemize}
+\item \code{reshape} preenche coluna por coluna: \code{reshape(1:6, 2, 3)} é \code{[1 3 5; 2 4 6]};
+\item nos laços aninhados, o índice mais rápido deve ser o \textbf{primeiro}: \code{for j in 1:ny, i in 1:nx} percorre \code{A[i, j]} na ordem da memória (o \code{for} de dentro é o último da lista).
+\end{itemize}
+
+É por isso que um arquivo do Mandyoc, com x variando mais rápido, cabe direto numa matriz \code{(nx, nz)} em Julia, e precisa de \code{.T} ou \code{order="F"} no NumPy.
+
+\section{Cópias e views}
+
+Ao contrário do NumPy, uma fatia \code{A[1:2, :]} \textbf{copia} os dados. Para ter uma view, que compartilha a memória, use \code{view} ou a macro \code{@views}:
+
+\begin{codeblock}
+A = zeros(3, 3)
+b = A[1, :]                      # cópia
+b[1] = 99                        # não muda A
+c = view(A, 1, :)                # view
+c[1] = 99                        # muda A[1, 1]
+@views s = sum(A[:, 1])          # as fatias da linha viram views
+
+B = A                            # mesmo objeto, como no Python
+C = copy(A)                      # cópia rasa; deepcopy para estruturas aninhadas
+\end{codeblock}
+
+\section{Operações elemento a elemento (broadcasting)}
+
+No NumPy, \code{a * b} já é elemento a elemento. Em Julia, \code{*} entre matrizes é o produto matricial, e as operações elemento a elemento levam um ponto:
+
+\begin{codeblock}
+a = [1.0, 2.0, 3.0]
+b = [4.0, 5.0, 6.0]
+a .* b                           # [4, 10, 18]
+a .^ 2                           # [1, 4, 9]
+a .+ 1                           # soma um escalar a todos
+sin.(a)                          # qualquer função com um ponto: np.sin(a)
+max.(a, 2.0)                     # np.maximum(a, 2.0)
+@. a * b + sin(a)                # @. põe o ponto em tudo da expressão
+a .= 0                           # escreve dentro de a, sem criar outro vetor
+
+M = [1 2; 3 4]
+M * M                            # produto matricial (o @ do NumPy)
+M .* M                           # elemento a elemento
+M'                               # transposta (conjugada), como M.T
+M \ [1, 2]                       # resolve o sistema M x = [1, 2]
+\end{codeblock}
+
+O ponto também funciona entre um vetor coluna e uma linha, como o broadcasting do NumPy: \code{[1, 2, 3] .+ [10 20]} é uma matriz 3x2.
+
+\textbf{Desempenho}: os laços em Julia são rápidos, então não é preciso vetorizar tudo. Use a forma mais clara: um laço, ou uma expressão com pontos.
+
+\section{Funções úteis}
+
+\needspace{14\baselineskip}
+{\small\begin{longtable}{L{0.42}L{0.5}}\toprule
+\textbf{NumPy} & \textbf{Julia}\\\midrule\endhead\bottomrule\endlastfoot
+\code{a.sum(axis=0)} & \code{sum(a, dims=1)} (mantém a dimensão: use \code{vec} para tirá-la)\\
+\code{a.mean(), a.std()} & \code{mean(a), std(a)} (\code{using Statistics})\\
+\code{a.min(), a.max()} & \code{minimum(a), maximum(a)}; \code{extrema(a)} dá os dois\\
+\code{a.argmax()} & \code{argmax(a)}, ou \code{findmax(a)} para valor e índice\\
+\code{np.concatenate([a, b])} & \code{vcat(a, b)} ou \code{[a; b]}\\
+\code{np.hstack, np.vstack} & \code{hcat(a, b)}, \code{vcat(a, b)}\\
+\code{a.ravel(order="F")} & \code{vec(a)}\\
+\code{a.T} & \code{permutedims(a)} (ou \code{a'} para números reais)\\
+\code{np.sort, np.argsort} & \code{sort}, \code{sortperm}\\
+\code{np.unique} & \code{unique}\\
+\code{np.isnan(a).any()} & \code{any(isnan, a)}\\
+\code{np.interp(x, xp, fp)} & não há na base: pacote \code{Interpolations} ou um laço\\
+\code{a.append(x)} (lista) & \code{push!(a, x)}; \code{append!(a, b)} para vários\\
+\code{len(a)} & \code{length(a)}\\
+\end{longtable}}
+
+\section{Tipos dos arrays}
+
+O tipo de um array diz o tipo dos elementos e o número de dimensões: \code{Vector{Float64}} é \code{Array{Float64, 1}}, e \code{Matrix{Int}} é \code{Array{Int, 2}}. Um vetor de inteiros não aceita um real que não seja inteiro:
+
+\begin{codeblock}
+v = [1, 2, 3]
+# v[1] = 1.5                     # erro: InexactError, v é Vector{Int64}
+v = Float64[1, 2, 3]             # ou [1.0, 2, 3]: o tipo é promovido
+w = Any[1, "a", 2.0]             # aceita tudo, como uma lista do Python (é lento)
+\end{codeblock}
+
+\section{Arrays com outros índices}
+
+O pacote \code{OffsetArrays} cria arrays cujos índices não começam em 1. O mandyocjll o usa para indexar os vetores locais do PETSc pelos índices globais da malha, começando em 0 como no C:
+
+\begin{codeblock}
+using OffsetArrays
+T = OffsetArray(zeros(4, 3), 0:3, 0:2)    # índices de 0 a 3 e de 0 a 2
+T[0, 0] = 1350.0
+axes(T)                                   # os intervalos de índices
+for i in axes(T, 1)                       # use axes ou eachindex, nunca 1:size(T, 1)
+end
+\end{codeblock}
+
+\chapter{Outras estruturas}
+
+\section{Tuplas, NamedTuples e símbolos}
+
+\begin{codeblock}
+t = (1, "a", 2.0)                 # tupla: imutável
+t[1]                              # 1
+nt = (nx=101, nz=51, Lx=1e6)      # NamedTuple: tupla com nomes
+nt.nx                             # 101
+(; nx, nz) = nt                   # desempacota pelos nomes
+
+s = :temperature                  # Symbol: um nome, usado como chave ou opção
+String(s), Symbol("density")
+\end{codeblock}
+
+\section{Dicionários e conjuntos}
+
+\begin{codeblock}
+d = Dict("nx" => 101, "nz" => 51)
+d["Lx"] = 1_000_000               # _ separa os dígitos
+haskey(d, "nx")                   # "nx" in d
+get(d, "dt", 0)                   # d.get("dt", 0)
+for (k, v) in d
+    println(k, " = ", v)
+end
+keys(d), values(d)
+delete!(d, "Lx")
+
+S = Set([1, 2, 2, 3])             # Set([1, 2, 3])
+2 in S                            # true; também 2 ∈ S
+\end{codeblock}
+
+\code{param.txt} é lido pelo mandyocjll num \code{Dict{String, String}} e depois convertido em \code{ModelParameters}.
+
+\section{Valores ausentes}
+
+\code{nothing} é o \code{None} do Python: ``não há valor''. \code{missing} é um dado faltante, que se propaga nas contas (\code{missing + 1} é \code{missing}), como o \code{NaN} dos dados ou o \code{NA} do pandas. Teste com \code{isnothing(x)} e \code{ismissing(x)}. Funções como \code{findfirst} devolvem \code{nothing} quando não acham nada.
+
+\chapter{Arquivos e dados}
+
+\section{Arquivos de texto}
+
+\begin{codeblock}
+write("teste.txt", "1.0\n2.0\n3.0\n")
+linhas = readlines("teste.txt")            # vetor de strings, sem o \n
+valores = parse.(Float64, linhas)          # converte cada linha
+for linha in eachline("teste.txt")         # lê aos poucos, para arquivos grandes
+end
+
+using DelimitedFiles                       # np.loadtxt / np.savetxt
+writedlm("tabela.txt", [1 2; 3 4])
+readdlm("tabela.txt")
+
+isfile("teste.txt"), isdir("."), readdir(".")
+joinpath("saida", "temperature_0.txt")     # os.path.join
+basename("a/b/c.txt"), splitext("c.txt")
+rm("teste.txt"); rm("tabela.txt")
+\end{codeblock}
+
+\section{Tabelas: DataFrames e CSV}
+
+O \code{DataFrames} faz o papel do pandas, e o \code{CSV}, o do \code{pd.read_csv}:
+
+\begin{codeblock}
+using DataFrames, CSV
+df = DataFrame(camada=["crosta", "manto"], rho=[2700.0, 3300.0], h=[35e3, 85e3])
+df.rho                                     # uma coluna (um vetor)
+df[df.rho .> 3000, :]                      # filtra linhas
+df.massa = df.rho .* df.h                  # nova coluna
+CSV.write("camadas.csv", df)
+df2 = CSV.read("camadas.csv", DataFrame)
+combine(groupby(df, :camada), :rho => sum) # df.groupby("camada").rho.sum()
+rm("camadas.csv")
+\end{codeblock}
+
+\section{NetCDF: NCDatasets}
+
+O \code{NCDatasets} lê e escreve NetCDF, como o \code{netCDF4} do Python. É o pacote usado pelo \code{meshes2netcdf.jl} do tapIOca.
+
+\begin{codeblock}
+using NCDatasets
+
+x = range(0, 1000e3, length=101)
+z = range(-300e3, 0, length=31)
+T = [1350 * clamp(-zj / 120e3, 0, 1) for xi in x, zj in z]    # matriz (x, z)
+
+NCDataset("exemplo.nc", "c") do ds                  # "c": cria; "r": lê; "a": acrescenta
+    defVar(ds, "x", collect(x), ("x",), attrib=Dict("units" => "m"))
+    defVar(ds, "z", collect(z), ("z",), attrib=Dict("units" => "m"))
+    defVar(ds, "temperature", T, ("x", "z"), attrib=Dict("units" => "°C"))
+end
+
+ds = NCDataset("exemplo.nc")
+ds                                     # mostra dimensões, variáveis e atributos
+keys(ds)                               # nomes das variáveis
+ds["temperature"].attrib["units"]
+Tfundo = ds["temperature"][:, 1]       # lê só uma fatia do disco
+Tall = Array(ds["temperature"])        # lê tudo num Array
+close(ds)
+rm("exemplo.nc")
+\end{codeblock}
+
+Atenção à ordem das dimensões: o NetCDF e o xarray listam as dimensões na ordem do C, e Julia, na do Fortran. Uma variável que o xarray mostra como \code{(z, x)} aparece em Julia como uma matriz \code{(x, z)}. Os dados são os mesmos; só a ordem dos índices se inverte.
+
+\section{Arrays com dimensões nomeadas: DimensionalData}
+
+O \code{NCDatasets} devolve arrays comuns, sem as coordenadas. O equivalente mais próximo do \code{xarray.DataArray} é o pacote \code{DimensionalData}, em que cada dimensão tem nome e coordenadas:
+
+\begin{codeblock}
+using DimensionalData
+
+x = 0:100e3:1000e3
+z = -300e3:50e3:0
+T = DimArray([1350 * clamp(-zj / 120e3, 0, 1) for xi in x, zj in z], (X(x), Z(z)))
+
+T[X=1]                               # pela posição, como .isel(x=0)
+T[X=At(500e3)]                       # pelo valor, como .sel(x=500e3)
+T[Z=Near(-110e3)]                    # valor mais próximo, como method="nearest"
+T[X=200e3 .. 600e3]                  # intervalo de valores, como slice(200e3, 600e3)
+dims(T, Z)                           # as coordenadas de z
+mean_x = sum(T, dims=X) ./ size(T, X)  # reduz ao longo de x, como .mean("x")
+\end{codeblock}
+
+\code{X}, \code{Y}, \code{Z} e \code{Ti} (tempo) já existem; outras dimensões são criadas com \code{@dim}. Para vários campos na mesma malha, como um \code{xarray.Dataset}, existe o \code{DimStack}. O pacote \code{Rasters}, construído sobre o \code{DimensionalData}, lê um NetCDF direto num \code{DimArray}, com as coordenadas.
+
+Na prática, para analisar as saídas do Mandyoc e do mandyocjll, o caminho do grupo é o Python: os scripts em Julia convertem as saídas em NetCDF, e o tapIOca as abre no xarray (\code{MandyocScen}).
+
+\section{Gráficos}
+
+Os pacotes de gráficos mais usados são o \code{Makie} (\code{CairoMakie} para figuras em arquivo) e o \code{Plots}. O primeiro gráfico demora, porque o pacote é compilado; depois, é rápido.
+
+\begin{codeblock}
+using CairoMakie
+x = range(0, 2pi, length=100)
+fig = Figure()
+ax = Axis(fig[1, 1], xlabel="x", ylabel="sen(x)")
+lines!(ax, x, sin.(x))
+heatmap(rand(10, 10))                # mapa de cores de uma matriz
+save("figura.png", fig)
+\end{codeblock}
+
+\chapter{Desempenho}
+
+\section{Compilação}
+
+A primeira chamada de uma função com uma combinação de tipos compila a função: pode levar segundos. As chamadas seguintes são rápidas. Por isso:
+
+\begin{itemize}
+\item meça o tempo a partir da segunda chamada (\code{@time f(x)} duas vezes, ou \code{@btime} do pacote \code{BenchmarkTools});
+\item prefira deixar um REPL aberto (com \code{Revise}) a rodar \code{julia script.jl} muitas vezes;
+\item programas usados com frequência podem ter uma imagem compilada (\code{PackageCompiler}), como o \code{bin/mandyocjll}.
+\end{itemize}
+
+\section{Regras para código rápido}
+
+\begin{enumerate}
+\item \textbf{Ponha o código em funções}. Código no escopo global é lento, porque o tipo das variáveis globais pode mudar a qualquer momento. Se precisar de uma constante global, use \code{const g = 9.81}.
+\item \textbf{Mantenha o tipo das variáveis}. Uma variável que começa \code{Int} e vira \code{Float64} no meio do laço deixa a função lenta. Comece com \code{s = 0.0}, e não \code{s = 0}, para somar reais. \code{@code_warntype f(x)} mostra, em vermelho, os tipos que Julia não conseguiu deduzir.
+\item \textbf{Evite alocar dentro dos laços}. Fatias criam cópias: use \code{@views}. Reaproveite os vetores com operações que escrevem dentro (\code{.=}, funções com \code{!}). \code{@time} mostra quanta memória foi alocada.
+\item \textbf{Evite contêineres de tipo abstrato} nos campos das structs e nos arrays (\code{Vector{Any}}, \code{Vector{Real}}, um campo \code{x::AbstractArray}); use tipos concretos ou parâmetros de tipo.
+\end{enumerate}
+
+\begin{codeblock}
+function soma_quadrados(v)
+    s = zero(eltype(v))           # zero do mesmo tipo dos elementos
+    for x in v
+        s += x^2
+    end
+    return s
+end
+
+v = rand(10^6)
+soma_quadrados(v)                 # 1a chamada: compila
+@time soma_quadrados(v)           # 2a chamada: o tempo de verdade, ~1 ms e 1 alocação
+\end{codeblock}
+
+\section{Paralelismo}
+
+Há duas formas de paralelismo comuns no grupo:
+
+\begin{itemize}
+\item \textbf{Threads}: \code{julia -t 8} abre 8 threads, e \code{Threads.@threads for i in 1:n} divide o laço entre elas. É o que o \code{meshes2netcdf.jl} usa para converter várias saídas ao mesmo tempo.
+\item \textbf{MPI}: o mandyocjll roda com \code{mpiexec -n 4}, como o Mandyoc em C++, com o pacote \code{MPI.jl}. Cada processo tem a sua parte da malha.
+\end{itemize}
+
+\chapter{Erros comuns de quem vem do Python}
+
+\needspace{14\baselineskip}
+{\small\begin{longtable}{L{0.42}L{0.5}}\toprule
+\textbf{Erro ou sintoma} & \textbf{Causa e solução}\\\midrule\endhead\bottomrule\endlastfoot
+\code{BoundsError} ao acessar \code{v[0]} & os índices começam em 1; o último é \code{v[end]}\\
+\code{MethodError: no method matching *(::Vector, ::Vector)} & falta o ponto: \code{a .* b}\\
+\code{MethodError} ao somar string com número & use interpolação, \code{"passo $i"}, ou \code{string("passo", i)}\\
+\code{InexactError: Int64(2.5)} & o array é de inteiros; crie com \code{zeros(n)} ou \code{Float64[...]}\\
+\code{UndefVarError} dentro de um laço num script & escopo global: ponha o código numa função, ou use \code{global x}\\
+\code{TypeError: non-boolean used in boolean context} & \code{if x} com \code{x} não booleano; escreva \code{if !isempty(v)}, \code{if x != 0}\\
+o laço \code{for i in 1:n} roda uma vez a mais & \code{1:n} inclui o \code{n}; o \code{range(n)} do Python é \code{0:n-1}\\
+uma mudança numa fatia não aparece no array & \code{A[1, :]} é cópia; use \code{view} ou \code{@views}\\
+\code{2^64 == 0} & transbordamento de inteiro; use \code{2.0^64} ou \code{big(2)^64}\\
+a primeira chamada demora segundos & é a compilação; as seguintes são rápidas\\
+\code{cannot document the following expression} & duas docstrings seguidas antes de uma definição\\
+\code{invalid redefinition of constant} ao mudar uma struct & uma struct não pode ser redefinida no mesmo REPL: reinicie o Julia\\
+\end{longtable}}
+
+\chapter{Referência rápida}
+
+\needspace{20\baselineskip}
+{\small\begin{longtable}{L{0.44}L{0.48}}\toprule
+\textbf{Python} & \textbf{Julia}\\\midrule\endhead\bottomrule\endlastfoot
+\code{import numpy as np} & nada: arrays são da base; \code{using LinearAlgebra, Statistics}\\
+\code{def f(x, y=1, *, z=2):} & \code{function f(x, y=1; z=2) ... end}\\
+\code{lambda x: x + 1} & \code{x -> x + 1}\\
+\code{for i in range(n):} & \code{for i in 1:n}\\
+\code{for i, x in enumerate(v):} & \code{for (i, x) in enumerate(v)}\\
+\code{if a and not b:} & \code{if a && !b}\\
+\code{x if c else y} & \code{c ? x : y}\\
+\code{None} & \code{nothing}\\
+\code{True, False} & \code{true, false}\\
+\code{f"{x:.2f}"} & \texttt{@sprintf("\%.2f", x)} ou \code{"$(round(x, digits=2))"}\\
+\code{[x**2 for x in v]} & \code{[x^2 for x in v]} ou \code{v .^ 2}\\
+\code{v[-1], v[1:]} & \code{v[end], v[2:end]}\\
+\code{a @ b} & \code{a * b}\\
+\code{a * b} (NumPy) & \code{a .* b}\\
+\code{a.copy()} & \code{copy(a)}\\
+\code{class C:} & \code{struct C ... end} + funções\\
+\code{obj.metodo(x)} & \code{metodo(obj, x)}\\
+\code{isinstance(x, float)} & \code{x isa Float64}\\
+\code{try: ... except E as e:} & \code{try ... catch e ... end}\\
+\code{raise ValueError("...")} & \code{error("...")} ou \code{throw(ArgumentError("..."))}\\
+\code{assert x > 0} & \code{@assert x > 0}\\
+\code{with open(f) as io:} & \code{open(f) do io ... end}\\
+\code{print(x, end="")} & \code{print(x)}\\
+\code{if __name__ == "__main__":} & \code{if abspath(PROGRAM_FILE) == @__FILE__}\\
+\code{help(f)} & \code{?f} no REPL\\
+\code{pip install x} & \code{] add X}\\
+\end{longtable}}
+
+\end{document}
