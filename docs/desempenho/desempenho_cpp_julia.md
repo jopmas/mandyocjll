@@ -253,11 +253,38 @@ O mandyocjll usou 42,6 GB e o Mandyoc 24,3 GB (Tabela @tab:resultados), ou seja,
 
 Propostas que não mudam os resultados:
 
-1. Passar `--heap-size-hint` a cada processo, para que o coletor rode antes de a memória crescer. É uma mudança de uma linha no lançador. O teste está na seção seguinte.
+1. Passar `--heap-size-hint` a cada processo, para que o coletor rode antes de a memória crescer. É uma mudança de uma linha no lançador. O teste da seção seguinte mostrou que não muda a memória: a proposta foi descartada.
 2. Evitar cópias nas rotinas de partículas. A maior delas, a das coordenadas no controle de partículas (`add_remove_particles!`), tem só 6 a 9 MB por processo (cerca de 360 mil partículas por processo, com 16 bytes cada em 2D e 24 em 3D). O ganho de memória é pequeno, e esta proposta fica como um ajuste menor. Usar o array do PETSc sem cópia é seguro só se toda a leitura terminar dentro do `with_field`, antes de o campo voltar ao PETSc e antes de partículas serem removidas ou adicionadas, o que pode mudar o lugar dos dados na memória. Ler depois disso leria memória que já não vale e corromperia a simulação sem aviso. Feita do jeito certo, a mudança dá resultados idênticos bit a bit, o que se confere comparando as saídas de uma rodada curta antes e depois.
 3. Medir o custo fixo do Julia, separando a memória própria de cada processo da compartilhada. Foi feito no teste da seção seguinte.
 
 Não proponho guardar campos das partículas em precisão simples: isso economizaria memória, mas mudaria os resultados.
+
+## Teste do `--heap-size-hint`
+
+O `rft_sed_melt` rodou 400 passos (4 Myr) com 48 processos em quatro casos: o Julia sem opção, o Julia com `--heap-size-hint=1G` e com `--heap-size-hint=300M`, e o C++. A cada 30 s, um script (`scripts/sample_memory.sh`) leu o `/proc/PID/smaps_rollup` de cada processo e somou três medidas:
+
+- **RSS**, a memória residente, que conta as páginas compartilhadas uma vez por processo, como o MaxRSS do Slurm;
+- **PSS**, que divide cada página compartilhada entre os processos que a usam: a soma é a memória ocupada de fato;
+- **anônima**, a memória própria de cada processo (o heap do Julia, o PETSc, o MUMPS), sem a imagem compilada e as bibliotecas.
+
+Dois dos jobs dividiram um nó, e o script também contou os processos do outro job com o mesmo nome; só as amostras com os 48 processos do próprio job foram usadas (dados em `data/memoria`, figura de `scripts/fig_memoria.py`). A Tabela @tab:memoria e a Figura @fig:memoria mostram o resultado.
+
+Tabela: Memória do `rft_sed_melt` com 48 processos, média depois do passo 50 (no C++, das amostras da última hora), em GB, e tempo dos 400 passos. {#tab:memoria}
+
+| Caso | RSS | PSS | Anônima | Anônima, maior processo | Tempo |
+|---|---:|---:|---:|---:|---:|
+| Julia | 41,8 | 24,3 | 23,9 | 0,62 | 4333 s |
+| Julia, `--heap-size-hint=1G` | 41,6 | 24,3 | 23,9 | 0,63 | 5121 s |
+| Julia, `--heap-size-hint=300M` | 41,7 | 24,2 | 23,7 | 0,63 | 4527 s |
+| C++ | 18,1 | 11,7 | 11,6 | 0,37 | 21.596 s |
+
+![Memória anônima (própria) dos 48 processos ao longo dos passos, com e sem `--heap-size-hint`, e a média do C++ (a); RSS, PSS e memória anônima de cada caso, depois do passo 50 (b).](figures/memoria_heap_hint.png){#fig:memoria}
+
+O que o teste mostra:
+
+- **O `--heap-size-hint` não muda nada.** Com 1G ou 300M, a memória anônima fica igual à do Julia sem opção (23,7 a 23,9 GB) e não cresce ao longo dos passos (Figura @fig:memoria a). Então a memória do Julia não é lixo esperando o coletor: é memória em uso. O tempo das rodadas com a opção foi maior (5121 e 4527 s contra 4333 s), mas elas rodaram ao mesmo tempo no mesmo nó, disputando a memória; não há ganho que compense.
+- **O RSS exagera a diferença.** As páginas compartilhadas contadas 48 vezes (RSS menos PSS) somam 17,5 GB no Julia, cerca de 0,36 GB por processo (a imagem compilada e o runtime), e 6,4 GB no C++.
+- **A diferença real é de cerca de 2 vezes.** A memória ocupada de fato (PSS) é de 24,3 GB no Julia e 11,7 GB no C++, ou 0,51 e 0,24 GB por processo. Quase toda ela é memória anônima, própria de cada processo: estruturas do código e do runtime do Julia que ficam vivas durante a rodada. Para saber quais pesam mais seria preciso medir a memória de cada estrutura; com 0,5 GB por processo, isso não impede rodar os modelos num nó do Hypatia (386 GB).
 
 # Conclusões
 
@@ -266,4 +293,4 @@ Não proponho guardar campos das partículas em precisão simples: isso economiz
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
 - A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
 - A FastScape funciona em 3D e em 2D (30 Myr). Em 2D, a instabilidade da difusão marinha foi corrigida: a grade da FastScape tem o tamanho do elemento e o subpasso da difusão marinha é limitado. Com a FastScape a bacia recebe mais sedimentos (até 13 km) que com a `theunissen_sedimentation` (até 10 km), e os ombros do rift são erodidos.
-- O mandyocjll usa cerca de 1,75 vez mais memória, o que não impede rodar esses modelos num nó do Hypatia. Há propostas para reduzir esse consumo sem mudar os resultados.
+- O mandyocjll ocupa cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo); o MaxRSS do Slurm exagera um pouco a diferença porque conta a imagem compilada uma vez por processo. A memória a mais é memória em uso, não lixo do coletor: o `--heap-size-hint` não a reduz. Isso não impede rodar esses modelos num nó do Hypatia.

@@ -1,0 +1,26 @@
+{
+ "jll": {
+  "rss_sum": 41.75,
+  "pss_sum": 24.29,
+  "anon_sum": 23.89,
+  "anon_max_process": 0.621
+ },
+ "jll_1G": {
+  "rss_sum": 41.63,
+  "pss_sum": 24.28,
+  "anon_sum": 23.87,
+  "anon_max_process": 0.632
+ },
+ "jll_300M": {
+  "rss_sum": 41.65,
+  "pss_sum": 24.15,
+  "anon_sum": 23.73,
+  "anon_max_process": 0.628
+ },
+ "cpp": {
+  "rss_sum": 18.12,
+  "pss_sum": 11.72,
+  "anon_sum": 11.56,
+  "anon_max_process": 0.365
+ }
+}
