@@ -24,7 +24,17 @@ names and units of the NetCDF files of [tapIOca](https://github.com/jopmas/tapio
 The examples of Mandyoc are in [`../examples`](../examples), and the same examples drawn as SVG scenarios of tapIOca
 are in [`../examples/examples_svg`](../examples/examples_svg).
 
-Every PDF lives under `docs/`, in the folder of its source (`.md`) and of the script that builds it.
+Every PDF lives under `docs/`, in the folder of its source and of the script that builds it. The PDFs are not in git
+(`*.pdf` in `.gitignore`, so that a pull never conflicts on them): build them on each machine, with xelatex for the
+first four and Python with matplotlib for the last:
+
+```bash
+python3 docs/apostila/build_apostila.py                       # apostila/apostila_mandyocjll.pdf
+(cd docs/apostila && xelatex apostila_julia.tex && xelatex apostila_julia.tex)   # apostila/apostila_julia.pdf
+python3 docs/bugs_mandyoc_cpp/build_pdf.py                    # bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf
+python3 docs/desempenho/scripts/build_pdf.py                  # desempenho/desempenho_cpp_julia.pdf
+python3 docs/relatorio_zarr/scripts/make_report.py docs/relatorio_zarr   # relatorio_zarr/comparacao_zarr_ascii.pdf
+```
 
 Quick start:
 

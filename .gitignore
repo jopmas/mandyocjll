@@ -21,3 +21,11 @@ examples/**/__pycache__/
 examples/**/sediment_layers.txt
 examples/**/precipitation.txt
 examples/**/climate.txt
+
+# PDFs built from the sources: build them on each machine (see docs/README.md), so that a pull never conflicts on them
+*.pdf
+# auxiliary files of xelatex (docs/apostila/apostila_julia.tex)
+*.aux
+*.log
+*.toc
+*.out
