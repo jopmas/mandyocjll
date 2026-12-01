@@ -15,8 +15,11 @@ As duas simulações não são idênticas: o rift se localiza em x ≈ 580 km no
 
 # O cenário e as rodadas
 
-O cenário foi gerado pelo tapIOca a partir de um SVG, com as mesmas entradas para os dois códigos (pastas `rft_sed_melt_cpp` e `rft_sed_melt_jll` em `/scratch/jpmacedo/cenarios/`).
+O cenário foi gerado pelo tapIOca a partir de um SVG, com as mesmas entradas para os dois códigos (pastas `rft_sed_melt_cpp` e `rft_sed_melt_jll` em `/scratch/jpmacedo/cenarios/`). A Tabela @tab:cenario resume o domínio, a física e os recursos usados, e a Figura @fig:setup-rft mostra o *numerical setup*: as camadas, a temperatura inicial e a resistência da litosfera.
 
+![*Numerical setup* do `rft_sed_melt`: camadas, perfis iniciais de temperatura e de resistência, velocidade nas bordas e propriedades das camadas. As camadas de sedimentos e o basalto extrudido começam com espessura zero e são preenchidos durante a simulação. Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto; o gráfico menor mostra o enfraquecimento do ângulo de atrito e da coesão com a deformação, e as hachuras nas bordas, a velocidade horizontal imposta.](figures/setup_rft_sed_melt.png){#fig:setup-rft}
+
+Tabela: O cenário `rft_sed_melt` e as duas rodadas. {#tab:cenario}
 | | |
 |---|---|
 | Domínio e malha | 1200 × 400 km, 1201 × 401 nós (1 km) |
@@ -30,6 +33,9 @@ O cenário foi gerado pelo tapIOca a partir de um SVG, com as mesmas entradas pa
 
 # Resultados
 
+A Tabela @tab:resultados compara as duas rodadas. A última coluna é a razão entre os dois códigos: abaixo de 1, o mandyocjll gastou menos.
+
+Tabela: Tempo, soluções de Stokes, memória e disco das duas rodadas do `rft_sed_melt`. {#tab:resultados}
 | | Mandyoc (C++) | mandyocjll (Julia) | Julia / C++ |
 |---|---:|---:|---:|
 | Tempo da simulação | 44.798 s (12,4 h) | 20.361 s (5,7 h) | 0,45 |
@@ -49,19 +55,23 @@ Como os tempos foram medidos:
 - **Mandyoc**: o `FD.out` traz o tempo de cada montagem e solução de Stokes e da equação do calor (37.374 s no total). O resto, 3,7 s por passo (partículas, superfície, magmatismo), foi distribuído igualmente entre os passos, de modo que o total feche com os 44.798 s entre o início do job e a última escrita do `FD.out`. Os tempos por trecho do Mandyoc são, portanto, estimativas.
 - O número de soluções de Stokes inclui as iterações não lineares e, no passo 0, a rampa de viscosidade.
 
-![À esquerda, soluções de Stokes por passo (média de 25 passos); à direita, tempo acumulado desde o início do job. O salto do Mandyoc perto do passo 77 são dois passos que chegaram ao limite de 700 iterações não lineares sem convergir (5960 s e 2952 s) e o passo seguinte, com 394 iterações.](figures/iteracoes_tempo.png)
+A Figura @fig:iteracoes mostra onde o tempo foi gasto. À esquerda, o número de soluções de Stokes por passo mostra quanto cada passo custou em iterações não lineares; à direita, o tempo acumulado mostra em que trecho da simulação cada código ficou para trás.
+
+![À esquerda, soluções de Stokes por passo (média de 25 passos); à direita, tempo acumulado desde o início do job. O salto do Mandyoc perto do passo 77 são dois passos que chegaram ao limite de 700 iterações não lineares sem convergir (5960 s e 2952 s) e o passo seguinte, com 394 iterações.](figures/iteracoes_tempo.png){#fig:iteracoes}
 
 ## De onde vem a diferença
 
-1. **Iterações não lineares no começo do rift.** Nos primeiros 500 passos, o Mandyoc fez 4742 soluções de Stokes, contra 994 do mandyocjll. Os passos 77 e 78 chegaram ao limite de 700 iterações sem atingir `Xi_min`, e o passo 79 precisou de 394. Só esses três passos custaram 10.700 s, cerca de 3 h. No mandyocjll o máximo foi de 16 iterações num passo. Sem esses três passos, o Mandyoc levaria cerca de 34.000 s, 1,7 vez o tempo do mandyocjll.
+1. **Iterações não lineares no começo do rift.** É o salto do Mandyoc na Figura @fig:iteracoes. Nos primeiros 500 passos, o Mandyoc fez 4742 soluções de Stokes, contra 994 do mandyocjll. Os passos 77 e 78 chegaram ao limite de 700 iterações sem atingir `Xi_min`, e o passo 79 precisou de 394. Só esses três passos custaram 10.700 s, cerca de 3 h. No mandyocjll o máximo foi de 16 iterações num passo. Sem esses três passos, o Mandyoc levaria cerca de 34.000 s, 1,7 vez o tempo do mandyocjll.
 2. **Custo de cada passo.** Do passo 500 em diante, com um número parecido de soluções de Stokes (2376 e 2497), o mandyocjll gasta 9,9 s por passo e o Mandyoc 13,0 s. O solver é o mesmo (MUMPS do mesmo PETSc); a diferença está na montagem das matrizes e no trabalho com as partículas, que no Mandyoc somam cerca de 3,7 s por passo além do Stokes.
 3. **Escrita das saídas.** As saídas em zarr do mandyocjll são gravadas em paralelo, uma variável por processo, e levaram 137 s, contra 366 s do Mandyoc.
 
 ## Por que as simulações não são iguais
 
-![Litologia do Mandyoc (C++) em 0; 6,48; 13,48 e 19,98 Myr.](figures/litologia_cpp.png)
+As Figuras @fig:lit-cpp e @fig:lit-julia mostram a litologia dos dois códigos nos mesmos tempos, para comparar onde e quando o rift se forma.
 
-![Litologia do mandyocjll (Julia) nos mesmos tempos.](figures/litologia_julia.png)
+![Litologia do Mandyoc (C++) em 0; 6,48; 13,48 e 19,98 Myr, com a deformação acumulada e as isotermas de 550, 800 e 1300 °C. Os sedimentos depositados alternam quatro tons de amarelo e marrom. As figuras de litologia seguem o padrão dos vídeos do `post_processing` (`functions/mandyocIO.py`): cores das camadas, deformação acumulada sombreada em cinza ($\log \varepsilon_{II}$ de −0,5 a 0,7), isotermas de 550, 800 e 1300 °C em vermelho e as propriedades das camadas abaixo.](figures/litologia_cpp.png){#fig:lit-cpp}
+
+![Litologia do mandyocjll (Julia) nos mesmos tempos e no mesmo padrão da Figura @fig:lit-cpp.](figures/litologia_julia.png){#fig:lit-julia}
 
 A evolução é parecida (afinamento da litosfera, bacia preenchida por sedimentos), mas o rift se localiza em x ≈ 580 km no Mandyoc e em x ≈ 620 km no mandyocjll, e no Mandyoc a deformação se concentra mais cedo (já aos 6,48 Myr). Há duas diferenças conhecidas nas entradas efetivas:
 
@@ -74,6 +84,10 @@ As rodadas sem a deformação aleatória, descritas na seção sobre o peso do F
 
 Todas as rodadas desta parte usaram 40 processos MPI num nó do Hypatia (3 dias de limite, sem QOS especial), o mandyocjll da versão `495e168` (com a correção do `denok` em 3D) e o Mandyoc da branch `zarr_outputs` do `mandyoc_jpm` (com o RK4 corrigido). As entradas e os scripts estão em `/scratch/jpmacedo/mandyocjll_tests/v2/`; os scripts das figuras, em `docs/desempenho/scripts/`.
 
+Os testes em 3D (tolerância do Uzawa, solvers, RK4, unidades, validação longa e FastScape 3D) usam o `model2`, um rift 3D dos exemplos do Mandyoc (Figura @fig:setup-model2): 1600 × 60 × 300 km, crosta de 40 km, litosfera de 130 km, uma fraqueza inicial no manto litosférico no meio do domínio e extensão de 1 cm/ano pela borda direita. As camadas não mudam ao longo de y, mas a solução é calculada em 3D.
+
+![*Numerical setup* do `model2` (3D), na seção no meio do domínio em y. A fraqueza inicial (*weak seed*, em preto) tem a viscosidade 10 vezes menor (C = 0,1). Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto; o gráfico menor mostra o enfraquecimento do ângulo de atrito e da coesão com a deformação, e as hachuras nas bordas, a velocidade horizontal imposta.](figures/setup_model2.png){#fig:setup-model2}
+
 ## A tolerância do Uzawa em 3D
 
 Com `nondimensionalization = True`, o mandyocjll resolve as equações em unidades SI e converte o `denok`, que no C++ é dado nas unidades adimensionais. Até o commit `495e168`, a conversão usava o fator $(v_0 h_0)^2$ também em 3D. Em 3D, porém, o divergente integrado nos elementos tem um comprimento a mais, e o fator certo é $(v_0 h_0^2)^2$. A tolerância ficava $h_0^2 = 9 \times 10^{10}$ vezes mais exigente que a do C++ no `model2` (300 km de profundidade): cerca de 89 iterações de Uzawa por iteração não linear, contra 5 a 15 no C++. Com a correção, o resíduo convertido do Julia coincide com o do C++ e o `model2` reduzido (81 × 5 × 17 nós, 4 processos, 3 passos) passou de 308 s para 34 s (C++: 47 s).
@@ -82,17 +96,30 @@ As rodadas 3D dimensionais (`nondimensionalization = False`, como nos cenários 
 
 ## Solvers de Stokes em 3D
 
-O `model2` em SI foi rodado por 5 passos em três malhas, com o MUMPS (direto), com GMRES + GAMG (multigrid algébrico) e com GMRES + bjacobi (o iterativo padrão do PETSc).
+A cada iteração não linear, o código resolve um sistema linear de Stokes, com as velocidades dos nós como incógnitas. Os solvers testados foram:
 
+- **MUMPS:** solver direto. Fatora a matriz (decomposição LU distribuída entre os processos) e resolve o sistema exatamente. É robusto, mas a memória e o tempo crescem muito com o tamanho da malha.
+- **GMRES** (*generalized minimal residual*): método iterativo, que melhora uma solução aproximada até o resíduo ficar abaixo da tolerância. Funciona com matrizes não simétricas. Precisa de um precondicionador, que define quão rápido converge; foram testados dois:
+- **GAMG** (precondicionador do GMRES): multigrid algébrico do PETSc. Resolve o problema numa sequência de malhas cada vez mais grossas, montadas a partir da própria matriz, e por isso o número de iterações quase não cresce com a malha.
+- **bjacobi** (*block Jacobi*, precondicionador do GMRES): cada processo resolve só a sua parte da matriz (com ILU), ignorando o acoplamento com os vizinhos. É o padrão do PETSc e o "iterativo" do C++.
+- **CG** (*conjugate gradient*, gradiente conjugado): o método iterativo mais barato, mas só converge com matriz simétrica e positiva definida.
+
+O `model2` em SI foi rodado por 5 passos em três malhas, S, M e L (Figura @fig:malhas), com cada um desses solvers. A malha M tem a mesma resolução em x e em z que a S e 2,5 vezes mais nós em y; a L tem a metade do tamanho dos elementos nas três direções em relação à M, o que dá 8 vezes mais elementos.
+
+![As malhas S, M e L do teste de solvers num canto do domínio: 160 km em x, toda a largura de 60 km em y e os primeiros 160 km em profundidade, em perspectiva: a face da frente é o plano x–z e a de cima, o plano x–y. O número de incógnitas de velocidade (três por nó) é o tamanho do sistema linear de Stokes.](figures/malhas_3d_obliqua.png){#fig:malhas}
+
+A Tabela @tab:solvers traz os tempos, e a Figura @fig:solvers mostra os mesmos números para comparar como o custo de cada solver cresce com o tamanho da malha.
+
+Tabela: Tempo de 5 passos do `model2` 3D com cada solver de Stokes, em três malhas. {#tab:solvers}
 | Malha | Nós | Julia MUMPS | Julia GAMG | Julia bjacobi | C++ MUMPS | C++ iterativo |
 |---|---|---:|---:|---:|---:|---:|
 | S | 201 × 9 × 41 | 579 s | 221 s | 1425 s | 757 s | 2074 s |
 | M | 201 × 21 × 41 | 5989 s | 1265 s | 8002 s | 6545 s | 10.605 s |
 | L | 401 × 41 × 81 | sem memória | 9938 s | não convergiu | | |
 
-![Tempo de 5 passos de cada solver.](figures/solvers_3d.png)
+![Tempo de 5 passos de cada solver de Stokes nas malhas S, M e L (os números da Tabela @tab:solvers). Na malha L faltam o MUMPS, sem memória, e o bjacobi, que não convergiu.](figures/solvers_3d.png){#fig:solvers}
 
-- **GMRES + GAMG** é o mais rápido e o único que terminou a malha L: 2,6 vezes mais rápido que o MUMPS na malha S e 4,7 vezes na M. A primeira tentativa usava CG, que exige matriz simétrica; o termo do FSSA deixa a matriz de Stokes assimétrica e o CG divergia. Com GMRES funciona com as opções `-veloc_ksp_type gmres -veloc_pc_type gamg`, sem mudar o código.
+- **GMRES + GAMG** é o mais rápido (Tabela @tab:solvers e Figura @fig:solvers) e o único que terminou a malha L: 2,6 vezes mais rápido que o MUMPS na malha S e 4,7 vezes na M. A primeira tentativa usava GAMG com CG, que exige matriz simétrica; o termo do FSSA deixa a matriz de Stokes não simétrica, e o CG divergia. Com GMRES funciona com as opções `-veloc_ksp_type gmres -veloc_pc_type gamg`, sem mudar o código.
 - **MUMPS** precisa de muita memória em 3D: na malha L ele foi morto pelo limite de memória do job (84 GB, o padrão do SLURM para 40 CPUs), mesmo com a ordenação paralela e a compressão BLR. Com `--mem` maior no sbatch ele deve rodar; não foi testado.
 - **bjacobi** é 2 a 3 vezes mais lento que o MUMPS e não convergiu (10.000 iterações) no passo 0 da malha L.
 - Nos mesmos solvers, o mandyocjll foi um pouco mais rápido que o C++: 0,77 e 0,92 do tempo com o MUMPS, 0,69 e 0,75 com o iterativo.
@@ -101,8 +128,9 @@ Recomendação para o 3D: GMRES + GAMG nos modelos grandes, MUMPS nos pequenos.
 
 ## RK4 em 3D: Julia e C++
 
-O `model2` em SI com RK4 rodou 30 passos nos dois códigos:
+O `model2` em SI com RK4 rodou 30 passos nos dois códigos, com o solver iterativo e com o MUMPS. A Tabela @tab:rk4 compara os tempos.
 
+Tabela: Tempo de 30 passos do `model2` 3D com RK4 nos dois códigos. {#tab:rk4}
 | | Julia | C++ | Julia / C++ |
 |---|---:|---:|---:|
 | iterativo (GMRES + bjacobi) | 4524 s | 5186 s | 0,87 |
@@ -112,8 +140,13 @@ Os campos no passo 30 concordam em 4,5e-5 na temperatura e 1e-2 na velocidade (n
 
 ## Unidades: com e sem adimensionalização
 
-As mesmas rodadas foram repetidas com `nondimensionalization` = True e = False, com o `denok` equivalente nos dois modos: 1e-14 em SI = 1,26e-6 adimensional no rift 2D (`continental_rift_with_magmatism`, 451 passos, RK4, MUMPS) e 1e-9 adimensional = 7,145e-5 em SI no `model2` 3D (30 passos, RK4, iterativo).
+As mesmas rodadas foram repetidas com `nondimensionalization` = True e = False, com o `denok` equivalente nos dois modos: 1e-14 em SI = 1,26e-6 adimensional no rift 2D (`continental_rift_with_magmatism`, 451 passos, RK4, MUMPS) e 1e-9 adimensional = 7,145e-5 em SI no `model2` 3D (30 passos, RK4, iterativo). O rift 2D (Figura @fig:setup-rift2d) é o `continental_rift_with_magmatism` dos exemplos do Mandyoc, com as mesmas camadas do `model2` e extensão de 5 cm/ano pela borda direita.
 
+![*Numerical setup* do `continental_rift_with_magmatism` (2D), usado no teste de unidades. Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto; o gráfico menor mostra o enfraquecimento do ângulo de atrito e da coesão com a deformação, e as hachuras nas bordas, a velocidade horizontal imposta.](figures/setup_rift2d.png){#fig:setup-rift2d}
+
+Nos dois modelos, a Tabela @tab:unidades compara o tempo nos dois modos e a diferença entre as duas soluções no último passo (norma L2 relativa da temperatura e da velocidade): números pequenos querem dizer que os dois modos dão a mesma solução.
+
+Tabela: Rodadas com e sem `nondimensionalization`: tempo e diferença entre as soluções. {#tab:unidades}
 | | True | False | Diferença dos campos (T e velocidade) |
 |---|---:|---:|---|
 | Julia 2D | 480 s | 384 s | 3e-5, 8e-4: a mesma solução |
@@ -121,78 +154,104 @@ As mesmas rodadas foram repetidas com `nondimensionalization` = True e = False, 
 | Julia 3D | 1430 s | 1352 s | 2e-6, 2e-3: a mesma solução |
 | C++ 3D | 2294 s | 2114 s | 2e-3, 5e-3 |
 
-O mandyocjll resolve sempre em SI e só converte as tolerâncias, então os dois modos dão a mesma solução, com custo parecido. No C++ a adimensionalização muda a solução, por causa do peso do FSSA (bug 7) e da mistura de unidades no passo de tempo (bug 27). A diferença de tempo do Julia 2D (25%) não vem do número de iterações, que é o mesmo (967 e 963); é variação entre rodadas no mesmo nó.
+Na Tabela @tab:unidades, o mandyocjll dá a mesma solução nos dois modos: ele resolve sempre em SI e só converte as tolerâncias, então os dois modos dão a mesma solução, com custo parecido. No C++ a adimensionalização muda a solução, por causa do peso do FSSA (bug 7) e da mistura de unidades no passo de tempo (bug 27). A diferença de tempo do Julia 2D (25%) não vem do número de iterações, que é o mesmo (967 e 963); é variação entre rodadas no mesmo nó.
 
 ## Validação longa em 3D
 
-O `model2` em SI com MUMPS rodou 5000 passos (50 Myr) em 75.510 s (21 h, 15 s por passo, 32,9 GB). A rodada anterior, com o `denok` errado, levava cerca de 10 min por passo.
+O `model2` em SI com MUMPS rodou 5000 passos (50 Myr) em 75.510 s (21 h, 15 s por passo, 32,9 GB). A rodada anterior, com o `denok` errado, levava cerca de 10 min por passo. O objetivo era ver se uma simulação 3D longa fica estável e com custo constante.
+
+A Figura @fig:longa-secoes mostra a taxa de deformação e as isotermas na seção do meio do domínio. A deformação começa na fraqueza inicial, em x ≈ 750 km, forma um par de zonas de cisalhamento conjugadas até 10 Myr e se concentra num único rift, que migra para a direita, na direção da borda que se move, até x ≈ 970 km aos 50 Myr. A astenosfera sobe sob o rift e as isotermas de 550 e 800 °C chegam a menos de 15 km de profundidade.
+
+![Taxa de deformação (cores, escala logarítmica) e isotermas de 550, 800 e 1300 °C (brancas) na seção do meio do domínio em y do `model2`, em 0, 10, 25 e 50 Myr.](figures/longa_3d_secoes.png){#fig:longa-secoes}
+
+A Figura @fig:longa-custo mostra o custo ao longo da rodada. Depois dos primeiros passos (8 iterações no passo 0 e no máximo 4 no passo 2), o número de iterações não lineares ficou entre 1 e 2 por passo durante os 50 Myr, com média de 1,16 (painel a). O tempo por passo subiu de 13 s para 15 a 18 s quando o rift se localizou, entre 10 e 25 Myr, e depois ficou estável (painel b). O tempo por passo foi medido pela hora em que cada saída (a cada 50 passos) foi gravada.
+
+![Custo da rodada longa do `model2`: a) iterações não lineares por passo (cinza) e a média de 50 passos (azul); b) tempo médio por passo entre duas saídas.](figures/longa_3d_custo.png){#fig:longa-custo}
 
 ## Malha refinada
 
-O rift `rifting_sedimentation.svg` do tapIOca (1200 × 400 km, sem processos de superfície, 30 Myr) rodou em três malhas: uniforme de 5 km, refinada (5 km, com 1 km em x entre 400 e 800 km e nos primeiros 150 km abaixo do topo, com transição de 10% por elemento) e uniforme de 1 km, a referência.
+O rift `rifting_sedimentation.svg` do tapIOca (1200 × 400 km, sem processos de superfície, 30 Myr) rodou em três malhas: uniforme de 5 km, refinada (5 km, com 1 km em x entre 400 e 800 km e nos primeiros 150 km abaixo do topo, com transição de 10% por elemento) e uniforme de 1 km, a referência. A Figura @fig:setup-refinada mostra o *numerical setup* com a malha refinada, e a Figura @fig:malha, a própria malha.
 
-![A malha refinada (uma linha a cada quatro) e as zonas de 1 km.](figures/refinamento_malha.png)
+![*Numerical setup* do rift `rifting_sedimentation.svg` com a malha refinada: as zonas de 1 km estão sombreadas e delimitadas pelas linhas tracejadas. Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto; o gráfico menor mostra o enfraquecimento do ângulo de atrito e da coesão com a deformação, e as hachuras nas bordas, a velocidade horizontal imposta.](figures/setup_refinada.png){#fig:setup-refinada}
 
-| | Nós | Passos | Tempo | Memória | ΔT máximo | Litologia diferente | Δ log ε̇ médio |
-|---|---|---:|---:|---:|---:|---:|---:|
-| uniforme 5 km | 241 × 81 | 3001 | 2236 s | | 362 °C | 21% | 0,62 |
-| refinada | 577 × 209 | 3640 | 14.660 s | 30,4 GB* | 84 °C | 8% | 0,34 |
-| uniforme 1 km | 1201 × 401 | 3631 | 30.444 s | 36,0 GB | | | |
+![A malha refinada, com uma linha a cada quatro, e as zonas de 1 km sombreadas: em x entre 400 e 800 km e nos primeiros 150 km abaixo do topo.](figures/refinamento_malha.png){#fig:malha}
 
-As diferenças são em relação à malha de 1 km, aos 30 Myr, na zona refinada (x de 400 a 800 km, até 110 km de profundidade). *Memória do job com a malha grossa e a refinada.
+A Tabela @tab:refinamento resume o custo das três malhas e a diferença das duas primeiras para a de 1 km no fim da simulação. Nela e na Figura @fig:ref-dif, as diferenças são medidas só na zona refinada (x de 400 a 800 km, até 110 km de profundidade), onde a malha refinada tem 1 km.
 
-![Litologia e isotermas de 550, 800 e 1300 °C nas três malhas.](figures/refinamento_litologia.png)
+Tabela: Custo das três malhas e diferença para a malha de 1 km aos 29,7 Myr, na zona refinada (valores absolutos das diferenças, média e máximo entre os nós). *Memória do job com a malha grossa e a refinada. {#tab:refinamento}
+| | Nós | Passos | Tempo | Memória | ΔT médio | ΔT máximo | Litologia diferente | Δ log ε̇ médio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| uniforme 5 km | 241 × 81 | 3001 | 2236 s | | 59 °C | 367 °C | 21% | 0,72 |
+| refinada | 577 × 209 | 3640 | 14.660 s | 30,4 GB* | 30 °C | 277 °C | 10% | 0,46 |
+| uniforme 1 km | 1201 × 401 | 3631 | 30.444 s | 36,0 GB | | | | |
 
-![Diferença para a malha de 1 km ao longo do tempo.](figures/refinamento_diferencas.png)
+A Figura @fig:ref-lit compara a litologia das três malhas em 0, 15 e 30 Myr.
 
-A malha refinada tem 4 vezes menos nós que a de 1 km, roda em 48% do tempo e fica cerca de 4 vezes mais perto dela que a malha grossa na temperatura. A malha refinada reproduz a assimetria do rift e a exumação do manto da malha fina, mas o centro do rift fica cerca de 30 km deslocado (580 km contra 550 km); a malha grossa produz um rift mais simétrico, centrado em 595 km. O ganho de tempo é menor que a razão do número de nós porque o passo de tempo é limitado pelo menor elemento, o mesmo nas duas malhas.
+![Litologia, deformação acumulada e isotermas de 550, 800 e 1300 °C nas três malhas, em 0, 15 e 30 Myr.](figures/refinamento_litologia.png){#fig:ref-lit}
+
+Na Figura @fig:ref-lit, a malha refinada reproduz a assimetria do rift e a exumação do manto da malha fina, mas o centro do rift fica cerca de 30 km deslocado (580 km contra 550 km); a malha grossa produz um rift mais simétrico, centrado em 595 km.
+
+A Figura @fig:ref-dif mostra como essas diferenças crescem ao longo do tempo. A cada saída da malha de 1 km, os campos das outras duas malhas são interpolados para os nós da malha de 1 km (e, no tempo, entre as duas saídas mais próximas) e comparados na zona refinada, sem os nós que são ar nas duas malhas. Assim, $\Delta T = T_{malha}(x, z, t) - T_{1\,km}(x, z, t)$ é a diferença de temperatura no mesmo ponto e no mesmo instante. Quanto mais baixa a curva, mais perto a malha está da referência. Os três painéis medem:
+
+- **a) temperatura:** a diferença média (tracejada) e a máxima (contínua) entre os nós;
+- **b) taxa de deformação:** a média de $|\Delta \log_{10} \dot\varepsilon|$; 0,3 quer dizer um fator de 2 na taxa de deformação;
+- **c) litologia:** a fração das células, sem o ar, em que a camada é outra.
+
+![Diferença em relação à malha uniforme de 1 km ao longo do tempo, na zona refinada, para a malha uniforme de 5 km (laranja) e a refinada (azul): a) |ΔT| médio (tracejado) e máximo (contínuo); b) média de |Δ log10 ε̇|; c) porcentagem das células com outra litologia.](figures/refinamento_diferencas.png){#fig:ref-dif}
+
+A malha refinada fica abaixo da grossa nas três medidas e durante toda a simulação. Até cerca de 12 Myr, enquanto a deformação ainda não se localizou, as duas ficam perto da referência. Quando o rift se localiza, entre 12 e 16 Myr, a diferença na taxa de deformação sobe nas duas (painel b), porque as falhas não nascem exatamente no mesmo lugar. A partir daí, a litologia diferente cresce de forma contínua (painel c). O |ΔT| máximo da malha refinada sobe depressa depois de 25 Myr (painel a): é o deslocamento de 30 km do centro do rift, que põe a subida da astenosfera em outro x. O |ΔT| médio continua baixo, 30 °C contra 59 °C da malha grossa aos 29,7 Myr.
+
+Em resumo, a malha refinada tem 4 vezes menos nós que a de 1 km, roda em 48% do tempo e fica cerca de 2 vezes mais perto dela que a malha grossa (Tabela @tab:refinamento). O ganho de tempo é menor que a razão do número de nós porque o passo de tempo é limitado pelo menor elemento, o mesmo nas duas malhas.
 
 ## FastScape
 
 ### Em 3D
 
-O `model2` em SI (201 × 9 × 41 nós, MUMPS, 30 Myr) rodou só com o rastreamento da superfície e com a FastScape (`fastscape_kf` = 1e-5, `fastscape_kd` = 1e-2, deposição marinha), com uma camada de sedimentos de espessura zero abaixo do ar para receber o que é depositado.
+O `model2` em SI (201 × 9 × 41 nós, MUMPS, 30 Myr) rodou só com o rastreamento da superfície e com a FastScape (`fastscape_kf` = 1e-5, `fastscape_kd` = 1e-2, deposição marinha), com uma camada de sedimentos de espessura zero abaixo do ar para receber o que é depositado. A Figura @fig:fs3d-mapas mostra a superfície vista de cima; a Figura @fig:fs3d-perfis, a altitude média ao longo de x e o relevo ao longo do tempo; e a Figura @fig:fs3d-secao, a seção da litologia no meio do domínio.
 
-![Altitude da superfície em 5, 10, 20 e 30 Myr: só tectônica (acima) e com a FastScape (abaixo).](figures/fastscape_3d_mapas.png)
+![Altitude da superfície em 5, 10, 20 e 30 Myr: só tectônica (acima) e com a FastScape (abaixo).](figures/fastscape_3d_mapas.png){#fig:fs3d-mapas}
 
-![À esquerda, altitude média em y; à direita, relevo (máximo menos mínimo) ao longo do tempo.](figures/fastscape_3d_perfis.png)
+![À esquerda, altitude média em y; à direita, relevo (máximo menos mínimo) ao longo do tempo.](figures/fastscape_3d_perfis.png){#fig:fs3d-perfis}
 
-![Litologia no meio do domínio em y, aos 30 Myr. Com a FastScape a bacia do rift é preenchida por sedimentos (amarelo).](figures/fastscape_3d_secao.png)
+![Litologia no meio do domínio em y, aos 30 Myr, com a deformação acumulada e as isotermas de 550, 800 e 1300 °C. Com a FastScape a bacia do rift é preenchida por sedimentos (amarelo).](figures/fastscape_3d_secao.png){#fig:fs3d-secao}
 
-A FastScape erode os ombros do rift e preenche a bacia: o relevo final cai de 7,2 km para 3,8 km. O custo foi 55% maior (68.481 s contra 44.312 s): cerca de 30% vem das iterações não lineares a mais (4405 contra 3389), já que a superfície muda mais a cada passo, e o resto da própria FastScape.
+A FastScape erode os ombros do rift e preenche a bacia (Figura @fig:fs3d-mapas): o relevo final cai de 7,2 km para 3,8 km (Figura @fig:fs3d-perfis), e a bacia acumula até 11 km de sedimentos (Figura @fig:fs3d-secao). O custo foi 55% maior (68.481 s contra 44.312 s): cerca de 30% vem das iterações não lineares a mais (4405 contra 3389), já que a superfície muda mais a cada passo, e o resto da própria FastScape.
 
 ### Em 2D
 
-O rift `rifting_sedimentation.svg` (2 km, 30 Myr) rodou sem processos de superfície (9648 s), com `theunissen_sedimentation` (9559 s) e com a FastScape.
+O rift `rifting_sedimentation.svg` (2 km, 30 Myr) rodou sem processos de superfície (9648 s), com `theunissen_sedimentation` (9559 s) e com a FastScape. A Figura @fig:setup-fs2d mostra o *numerical setup* (o mesmo da malha refinada, com malha uniforme de 2 km e as camadas de sedimentos, de espessura zero no início). A Figura @fig:fs2d-lit compara a litologia aos 30 Myr.
 
-![Litologia aos 30 Myr sem processos de superfície e com `theunissen_sedimentation`; os sedimentos estão em amarelo e marrom, um tom por Myr.](figures/fastscape_2d_litologia.png)
+![*Numerical setup* do rift com processos de superfície (malha de 2 km). Os sedimentos começam com espessura zero e recebem o que é depositado. Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto; o gráfico menor mostra o enfraquecimento do ângulo de atrito e da coesão com a deformação, e as hachuras nas bordas, a velocidade horizontal imposta.](figures/setup_fastscape_2d.png){#fig:setup-fs2d}
+
+![Litologia aos 30 Myr sem processos de superfície e com `theunissen_sedimentation`, com a deformação acumulada e as isotermas de 550, 800 e 1300 °C. Os sedimentos depositados a cada Myr alternam quatro tons de amarelo e marrom, como nos vídeos.](figures/fastscape_2d_litologia.png){#fig:fs2d-lit}
 
 A rodada com a FastScape explodiu aos 10 Myr, quando a bacia passou abaixo do nível do mar e a deposição marinha começou. A causa foi a estabilidade da difusão marinha da FastScape: no 2D a grade da FastScape era a dos pontos de superfície (50 por elemento, 40 m), e com subpassos de 5000 anos a razão $\kappa \Delta t / \Delta x^2$ chegava a 1500. Numa versão grossa do mesmo cenário a razão 62 também explodiu, enquanto 0,6 e 0,1 ficaram estáveis por 14 Myr. A correção, já testada nessa versão grossa: no 2D a grade da FastScape passa a ter o tamanho do elemento (`fastscape_dx`), com a altura interpolada entre ela e os pontos de superfície, e com a deposição marinha o subpasso fica limitado a $0{,}25\,\Delta x^2 / \max(\kappa_{silte}, \kappa_{areia})$. A rodada de 30 Myr com a correção ainda será feita.
 
 ## O peso do FSSA e a convergência
 
-O `rft_sed_melt` (o cenário da primeira parte) foi repetido com `random_initial_strain` = 0, no C++, no Julia e no Julia com `fssa_legacy = True`, que reproduz o peso do FSSA do C++:
+O `rft_sed_melt` (o cenário da primeira parte, Figura @fig:setup-rft) foi repetido com `random_initial_strain` = 0, no C++, no Julia e no Julia com `fssa_legacy = True`, que reproduz o peso do FSSA do C++. A Tabela @tab:fssa mostra até onde cada rodada chegou e quantos passos chegaram ao limite de 700 iterações não lineares sem convergir.
 
+Tabela: `rft_sed_melt` sem a deformação inicial aleatória: tempo, tempo simulado e passos que não convergiram. {#tab:fssa}
 | | Tempo | Chegou a | Passos com 700 iterações |
 |---|---:|---:|---:|
 | Julia (FSSA nominal) | 47,5 h | 20 Myr | 27 de 2002 (1,3%) |
 | Julia com `fssa_legacy` | 62 h (limite) | 1,5 Myr | 69 de 148 (47%) |
 | C++ | 62 h (limite) | 3,8 Myr | 59 de 381 (15%) |
 
-Sem a deformação aleatória, a convergência fica mais difícil nos três (o Julia levou 47,5 h, contra 5,7 h com ela). Mas o Julia com o peso nominal termina, e com o peso do C++ quase metade dos passos não converge. O peso do FSSA do C++ (bug 7) é, portanto, a causa principal das iterações não lineares que não convergem no C++ e da maior parte da diferença de tempo da primeira parte.
+Sem a deformação aleatória, a convergência fica mais difícil nos três (o Julia levou 47,5 h, contra 5,7 h com ela). Mas, na Tabela @tab:fssa, o Julia com o peso nominal termina, e com o peso do C++ quase metade dos passos não converge. O peso do FSSA do C++ (bug 7) é, portanto, a causa principal das iterações não lineares que não convergem no C++ e da maior parte da diferença de tempo da primeira parte.
 
 # Memória
 
-O mandyocjll usou 42,6 GB e o Mandyoc 24,3 GB, ou seja, 0,89 GB e 0,51 GB por processo. Os dados das partículas são do mesmo tamanho nos dois códigos (cerca de 70 bytes por partícula, 1,2 GB no total). A diferença de cerca de 0,4 GB por processo deve vir de duas fontes, que ainda precisam ser medidas uma a uma:
+O mandyocjll usou 42,6 GB e o Mandyoc 24,3 GB (Tabela @tab:resultados), ou seja, 0,89 GB e 0,51 GB por processo. Esses números são o MaxRSS do Slurm: a soma da memória residente (RSS) dos 48 processos. O RSS conta as páginas compartilhadas entre os processos (a imagem compilada do Julia e as bibliotecas do PETSc e do MPI) uma vez por processo, então parte da diferença pode não ser memória ocupada de fato. Os dados das partículas são do mesmo tamanho nos dois códigos (cerca de 70 bytes por partícula, 1,2 GB no total). A diferença de cerca de 0,4 GB por processo pode vir de duas fontes:
 
-- **O próprio Julia.** Cada processo carrega o runtime e a imagem compilada (cerca de 460 MB, em parte residente). Com 48 processos, isso sozinho pode passar de 10 GB.
-- **O coletor de lixo.** O Julia libera a memória dos objetos temporários só quando o coletor roda. Algumas rotinas criam cópias grandes a cada passo, como as coordenadas de todas as partículas no controle de partículas, e a memória ocupada sobe até a próxima coleta.
+- **O próprio Julia.** Cada processo carrega o runtime e a imagem compilada (cerca de 460 MB). As páginas da imagem são as mesmas nos 48 processos, mas o RSS as conta 48 vezes.
+- **O coletor de lixo.** O Julia libera a memória dos objetos temporários só quando o coletor roda, e a memória ocupada sobe até a próxima coleta.
 
 Propostas que não mudam os resultados:
 
-1. Passar `--heap-size-hint` a cada processo (por exemplo, 1 GB), para que o coletor rode antes de a memória crescer. É uma mudança de uma linha no lançador e não altera os números.
-2. Eliminar as cópias grandes nas rotinas de partículas (usar os arrays do PETSc diretamente, sem `copy`), o que também deve deixar o código mais rápido.
-3. Medir a memória de um processo sem partículas, para saber quanto é o custo fixo do Julia.
+1. Passar `--heap-size-hint` a cada processo, para que o coletor rode antes de a memória crescer. É uma mudança de uma linha no lançador. O teste está na seção seguinte.
+2. Evitar cópias nas rotinas de partículas. A maior delas, a das coordenadas no controle de partículas (`add_remove_particles!`), tem só 6 a 9 MB por processo (cerca de 360 mil partículas por processo, com 16 bytes cada em 2D e 24 em 3D). O ganho de memória é pequeno, e esta proposta fica como um ajuste menor. Usar o array do PETSc sem cópia é seguro só se toda a leitura terminar dentro do `with_field`, antes de o campo voltar ao PETSc e antes de partículas serem removidas ou adicionadas, o que pode mudar o lugar dos dados na memória. Ler depois disso leria memória que já não vale e corromperia a simulação sem aviso. Feita do jeito certo, a mudança dá resultados idênticos bit a bit, o que se confere comparando as saídas de uma rodada curta antes e depois.
+3. Medir o custo fixo do Julia, separando a memória própria de cada processo da compartilhada. Foi feito no teste da seção seguinte.
 
 Não proponho guardar campos das partículas em precisão simples: isso economizaria memória, mas mudaria os resultados.
 
@@ -201,6 +260,6 @@ Não proponho guardar campos das partículas em precisão simples: isso economiz
 - No rift 2D com sedimentação e magmatismo, o mandyocjll foi 2,2 vezes mais rápido. A maior parte do ganho vem do peso do FSSA do C++ (bug 7), que impede a convergência das iterações não lineares; com o mesmo número de iterações, o mandyocjll é cerca de 1,3 vez mais rápido por passo.
 - Em 3D, com a tolerância do Uzawa corrigida, o mandyocjll é um pouco mais rápido que o C++ com o mesmo solver (0,7 a 0,96 do tempo). O GMRES + GAMG é o melhor solver nos modelos 3D grandes.
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
-- A malha refinada reproduz a malha fina na zona de interesse em metade do tempo.
+- A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
 - A FastScape funciona em 3D (30 Myr). Em 2D, a instabilidade da difusão marinha foi encontrada e corrigida; falta a rodada longa com a correção.
 - O mandyocjll usa cerca de 1,75 vez mais memória, o que não impede rodar esses modelos num nó do Hypatia. Há propostas para reduzir esse consumo sem mudar os resultados.

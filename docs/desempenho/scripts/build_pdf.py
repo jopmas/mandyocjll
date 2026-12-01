@@ -6,6 +6,8 @@ written in LaTeX.
 Markdown accepted: front matter (title, subtitle, author, date), # ## ### headings (numbered), paragraphs, **bold**,
 *italic*, `code`, $math$, $$ display math $$ (on lines of their own), [text](url), lists (- and 1.), tables (|),
 ```code``` blocks, ```latex``` blocks (copied as they are), ![caption](figures/file.png) and \\newpage.
+Cross references: ![caption](figures/file.png){#fig:name} labels a figure; a line `Tabela: caption {#tab:name}` right
+before a table gives it a caption and a label; @fig:name and @tab:name in the text give their numbers.
 """
 import re
 import shutil
@@ -32,8 +34,10 @@ def code(s):
 
 def inline(s):
     out = []
-    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*.+?\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\))", s):
-        if p.startswith("`") and len(p) > 1:
+    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*.+?\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
+        if re.fullmatch(r"@(?:fig|tab):[\w-]+", p):
+            out.append(r"\ref{" + p[1:] + "}")
+        elif p.startswith("`") and len(p) > 1:
             out.append(code(p[1:-1]))
         elif p.startswith("$") and len(p) > 2:
             out.append(p)
@@ -49,7 +53,7 @@ def inline(s):
     return "".join(out)
 
 
-def table(rows):
+def table(rows, caption=None):
     sep = rows.pop(1)
     k = len(sep)
     w = [max(3, len(c)) for c in sep]
@@ -57,7 +61,11 @@ def table(rows):
         w = [max(6, min(30, max(len(r[n]) for r in rows))) for n in range(k)]
     w = [x / sum(w) * (0.98 - 0.025 * k) for x in w]
     spec = "".join(r">{\raggedright\arraybackslash}p{%.3f\linewidth}" % x for x in w)
-    o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + r"}\toprule"]
+    o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + "}"]
+    if caption:
+        text, label = caption
+        o.append(r"\caption{" + inline(text) + "}" + (r"\label{" + label + "}" if label else "") + r"\\")
+    o[-1] += r"\toprule"
     o.append(" & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule\endhead\bottomrule\endlastfoot")
     o += [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]] + [r"\end{longtable}}"]
     return o
@@ -65,6 +73,7 @@ def table(rows):
 
 L = body.split("\n")
 o = []
+pending_caption = None
 i = 0
 while i < len(L):
     l = L[i]
@@ -91,16 +100,20 @@ while i < len(L):
     elif l.startswith("# "):
         o.append(r"\chapter{" + inline(l[2:]) + "}")
     elif l.startswith("!["):
-        cap, path = re.match(r"!\[(.*)\]\((.+)\)", l).groups()
+        cap, path, label = re.match(r"!\[(.*)\]\(([^)]+)\)(?:\{#([\w:-]+)\})?\s*$", l).groups()
         o += [r"\begin{figure}[htbp]\centering", r"\includegraphics[width=\linewidth]{" + str((HERE / path).resolve()) + "}",
-              r"\caption{" + inline(cap) + "}", r"\end{figure}"]
+              r"\caption{" + inline(cap) + "}" + (r"\label{" + label + "}" if label else ""), r"\end{figure}"]
+    elif l.startswith("Tabela: ") and i + 1 < len(L) and L[i + 1].startswith("|"):
+        m = re.match(r"Tabela: (.*?)\s*(?:\{#([\w:-]+)\})?\s*$", l)
+        pending_caption = (m[1], m[2])
     elif l.startswith("|"):
         rows = []
         while i < len(L) and L[i].startswith("|"):
             rows.append([c.strip() for c in L[i].strip().strip("|").split("|")])
             i += 1
         i -= 1
-        o += table(rows)
+        o += table(rows, pending_caption)
+        pending_caption = None
     elif re.match(r"(\d+\.|-) ", l):
         env = "itemize" if l[0] == "-" else "enumerate"
         o.append(r"\begin{%s}" % env)

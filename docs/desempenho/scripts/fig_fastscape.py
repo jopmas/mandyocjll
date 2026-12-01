@@ -15,7 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import zarr
-from matplotlib.colors import ListedColormap, BoundaryNorm
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import estilo as es
 
 data, out = Path(sys.argv[1]), Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
@@ -67,24 +69,32 @@ for a in ax: a.grid(alpha=0.3)
 fig.savefig(out / "fastscape_3d_perfis.png", dpi=150)
 plt.close(fig)
 
-# cross-section at the middle of y: lithology at 30 Myr, with the sediments (layer 6)
-colors = ["#d9a05b", "#8c6d46", "#8c6d46", "#8c6d46", "#5b7fa6", "#c9c3a3", "#f2d22e", "#ffffff"]
-names = ["astenosfera", "manto litosférico", "", "", "crosta inferior", "crosta superior", "sedimentos (FastScape)", "ar"]
-fig, axes = plt.subplots(2, 1, figsize=(12, 6), sharex=True, constrained_layout=True)
-for ax, case in zip(axes, ("none", "fastscape")):
-    g = z_open(f"fs3d/{case}", "lithology")
-    i = nearest(g, 30); j = g["y"].shape[0] // 2
-    lit = np.asarray(g["lithology"][i][:, j, :])
-    ax.pcolormesh(g["x"][:] / 1e3, (g["z"][:] + TOP) / 1e3, lit, cmap=ListedColormap(colors), norm=BoundaryNorm(np.arange(-0.5, 8), 8),
-                  shading="nearest", rasterized=True)
-    ax.set_ylim(-60, 5); ax.set_xlim(500, 1100); ax.set_ylabel("profundidade (km)")
-    ax.set_title(f"{'só tectônica' if case == 'none' else 'FastScape'}: litologia em y = {g['y'][j] / 1e3:.0f} km, {g['time'][i]:.0f} Myr")
+# cross-section at the middle of y at 30 Myr: lithology shaded by the strain, isotherms, sediments (layer 6); the layers
+# of model2 (rheologies from A of interfaces.txt), the weak seed (layer 2) in the lithospheric mantle
+layers3 = [(0, 0, "asthenosphere", "wet_olivine", 1.0, 3378.0), (1, 1, "lithospheric_mantle", "dry_olivine", 1.0, 3354.0),
+           (2, 2, "weak_seed", "dry_olivine", 0.1, 3354.0), (3, 3, "lithospheric_mantle", "dry_olivine", 1.0, 3354.0),
+           (4, 4, "lower_crust", "wet_quartz", 1.0, 2800.0), (5, 5, "upper_crust", "wet_quartz", 1.0, 2700.0),
+           (6, 6, "sediments", "wet_quartz", 1.0, 2400.0), (7, 7, "air", "air", 1.0, 1.0)]
+colors3 = es.colors_of(layers3)
+fig, axes = plt.subplots(2, 1, figsize=(12, 7.2), sharex=True, layout="constrained")
+for k, (ax, case) in enumerate(zip(axes, ("none", "fastscape"))):
+    g = {n: z_open(f"fs3d/{case}", n) for n in ("lithology", "strain", "temperature")}
+    i = nearest(g["lithology"], 30)
+    def section(n):
+        j = g[n]["y"].shape[0] // 2
+        return g[n]["x"][:], g[n]["z"][:], np.asarray(g[n][n][i][:, j, :]), g[n]["y"][j]
+    x, z, lit, y = section("lithology")
+    es.plot_lithology(ax, (x, z, lit, colors3), section("strain")[:3], section("temperature")[:3],
+                      label_x=[620, 700, 880] if k == 0 else None)
+    ax.set_ylim(-160, 5); ax.set_xlim(500, 1100); ax.set_ylabel("Depth [km]")
+    ax.set_title(f"{'tectonics only' if case == 'none' else 'FastScape'}: y = {y / 1e3:.0f} km, "
+                 f"Time = {g['lithology']['time'][i]:.2f} Myr", loc="left", fontsize=10)
     if case == "fastscape":
-        sed = (lit == 6).sum(axis=0) * abs(float(g["z"][1] - g["z"][0]))
+        sed = (lit == 6).sum(axis=0) * abs(float(z[1] - z[0]))
         res["3d_sediment_max_km"] = float(sed.max() / 1e3)
-axes[1].set_xlabel("x (km)")
-handles = [plt.Rectangle((0, 0), 1, 1, fc=colors[k], ec="0.5") for k in (0, 1, 4, 5, 6)]
-fig.legend(handles, [names[k] for k in (0, 1, 4, 5, 6)], loc="lower center", ncol=5, bbox_to_anchor=(0.5, -0.06), frameon=False)
+axes[1].set_xlabel("Distance [km]")
+es.strain_bar(axes[0], position=(0.02, 0.08))
+es.layers_legend(fig, es.layer_handles(layers3))
 fig.savefig(out / "fastscape_3d_secao.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 
@@ -92,23 +102,26 @@ plt.close(fig)
 # only the runs that reached 30 Myr (the first FastScape run blew up at 10 Myr, see the text)
 cases2 = [c for c in ("none", "theunissen", "fastscape") if (data / "fs2d" / c / "surface.zarr").exists()
           and z_open(f"fs2d/{c}", "surface")["time"][:].max() > 29.5]
-labels2 = {"none": "sem processos", "theunissen": "theunissen_sedimentation", "fastscape": "FastScape"}
-fig, axes = plt.subplots(len(cases2), 1, figsize=(12, 2.8 * len(cases2)), sharex=True, constrained_layout=True)
-sed_colors = ["#d9a05b", "#8c6d46", "#5b7fa6", "#c9c3a3", "#e0dcc0"] + [plt.cm.YlOrBr(0.3 + 0.6 * k / 29) for k in range(30)] + ["#ffffff"]
-for ax, case in zip(np.atleast_1d(axes), cases2):
-    g = z_open(f"fs2d/{case}", "lithology")
-    i = int(np.argmax(g["time"][:])) if case == "fastscape" else nearest(g, 30)
-    lit = np.asarray(g["lithology"][i]).astype(int)
-    # layers of the run (C line of interfaces.txt): without surface processes there are no sediment layers and the
-    # air is layer 5; the air is mapped to 35, the last color
-    air = len(open(data / "fs2d" / case / "interfaces.txt").readline().split()) - 2
-    lit[lit == air] = 35
-    ax.pcolormesh(g["x"][:] / 1e3, (g["z"][:] + TOP) / 1e3, lit, cmap=ListedColormap(sed_colors),
-                  norm=BoundaryNorm(np.arange(-0.5, 36), 36), shading="nearest", rasterized=True)
-    ax.set_xlim(350, 850); ax.set_ylim(-45, 4); ax.set_ylabel("profundidade (km)")
-    ax.set_title(f"{labels2[case]}: {g['time'][i]:.0f} Myr (sedimentos em amarelo/marrom, um tom por Myr)")
-np.atleast_1d(axes)[-1].set_xlabel("x (km)")
-fig.savefig(out / "fastscape_2d_litologia.png", dpi=150)
+labels2 = {"none": "no surface processes", "theunissen": "theunissen_sedimentation", "fastscape": "FastScape"}
+fig, axes = plt.subplots(len(cases2), 1, figsize=(12, 3.3 * len(cases2) + 1.2), sharex=True, layout="constrained",
+                         squeeze=False)
+legend_layers = []
+for k, (ax, case) in enumerate(zip(axes[:, 0], cases2)):
+    # layers of the run (infos_*.txt): without surface processes the air is layer 5, with them the sediments deposited
+    # by Mandyoc are the layers 5 to 34 (one per Myr, alternating SEDIMENT_COLORS) and the air is 35
+    layers = es.layers_from_infos(next((data / "fs2d" / case).glob("infos_*.txt")))
+    legend_layers = max(legend_layers, layers, key=len)
+    g = {n: z_open(f"fs2d/{case}", n) for n in ("lithology", "strain", "temperature")}
+    i = int(np.argmax(g["lithology"]["time"][:])) if case == "fastscape" else nearest(g["lithology"], 30)
+    field = lambda n: (g[n]["x"][:], g[n]["z"][:], np.asarray(g[n][n][i]))
+    es.plot_lithology(ax, (*field("lithology")[:2], np.asarray(g["lithology"]["lithology"][i]).astype(int), es.colors_of(layers)),
+                      field("strain"), field("temperature"), label_x=[420, 480, 570] if k == 0 else None)
+    ax.set_xlim(350, 850); ax.set_ylim(-110, 5); ax.set_ylabel("Depth [km]")
+    ax.set_title(f"{labels2[case]}: Time = {g['lithology']['time'][i]:.2f} Myr", loc="left", fontsize=10)
+axes[-1, 0].set_xlabel("Distance [km]")
+es.strain_bar(axes[0, 0], position=(0.98, 0.08), loc="lower right")
+es.layers_legend(fig, es.layer_handles(legend_layers))
+fig.savefig(out / "fastscape_2d_litologia.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 
 fig, ax = plt.subplots(figsize=(12, 3.6), constrained_layout=True)
