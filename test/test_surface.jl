@@ -53,18 +53,20 @@ end
 
 # steady state of the stream power law with n = 1 and a fixed base level only at x = 0: the drainage area of the
 # node i (from 0) is (nx - i) dx w, so h_i - h_0 = sum_{j <= i} (U/K) dx ((nx - j) dx w)^-m
-function river_profile(three)
+function river_profile(three; points = 1)
     nx, w, Lr, K, m_, uplift = 51, 20e3, 50e3, 2e-5, 0.4, 1e-3        # uplift in m/yr
     p = M.FastScapeParameters(; kf = K, m = m_, n = 1.0, kd = 0.0, g = 0.0, boundary = "0001", dt_max = 1e4, strip_width = w)
     x = collect(range(0, Lr, length = nx)); dx = x[2]
-    z = three ? zeros(nx, 5) : zeros(nx)
-    fs = M.FastScapeCoupling(p, z, Lr, three ? 4w : 0.0)
+    # points > 1 (2D): surface points `points` times finer than the grid of FastScape (fastscape_dx = dx)
+    xp = collect(range(0, Lr, length = (nx - 1) * points + 1))
+    z = three ? zeros(nx, 5) : zeros(length(xp))
+    fs = points > 1 ? M.FastScapeCoupling(p, z, Lr, 0.0; x = xp, dx = dx) : M.FastScapeCoupling(p, z, Lr, three ? 4w : 0.0)
     dt = 2e4 * M.SECONDS_PER_YEAR
     for _ in 1:1000                              # 20 Myr; the response time is about 1 Myr
         z[2:end, :] .+= uplift * 2e4             # the tectonic change of the step; the base level (x = 0) stays
         M.fastscape_step!(fs, z, dt, -1e9)
     end
-    prof = three ? z[:, 3] : z
+    prof = three ? z[:, 3] : z[1:points:end]     # on the nodes of the grid
     expected = [sum((uplift / K) * dx * ((nx - j) * dx * w)^(-m_) for j in 1:i; init = 0.0) for i in 0:nx-1]
     spread = three ? maximum(abs.(z .- z[:, 1:1])) : 0.0
     if !isempty(ARGS) && MPI.Comm_rank(comm) == 0
@@ -89,6 +91,14 @@ function main()
         report(r < 1e-3 && spread < 1e-6, @sprintf("FastScape %s, steady river profile: relative error %.2e, relief %.0f m, spread in y %.1e m",
             three ? "3D grid" : "2D strip", r, relief, spread))
     end
+    # 2D with the surface points 4 times finer than the grid (fastscape_dx): the change is interpolated to the points
+    r, _, relief = river_profile(false; points = 4)
+    report(r < 1e-2, @sprintf("FastScape 2D strip, grid 4 times coarser than the surface points: relative error %.2e, relief %.0f m", r, relief))
+    # the marine diffusion limits the substep: 0.25 dx^2 / max(kd_silt, kd_sand)
+    pm = M.FastScapeParameters(; marine = true, kd_silt = 300.0, kd_sand = 500.0, dt_max = 5000.0)
+    fm = M.FastScapeCoupling(pm, zeros(601), 1200e3, 0.0; x = collect(range(0, 1200e3, length = 601)), dx = 2000.0)
+    report(M.fastscape_substeps(fm, 1e4) == 5, @sprintf("FastScape marine: %d substeps of 10 kyr on a grid of 2 km (limit 2000 yr)",
+        M.fastscape_substeps(fm, 1e4)))
     M.PETSc.finalize(M.P)
 end
 main()

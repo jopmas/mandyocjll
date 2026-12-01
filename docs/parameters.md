@@ -38,7 +38,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 | Boundaries | `top_/bot_/left_/right_temperature`, `top_/bot_/left_/right_normal_velocity`, `..._tangential_velocity`; in 3D also `front_/back_temperature` and `front_/back_normal_velocity`, `..._tangential_velocity` (as in the C++ code, `front` is y = 0 for the temperature and y = Ly for the velocity, bug 30) |
 | Inputs | `interfaces_from_ascii`, `temperature_from_ascii`, `velocity_from_ascii`, `bcv_extern`, `variable_bcv`, `multi_velocity` (`multi_veloc.txt` and `input_velocity_<n>.txt`) |
 | Surface | `sp_surface_tracking`, `sp_surface_processes`, `sp_mode` (`diffusion`, `sedimentation_only`, `sedimentation_rate_limited`, `theunissen_sedimentation`, `fastscape`), `sp_d_c`, `surface_particles_per_element`, `sea_level`, `a2l`, `sp_continental_slope`, `sp_sediment_strain`, `variable_base_level` |
-| FastScape (`sp_mode = fastscape`, new) | `fastscape_kf`, `fastscape_kfsed`, `fastscape_m`, `fastscape_n`, `fastscape_kd`, `fastscape_kdsed`, `fastscape_g`, `fastscape_gsed`, `fastscape_p`, `fastscape_boundary`, `fastscape_dt_max`, `fastscape_strip_width` (2D), `fastscape_marine` and its parameters (table below) |
+| FastScape (`sp_mode = fastscape`, new) | `fastscape_kf`, `fastscape_kfsed`, `fastscape_m`, `fastscape_n`, `fastscape_kd`, `fastscape_kdsed`, `fastscape_g`, `fastscape_gsed`, `fastscape_p`, `fastscape_boundary`, `fastscape_dt_max`, `fastscape_strip_width` and `fastscape_dx` (2D), `fastscape_marine` and its parameters (table below) |
 | Magmatism | `magmatism`, `magmatism_extraction` (needs the surface tracking), `magmatic_layer`, `magmatism_Ts0`, `magmatism_dTdP`, `magmatism_dTdX`, `magmatism_dS` |
 | Outputs | `print_step_files` (particle trajectories), `export_lithology`, `export_thermal_diffusivity` |
 | Checkpoints (new) | `snapshot_interval` (years between checkpoints; 0, the default: none), `snapshot_files` (checkpoints kept, default 2); the names of the branch `wip_feat_restart` of the C++ code |
@@ -88,7 +88,8 @@ becomes air and the air below the new surface becomes the active sediment layer.
 | `fastscape_g`, `fastscape_gsed` | 1, `fastscape_g` | fluvial deposition coefficients of the bedrock and of the sediments (0: no deposition) |
 | `fastscape_p` | -2 | exponent of the multiple flow direction; below -1.5, single flow direction |
 | `fastscape_boundary` | `0101` | the sides y = 0, x = Lx, y = Ly and x = 0 (order of FastScape): 1 is a fixed base level, 0 a free side (periodic when both opposite sides are 0). In 2D only the x sides count |
-| `fastscape_dt_max` | 5000 | longest substep of FastScape (yr) |
+| `fastscape_dt_max` | 5000 | longest substep of FastScape (yr); with `fastscape_marine` also at most 0.25 dx² / max(`fastscape_kd_silt`, `fastscape_kd_sand`) |
+| `fastscape_dx` | smallest element in x | 2D: spacing of the grid of FastScape in x (m); the height is interpolated between it and the surface points |
 | `fastscape_strip_width` | 10000 | 2D: width of the river of the profile (m); the drainage area of a point is the length of the profile upstream times this width |
 | `fastscape_marine` | False | marine transport below the sea level (`sea_level` above the mean height of the first quarter of the surface in x, as in the sedimentation modes) |
 | `fastscape_porosity_silt`, `fastscape_porosity_sand` | 0.63, 0.49 | surface porosities |

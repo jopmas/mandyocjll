@@ -118,8 +118,15 @@ function Surface(d::Dict{String, String}, m::ModelParameters, layers::LayerPrope
     if on("variable_base_level")
         base_changes, _ = read_changes(joinpath(dir, "base_level.txt"), Float64)
     end
-    # the FastScape grid is the grid of the regular points (in 2D those of interpolate_surface!, from 0 to Lx)
-    fastscape = mode == "fastscape" ? FastScapeCoupling(FastScapeParameters(d), z, m.Lx, m.Ly) : nothing
+    # the FastScape grid: the regular points in 3D; in 2D a grid of spacing fastscape_dx (default: the smallest element)
+    fastscape = if mode == "fastscape"
+        fp = FastScapeParameters(d)
+        three ? FastScapeCoupling(fp, z, m.Lx, m.Ly) :
+            FastScapeCoupling(fp, z, m.Lx, m.Ly; x = surface_points(m.Lx, m.Nx, ppe, uniform_x(m), min_element_dx(m)),
+                dx = fp.dx > 0 ? fp.dx : min_element_dx(m))
+    else
+        nothing
+    end
     return Surface(x, y, z, ppe, processes, mode, num("sp_d_c", 0.0), num("sea_level", 0.0), lowercase(get(d, "a2l", "true")) == "true",
         tan(num("continental_slope", 2.0) * pi / 180), num("strain_sed", 0.6), 0.0, active, layer_changes, rate_changes, base_changes,
         fastscape)

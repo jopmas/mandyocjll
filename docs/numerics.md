@@ -84,18 +84,30 @@ is explicit in x and y, with the edges kept at the height of their neighbors, as
 ## Erosion and sedimentation with FastScape
 
 `sp_mode = fastscape` calls FastScapeLib (`Fastscapelib_jll`, the Fortran library of FastScape) on rank 0; the new
-surface is broadcast to the other ranks. The grid of FastScape is the grid of the surface points, so no
-interpolation is needed: in 3D the regular points; in 2D the profile of regular points (from 0 to `lx`) is extended
-to a strip of 4 identical rows spaced by `fastscape_strip_width`, periodic in y, so that each row is a river of
-that width (with 3 rows the periodic boundary of FastScape mixes the rows).
+surface is broadcast to the other ranks. In 3D the grid of FastScape is the grid of the regular surface points. In
+2D it is a regular grid in x of spacing `fastscape_dx` (default: the smallest element in x), extended to a strip of
+4 identical rows spaced by `fastscape_strip_width`, periodic in y, so that each row is a river of that width (with
+3 rows the periodic boundary of FastScape mixes the rows). The surface points (50 per element in the scenarios of
+tapIOca) are usually much finer than that grid: the height is interpolated linearly from the points to the grid,
+and the change made by FastScape back to the points.
 
 At each step, after the advection of the surface:
 
 1. the change of the surface since the end of the last call of FastScape (the tectonics, and the extrusion of the
    melt) is given to FastScape as an uplift rate, `(z - z_previous) / dt`;
-2. FastScape runs during dt in `ceil(dt / fastscape_dt_max)` substeps; each substep applies the uplift and then the
-   stream power law, the hillslope diffusion and, with `fastscape_marine`, the marine transport;
-3. the new height (in 2D the mean of the rows) replaces the surface, and the particles crossed by it change layer.
+2. FastScape runs during dt in substeps of at most `fastscape_dt_max`; each substep applies the uplift and then the
+   stream power law, the hillslope diffusion and, with `fastscape_marine`, the marine transport. With
+   `fastscape_marine` the substep is also at most `0.25 dx^2 / max(fastscape_kd_silt, fastscape_kd_sand)`, with dx
+   the smallest spacing of the grid: above that the marine diffusion of FastScape grows without bound;
+3. the new height (in 2D the mean of the rows, interpolated to the points) replaces the surface, and the particles
+   crossed by it change layer.
+
+The limit of the marine diffusion was found in a rift of 2 km elements (`rifting_sedimentation.svg` of tapIOca) when
+the grid of FastScape was still that of the surface points (40 m): with the substep of 5000 yr,
+`kd dt / dx^2` was about 1500, and the surface blew up at 10 Myr, when the basin went below the sea level. In a
+coarse version (10 km elements, points of 200 m) the ratio 62 blew up at 13.5 Myr, while 0.6 (marine diffusivities
+100 times smaller) and 0.1 (points of 5 km) were stable over 14 Myr; with the grid of the elements and the limit,
+the coarse case is stable (the largest jump between neighbor points at 14 Myr is 2.6 m).
 
 FastScape keeps its own basement, so it knows where the sediments are (`fastscape_kfsed`, `fastscape_kdsed`,
 `fastscape_gsed`). The sides with a fixed base level (`fastscape_boundary`) are not eroded, but they move with the
