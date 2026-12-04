@@ -109,6 +109,12 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
             "previous_melt_volume = $(extraction === nothing ? 0.0 : repr(extraction.previous_melt_volume))",
             "writer_outputs = $(length(w.times))", "writer_seconds = $(repr(w.seconds))"]
         append!(lines, ["particles_r$(r-1) = $(counts[r])" for r in 1:np])
+        # >>> WINKLER: p0 and the basal displacement h (the same on all ranks)
+        if m.winkler_foundation
+            push!(lines, "winkler_reference_pressure = $(repr(s.stokes.winkler_reference_pressure))")
+            write_checkpoint_array(tmp, "winkler/displacement", s.stokes.winkler_displacement, level)
+        end
+        # <<< WINKLER
         if sf !== nothing
             append!(lines, ["surface_points = $(length(sf.z))", "surface_x = $(length(sf.x))", "surface_y = $(length(sf.y))",
                 "active_sediment_layer = $(sf.active_sediment_layer)", "sedimentation_rate = $(repr(sf.sedimentation_rate))",
@@ -227,6 +233,13 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location
         end
     end
     extraction === nothing || (extraction.previous_melt_volume = gf("previous_melt_volume"))
+    # >>> WINKLER
+    if m.winkler_foundation
+        haskey(d, "winkler_reference_pressure") || error("checkpoint $dir: written without winkler_foundation")
+        s.stokes.winkler_reference_pressure = gf("winkler_reference_pressure")
+        s.stokes.winkler_displacement .= read_checkpoint_array(dir, "winkler/displacement", Float64, m.Nx)
+    end
+    # <<< WINKLER
     # outputs already written: the next ones are appended after them
     nw = gi("writer_outputs")
     w.times = read_checkpoint_array(dir, "writer/times", Float64, nw); w.steps = read_checkpoint_array(dir, "writer/steps", Int, nw)

@@ -35,6 +35,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 | Stokes solver | `solver` (direct: MUMPS; iterative), `rtol`, `denok`, `Xi_min`, `non_linear_method`, `initial_dynamic_range`, `free_surface_stab`, `theta_FSSA`, `fssa_legacy` |
 | Rheology | `rheology_model` (0-10, 19, 70), `viscosity_reference`, `viscosity_max`, `viscosity_min`, `viscosity_mean_method`, `viscosity_dependence`, `pressure_const`, `plasticity`, `weakening_min`, `weakening_max`, `geoq`, `geoq_fac`, `viscosity_per_element` (must be `constant`), `sticky_blanket_air`, `air_threshold_density`, `strain_healing`, `A_healing`, `k_healing`, `T0_healing` |
 | Thermal | `temperature_difference`, `thermal_diffusivity_coefficient`, `thermal_expansion_coefficient`, `gravity_acceleration`, `density_mantle`, `heat_capacity`, `radiogenic_component`, `adiabatic_component`, `shear_heating`, `Xi_shear`, `basal_heat`, `high_kappa_in_asthenosphere`, `T_initial` (0, 1) |
+| Winkler foundation (2D) | `winkler_foundation`, `winkler_delta_rho`, `winkler_theta` (section below) |
 | Boundaries | `top_/bot_/left_/right_temperature`, `top_/bot_/left_/right_normal_velocity`, `..._tangential_velocity`; in 3D also `front_/back_temperature` and `front_/back_normal_velocity`, `..._tangential_velocity` (as in the C++ code, `front` is y = 0 for the temperature and y = Ly for the velocity, bug 30) |
 | Inputs | `interfaces_from_ascii`, `temperature_from_ascii`, `velocity_from_ascii`, `bcv_extern`, `variable_bcv`, `multi_velocity` (`multi_veloc.txt` and `input_velocity_<n>.txt`) |
 | Surface | `sp_surface_tracking`, `sp_surface_processes`, `sp_mode` (`diffusion`, `sedimentation_only`, `sedimentation_rate_limited`, `theunissen_sedimentation`, `fastscape`), `sp_d_c`, `surface_particles_per_element`, `sea_level`, `a2l`, `sp_continental_slope`, `sp_sediment_strain`, `variable_base_level` |
@@ -56,6 +57,28 @@ the scales are written to `dimensional_convertion.txt`, and `denok`, given in th
 element size (a warning is printed above 1e-10 times the square of the smallest dz). The conversion of
 `nondimensionalization = True` uses veloc0·h0 in 2D and veloc0·h0² in 3D.
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
+
+## Winkler foundation
+
+With `winkler_foundation = True` (2D) the base is open in the normal direction and feels the pressure of an inviscid
+fluid below it (Gerya 2019, sec. 7.9; Popov & Sobolev 2008): in each basal node the vertical traction is
+`p0 - winkler_delta_rho * g * (h + winkler_theta * dt * w)`, with `h` the vertical displacement accumulated by the
+base (`h += w dt` after each step) and `p0` the total weight divided by `lx`, computed from the density of the first
+solve. Material enters and leaves through the base as the Stokes solution asks, so the base compensates the loads
+(isostasy) instead of holding them.
+
+| Key | Default | |
+|---|---|---|
+| `winkler_foundation` | `False` | needs `bot_normal_velocity = free`, 2D, no `periodic_boundary`, and a free basal w in `bcv_0.txt` |
+| `winkler_delta_rho` | 10.0 | `rho_external - rho_base` (kg/m3), the stiffness of the spring; 0 gives an open base at the constant pressure `p0` |
+| `winkler_theta` | 1.0 | implicit weight of the spring (1: the linearization of Popov & Sobolev) |
+
+The spring uses the contrast `winkler_delta_rho`, not the full density of the external fluid: the mesh is Eulerian,
+so the material that crosses the base already carries its weight inside the box, and the full density would count
+it twice (half of the Airy compensation). The vertical velocity of the base in `input_velocity_0.txt` is set to zero.
+The keys of the former kinematic correction (`c_winkler`, `theta_winkler`, `N_basal_vel_smooth`, `wink_layer_n`,
+`wink_visc_factor`) stop the run. The C++ code has the same condition in the branch `winkler` of `jopmas/mandyoc_jpm`;
+there, `nondimensionalization = True` is not accepted with it.
 
 ## Refined mesh
 

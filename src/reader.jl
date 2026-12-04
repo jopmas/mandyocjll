@@ -50,6 +50,10 @@ function ModelParameters(d::Dict{String, String}; overrides...)
         sticky_blanket_air = b("sticky_blanket_air", false), air_threshold_density = f("air_threshold_density", 100.0),
         use_direct_solver = get(d, "solver", "direct") == "direct", free_surface_stabilization = b("free_surface_stab", true),
         fssa_theta = f("theta_FSSA", 0.5), initial_dynamic_range = b("initial_dynamic_range", false),
+        # >>> WINKLER
+        winkler_foundation = b("winkler_foundation", false), winkler_delta_rho = f("winkler_delta_rho", 10.0),
+        winkler_theta = f("winkler_theta", 1.0),
+        # <<< WINKLER
         use_strain_healing = b("strain_healing", false), strain_healing_rate = f("A_healing", def.strain_healing_rate),
         strain_healing_activation_factor = f("k_healing", def.strain_healing_activation_factor),
         strain_healing_reference_temperature = f("T0_healing", def.strain_healing_reference_temperature),

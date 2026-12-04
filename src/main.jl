@@ -8,6 +8,13 @@ function check_unsupported(d)
     get(d, "viscosity_per_element", "variable") == "constant" ||
         error("use viscosity_per_element = constant (variable, the default of Mandyoc, is no longer available)")
     on("interfaces_from_ascii") || error("use interfaces_from_ascii = True")
+    # >>> WINKLER: parameters of the kinematic basal correction of geojobueno/mandyoc@winkler_kin, replaced
+    for k in ("c_winkler", "theta_winkler", "N_basal_vel_smooth", "wink_layer_n", "wink_visc_factor")
+        haskey(d, k) && error("$k belonged to the former kinematic basal correction and was removed. Use winkler_foundation = True, " *
+            "winkler_delta_rho and winkler_theta, with bot_normal_velocity = free (docs/parameters.md)")
+    end
+    on("winkler_foundation") && get(d, "dimensions", "2") == "3" && error("winkler_foundation = True is only available in 2D")
+    # <<< WINKLER
 end
 
 """
@@ -104,6 +111,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     mesh = (three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)") * (uniform_mesh(m) ? "" :
         @sprintf(" (refined: smallest element %.4g x %s%.4g m)", min_element_dx(m), three ? @sprintf("%.4g x ", min_element_dy(m)) : "", min_element_dz(m)))
     say("mandyocjll: $np MPI rank(s), mesh $mesh, $(particles_per_element(m)) particles per element")
+    m.winkler_foundation && say(@sprintf("Winkler foundation at the base: winkler_delta_rho = %g kg/m3, winkler_theta = %g",
+        m.winkler_delta_rho, m.winkler_theta))                       # WINKLER
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
     T_initial = Int(num("T_initial", 0))

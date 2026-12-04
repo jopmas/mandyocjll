@@ -80,6 +80,11 @@ Base.@kwdef struct ModelParameters
     fssa_theta::Float64 = 0.5                  # theta_FSSA
     fssa_legacy::Bool = false                  # new: true reproduces the term of the C++ code (see docs)
     fssa_legacy_gravity_unit::Float64 = 1.0    # new: unit of g in that term (1/gravity with nondimensionalization)
+    # >>> WINKLER: traction of an inviscid external fluid at the base (2D); see docs/parameters.md
+    winkler_foundation::Bool = false           # winkler_foundation
+    winkler_delta_rho::Float64 = 10.0          # winkler_delta_rho (kg/m3): rho_external - rho_base, stiffness of the spring
+    winkler_theta::Float64 = 1.0               # winkler_theta: implicit weight of the spring
+    # <<< WINKLER
     use_viscosity_harmonic_mean::Bool = false      # visc_harmonic_mean
     velocity_bc_top_normal::Bool = true        # bcv_top_normal   (true = fixed)
     velocity_bc_top_tangential::Bool = false   # bcv_top_slip
