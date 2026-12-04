@@ -33,7 +33,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_particle_swarm.jl` (default of `mpirun.jl`) | migration of 243,000 particles between ranks, closed and periodic, with the shim and the native location | same particles and positions with 1, 2, 4 and 6 ranks |
 | `test_thermal.jl` | transient diffusion (order 2), two layers and radiogenic heating (steady state), advection-diffusion, periodic | errors 1e-10 or analytical order |
 | `test_stokes.jl` | two-layer Couette flow, closed and periodic; effective weight of the FSSA | 1e-14; FSSA as intended and as in C++ |
-| `test_stokes.jl` (Winkler) | column at rest with the open base; uniform basal displacement h (pressure shifted by -drho g h, no flow); h = A cos(pi x/L) | p0 = rho g L to 1e-12; velocity 3e-10 of the scale; pressure 1e-9; w opposite to h and \|w dt/h\| < 1, on 1-3 ranks |
+| `test_stokes.jl`, `test_stokes3d.jl` (Winkler) | column at rest with the open base; uniform basal displacement h (pressure shifted by -drho g h, no flow); h = A cos(2 pi x/L) (3D: times cos(2 pi y/Ly)); each closed and periodic in x | p0 = rho g L to 1e-12; velocity 3e-10 (3D: 9e-10) of the scale; pressure 1e-9; w opposite to h and \|w dt/h\| < 1; 2D on 1-2 ranks, 3D on 1, 2 and 4 |
 | `test_open_boundary.jl` | particles leaving at an open boundary | exact count, positions 1e-10 m |
 | `test_particle_control.jl` | particles per element and layers after adding and removing | within the limits, same hash for any number of ranks |
 | `test_refined_mesh.jl` | refined meshes: transient diffusion and the free-slip mode on meshes stretched in x and z (spacing varying by 3), two-layer heat conduction and Couette flow on a mesh with a refined zone (interface at a node), particles on a mesh refined in x and z | order 2 (errors 2.29, 0.571, 0.143 and 0.0171, 0.00427, 0.00107); 2e-11 and 2e-14 (exact at the nodes); all particles in their element and rank, with 1 and 4 ranks |
@@ -153,3 +153,16 @@ far from it; Airy gives 4.545 km.
 
 p0 is 3.7238e9 Pa in both codes. With the base open the root reaches the Airy relief in about 40 kyr; with the base
 fixed it reaches 85% of it in 350 kyr.
+
+The same case (0.3 Myr) with `periodic_boundary = True`: relief within 0.9 m of the closed box (C++: 6.7 m), peak
+4.858 km (C++: 4.855 km). With `nondimensionalization = True` mandyocjll gives the same outputs (it solves in SI
+units); the C++ code gives the same h as the dimensional run (6e-6) until `dt_max` acts, which it ignores in
+nondimensional runs (bug 27). In 3D (51 × 3 × 31, the 2D section extruded in y, 0.1 Myr), against the 2D run on the
+same mesh, basal displacement h (min/mean/max of each step):
+
+| | 3D against 2D | against the C++ code |
+|---|---|---|
+| mandyocjll | 3.5e-3 (identical at the first step) | 2D: 3.8e-3 |
+| C++ | 1.3e-2 with FSSA; without FSSA identical at the first steps and 6e-4 later | |
+
+The C++ 3D run differs from its 2D run because its 3D FSSA has no effect (bug 29); p0 is 3.7223e9 Pa in the four runs.

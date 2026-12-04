@@ -13,7 +13,6 @@ function check_unsupported(d)
         haskey(d, k) && error("$k belonged to the former kinematic basal correction and was removed. Use winkler_foundation = True, " *
             "winkler_delta_rho and winkler_theta, with bot_normal_velocity = free (docs/parameters.md)")
     end
-    on("winkler_foundation") && get(d, "dimensions", "2") == "3" && error("winkler_foundation = True is only available in 2D")
     # <<< WINKLER
 end
 

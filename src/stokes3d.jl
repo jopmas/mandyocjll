@@ -55,6 +55,10 @@ mutable struct StokesSolver3D{D, V, M, K}
     local_fssa_density_variation::V
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
+    # >>> WINKLER (stokes.jl)
+    winkler_displacement::Vector{Float64}  # h of each basal node (index i + j*Nx + 1, m, up), the same on all ranks
+    winkler_reference_pressure::Float64    # p0 = total weight / (Lx*Ly) (Pa); NaN until the first assembly
+    # <<< WINKLER
 end
 
 """
@@ -93,8 +97,10 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0,
+        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
+    m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     assemble_gradient3!(s)
     return s
 end
@@ -157,6 +163,13 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
         end
         Ke, values, rows, free, fe, de = zeros(24, 24), zeros(576), zeros(PInt, 24), zeros(Bool, 24), zeros(24), zeros(8)
         xs, ys, zs = element_ranges3(m, s.da_Veloc)
+        # >>> WINKLER: p0 once, from the dRho of the first assembly
+        if m.winkler_foundation && isnan(s.winkler_reference_pressure)
+            s.winkler_reference_pressure = winkler_reference_pressure3(m, D, xs, ys, zs)
+            report_winkler_p0(s.winkler_reference_pressure, "(Lx*Ly)")
+        end
+        h, p0, rho_g = s.winkler_displacement, s.winkler_reference_pressure, m.winkler_delta_rho * m.gravity_acceleration
+        # <<< WINKLER
         for ek in zs, ej in ys, ei in xs
             nodes = element_nodes3(ei, ej, ek)                     # values
             eqs = equation_nodes3(m, ei, ej, ek)                    # equations
@@ -167,6 +180,12 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
                 x = fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy)
                 for n in 1:8; Ke[3n, 3n] += x; end
             end
+            # >>> WINKLER: implicit part of the spring on the w of the four basal nodes (1 to 4 of the element)
+            if m.winkler_foundation && ek == 0
+                k_spring = m.winkler_theta * rho_g * dt * dx * dy / 4
+                for n in 1:4; Ke[3n, 3n] += k_spring; end
+            end
+            # <<< WINKLER
             for n in 1:8, c in 1:3
                 i, j, k = eqs[n]
                 rows[3(n-1)+c] = row(i, j, k, c - 1); free[3(n-1)+c] = C[c, i, j, k] != 0
@@ -178,6 +197,14 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
                 fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
                 for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
             end
+            # >>> WINKLER: p0 minus the spring force of the displacement already accumulated (node 0 for i = Nx)
+            if m.winkler_foundation && ek == 0
+                for n in 1:4
+                    i, j, _ = eqs[n]
+                    fe[3n] += dx * dy / 4 * (p0 - rho_g * h[winkler_index(m, i, j)])
+                end
+            end
+            # <<< WINKLER
             for n in 1:8, c in 1:3
                 free[3(n-1)+c] && (F[c, eqs[n]...] += fe[3(n-1)+c])
             end

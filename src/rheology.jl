@@ -398,7 +398,7 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field!(zero_vec(dT), dT, temperature); V = fill_field!(zero_vec(dv), dv, velocity, 2); Vn = zero_vec(dv)
     # >>> WINKLER: the base is not prescribed, and the solve adds Veloc_0 to all the nodes, free ones included
-    m.winkler_foundation && zero_basal_vertical_velocity!(dv, V)
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)
     # <<< WINKLER
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
@@ -531,7 +531,7 @@ velocity, which here means field = nothing. Then the viscosity ramp, if initial_
 """
 function replace_velocity!(s::Model, field)
     field === nothing || (s.m.dimensions == 3 ? fill_field3!(s.velocity, s.da_Veloc, field, 3) : fill_field!(s.velocity, s.da_Veloc, field, 2))
-    s.m.winkler_foundation && zero_basal_vertical_velocity!(s.da_Veloc, s.velocity)   # WINKLER
+    s.m.winkler_foundation && zero_basal_vertical_velocity!(s.m, s.da_Veloc, s.velocity)   # WINKLER
     LibPETSc.VecCopy(P, s.velocity, s.velocity_next)
     LibPETSc.VecCopy(P, s.velocity, s.stokes.velocity_bc_values)
     s.m.initial_dynamic_range && s.m.max_viscosity > s.m.min_viscosity && ramp_velocity!(s)
@@ -554,7 +554,7 @@ function step!(s::Model; substeps = 4, surface = nothing)
     thermal_step!(s.thermal, s.temperature, s.velocity, s.velocity_next, s.fields.radiogenic_heat_field, s.fields.thermal_diffusivity_field, dt;
         melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
     solve_velocity_total!(s)
-    s.m.dimensions == 2 && update_winkler_displacement!(s.stokes, s.velocity_next, dt)   # WINKLER: h += w*dt
+    update_winkler_displacement!(s.stokes, s.velocity_next, dt)   # WINKLER: h += w*dt
     if s.m.use_runge_kutta_4
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
             a .= 0.5 .* v1 .+ 0.5 .* v0

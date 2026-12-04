@@ -71,6 +71,35 @@ function main()
     end
     o = log2(errs[2] / errs[3])
     report(1.8 < o < 2.2, @sprintf("3D periodic free-slip mode: relative errors %.3g %.3g %.3g, order %.2f", errs..., o))
+    # >>> WINKLER
+    # 4. Winkler foundation in 3D, the checks of test_stokes.jl: column at rest, uniform h (pressure shifted by
+    #    -drho*g*h, no flow), h = A cos(2 pi x/Lx) cos(2 pi y/Ly) (w opposite to h, |w dt| < |h|); closed and periodic in x
+    for periodic in (false, true)
+        nx, ny, nz, D, g, rho, drho, dt = 9, 5, 9, 100e3, 10.0, 3300.0, 10.0, 1e4 * 3.156e7
+        m = ModelParameters(; dimensions = 3, Nx = nx, Ny = ny, Nz = nz, Lx = D, Ly = 0.5D, domain_depth = D, solver_relative_tolerance = 1e-13,
+            uzawa_residual_tolerance = 1e-10, free_surface_stabilization = false, velocity_bc_bottom_normal = false,
+            velocity_bc_bottom_tangential = true, periodic_boundary = periodic, winkler_foundation = true, winkler_delta_rho = drho)
+        scale = rho * g * D^2 / 1e21
+        idx = [(i, j) for j in 0:ny-1 for i in 0:nx-1]                 # order of h: i + j*Nx
+        run(h) = (c = setup(m; eta = (i, j, k) -> 1e21, drho = (i, j, k) -> -g * rho); c.s.winkler_displacement .= [h(i, j) for (i, j) in idx]; solve!(c, dt); c)
+        tag = periodic ? "periodic" : "closed"
+        a = run((i, j) -> 0.0)
+        p0_ok = isapprox(a.s.winkler_reference_pressure, rho * g * D; rtol = 1e-12)
+        wa = owned((v, i, j, k) -> maximum(abs, v), a.Vn, a.dv) / scale
+        report(p0_ok && wa < 1e-8, @sprintf("3D Winkler at rest (%s): p0 = %.6g Pa (rho g L = %.6g), max |v| / scale = %.2g", tag, a.s.winkler_reference_pressure, rho * g * D, wa))
+        h0 = 500.0; b = run((i, j) -> h0)
+        wb = owned((v, i, j, k) -> maximum(abs, v), b.Vn, b.dv) / scale
+        dp = LibPETSc.DMCreateGlobalVector(P, b.dv); LibPETSc.VecWAXPY(P, dp, -1.0, a.pr, b.pr)
+        err = owned((v, i, j, k) -> v[1] == 0 ? 0.0 : abs(v[1] + drho * g * h0) / (drho * g * h0), dp, b.dv)
+        report(wb < 1e-8 && err < 1e-6, @sprintf("3D Winkler uniform h (%s): max |v| / scale = %.2g, pressure change error %.2g", tag, wb, err))
+        A = 500.0; hxy(i, j) = A * cospi(2i / (nx - 1)) * cospi(2j / (ny - 1)); c = run(hxy)
+        w = basal_vertical_velocity(m, c.dv, c.Vn); h = [hxy(i, j) for (i, j) in idx]
+        use = [q for q in eachindex(h) if abs(h[q]) > 1e-3A]
+        back = all(w[q] * h[q] <= 0 for q in use)
+        ratio = maximum(abs(w[q] * dt / h[q]) for q in use)
+        report(back && ratio < 1, @sprintf("3D Winkler h = A cos cos (%s): w opposite to h = %s, max |w dt / h| = %.3g", tag, back, ratio))
+    end
+    # <<< WINKLER
     PETSc.finalize(P)
 end
 main()

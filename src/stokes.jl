@@ -84,7 +84,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0,
-        zeros(m.Nx), NaN)                                            # WINKLER: h and p0
+        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     assemble_gradient!(s)
@@ -126,65 +126,65 @@ end
 # Winkler foundation (Gerya 2019, sec. 7.9; Popov & Sobolev 2008, eq. 22 and C.23; Williams & Richardson 1991): the
 # base is open in the normal direction and feels the pressure of an inviscid fluid below it,
 #     t_z = p0 - drho*g*(h^n + theta*dt*w),    h^(n+1) = h^n + w*dt,
-# with h the vertical displacement accumulated at each basal node (up), p0 the total weight divided by Lx and
-# drho = rho_external - rho_base. The mesh is Eulerian, so the material that crosses the base already carries its
-# weight inside the box: the spring uses the contrast drho, not the full density of the Lagrangian formulation
-# (that would count the weight twice and give half of the Airy compensation). drho = 0: open base at pressure p0.
-# The edge integral is lumped on the two basal nodes of each element (dx/2 each). The matrices here have the
-# Jacobian, so there is no factor 4 (the C++ code has it, because its element matrices are 4 times larger).
+# with h the vertical displacement accumulated at each basal node (up), p0 the total weight divided by the area of
+# the base (Lx in 2D, Lx*Ly in 3D) and drho = rho_external - rho_base. The mesh is Eulerian, so the material that
+# crosses the base already carries its weight inside the box: the spring uses the contrast drho, not the full density
+# of the Lagrangian formulation (that would count the weight twice and give half of the Airy compensation).
+# drho = 0: open base at pressure p0. The integral on the base is lumped on the basal nodes of each element: dx/2
+# each in 2D, dx*dy/4 each in 3D. The matrices here have the Jacobian, so there is no factor 4 (8 in 3D) as in the
+# C++ code, whose element matrices are that much larger.
+# h has one value per basal node, index i + j*Nx (+1), the same on all ranks. With periodic_boundary the node Nx of
+# the equations is the node 0 and the node Nx-1 is a copy of it, so h of the node Nx-1 follows h of the node 0.
+
+"Number of basal nodes (size of h)."
+winkler_basal_nodes(m) = m.dimensions == 3 ? m.Nx * m.Ny : m.Nx
+"Index (1-based) in h of the basal node (i, j) of the equations (i = Nx is the node 0 with periodic_boundary)."
+winkler_index(m, i, j = 0) = mod(i, m.Nx) + j * m.Nx + 1
 
 "Stops if the Winkler foundation cannot be used with these parameters."
 function check_winkler(m, da_Veloc, velocity_bc_mask)
-    m.dimensions == 2 || error("winkler_foundation = True is only available in 2D")
     m.velocity_bc_bottom_normal && error("winkler_foundation = True needs bot_normal_velocity = free")
-    m.periodic_boundary && error("winkler_foundation = True has not been ported to periodic_boundary = True")
     m.winkler_delta_rho >= 0 || error("winkler_delta_rho must be >= 0 (kg/m3)")
     0 <= m.winkler_theta <= 1 || error("winkler_theta must be between 0 and 1")
     # a mask of bcv_0.txt may fix the vertical velocity of a basal node, where the traction would be lost
-    fixed = 0
-    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Veloc))
-    PETSc.with_local_array!(velocity_bc_mask; write = false) do a
-        n = 0
-        for k in sk:sk+mk-1, i in si:si+mi-1
-            k == 0 && a[n+2] == 0 && (fixed += 1)
-            n += 2
-        end
+    fixed = Ref(0)
+    for_basal_nodes(m, da_Veloc, velocity_bc_mask; write = false) do a, n, q
+        a[n] == 0 && (fixed[] += 1)
     end
-    MPI.Allreduce(fixed, +, MPI.COMM_WORLD) == 0 ||
+    MPI.Allreduce(fixed[], +, MPI.COMM_WORLD) == 0 ||
         error("winkler_foundation = True: the vertical velocity of the base must be free (bcv_0.txt fixes it at some nodes)")
 end
 
-"Vertical velocity of the basal nodes (index i + 1), the same on all ranks."
-function basal_vertical_velocity(m, da_Veloc, velocity)
-    w = zeros(m.Nx)
-    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Veloc))
-    PETSc.with_local_array!(velocity; write = false) do a
-        n = 0
-        for k in sk:sk+mk-1, i in si:si+mi-1
-            k == 0 && (w[i+1] = a[n+2])
-            n += 2
+"Calls f(array, position of w, index in h) for the owned basal nodes of a global vector of da_Veloc."
+function for_basal_nodes(f, m, da_Veloc, vec; write = true)
+    three = m.dimensions == 3; dof = three ? 3 : 2
+    c = Int.(LibPETSc.DMDAGetCorners(P, da_Veloc))
+    si, sj, sk, mi, mj, mk = three ? c : (c[1], 0, c[2], c[4], 1, c[5])
+    sk == 0 || return
+    PETSc.with_local_array!(vec; write) do a
+        for j in sj:sj+mj-1, i in si:si+mi-1
+            f(a, dof * ((i - si) + (j - sj) * mi) + dof, winkler_index(m, i, j))    # k = 0 is the first layer
         end
     end
+end
+
+"Vertical velocity of the basal nodes, the same on all ranks."
+function basal_vertical_velocity(m, da_Veloc, velocity)
+    w = zeros(winkler_basal_nodes(m))
+    for_basal_nodes((a, n, q) -> (w[q] = a[n]), m, da_Veloc, velocity; write = false)
     return MPI.Allreduce(w, +, MPI.COMM_WORLD)
 end
 
 "Sets to zero the vertical velocity of the basal nodes of `velocity` (the base is not prescribed any more)."
-function zero_basal_vertical_velocity!(da_Veloc, velocity)
-    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Veloc))
-    PETSc.with_local_array!(velocity) do a
-        n = 0
-        for k in sk:sk+mk-1, i in si:si+mi-1
-            k == 0 && (a[n+2] = 0.0)
-            n += 2
-        end
-    end
-    return velocity
-end
+zero_basal_vertical_velocity!(m, da_Veloc, velocity) = (for_basal_nodes((a, n, q) -> (a[n] = 0.0), m, da_Veloc, velocity); velocity)
 
 "After the solve of a step: h += w*dt at the basal nodes."
-function update_winkler_displacement!(s::StokesSolver, velocity_next, dt)
+function update_winkler_displacement!(s, velocity_next, dt)
     s.m.winkler_foundation || return
-    s.winkler_displacement .+= basal_vertical_velocity(s.m, s.da_Veloc, velocity_next) .* dt
+    h = s.winkler_displacement
+    h .+= basal_vertical_velocity(s.m, s.da_Veloc, velocity_next) .* dt
+    MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("Winkler foundation: basal displacement h min/mean/max = ",
+        minimum(h), " / ", sum(h) / length(h), " / ", maximum(h), " m")              # as in the C++ code
 end
 
 "p0 = integral of -dRho over the domain / Lx (the total weight per unit length), trapezoidal rule on the nodes."
@@ -195,6 +195,16 @@ function winkler_reference_pressure(m, D, xs, zs)
     end
     return MPI.Allreduce(weight, +, MPI.COMM_WORLD) / m.Lx
 end
+"The same in 3D: integral of -dRho / (Lx*Ly)."
+function winkler_reference_pressure3(m, D, xs, ys, zs)
+    weight = 0.0
+    for ek in zs, ej in ys, ei in xs
+        weight -= sum(D[n...] for n in element_nodes3(ei, ej, ek)) / 8 * element_dx(m, ei) * element_dy(m, ej) * element_dz(m, ek)
+    end
+    return MPI.Allreduce(weight, +, MPI.COMM_WORLD) / (m.Lx * m.Ly)
+end
+"Prints p0 once."
+report_winkler_p0(p0, area) = MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("Winkler foundation: p0 = ", p0, " Pa (total weight / ", area, ")")
 # <<< WINKLER
 
 function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)  # build_veloc
@@ -228,8 +238,7 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
         # >>> WINKLER: p0 once, from the dRho of the first assembly (it includes the thermal expansion)
         if m.winkler_foundation && isnan(s.winkler_reference_pressure)
             s.winkler_reference_pressure = winkler_reference_pressure(m, D, xs, zs)
-            MPI.Comm_rank(MPI.COMM_WORLD) == 0 &&
-                println("Winkler foundation: p0 = ", s.winkler_reference_pressure, " Pa (total weight / Lx)")
+            report_winkler_p0(s.winkler_reference_pressure, "Lx")
         end
         h, p0, rho_g = s.winkler_displacement, s.winkler_reference_pressure, m.winkler_delta_rho * m.gravity_acceleration
         # <<< WINKLER
@@ -263,7 +272,8 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
             # >>> WINKLER: p0 minus the spring force of the displacement already accumulated
             if m.winkler_foundation && ek == 0
                 half = element_dx(m, ei) / 2
-                fe[2] += half * (p0 - rho_g * h[ei+1]); fe[4] += half * (p0 - rho_g * h[ei+2])
+                fe[2] += half * (p0 - rho_g * h[winkler_index(m, nodes[1][1])])
+                fe[4] += half * (p0 - rho_g * h[winkler_index(m, nodes[2][1])])      # node 0 with periodic_boundary
             end
             # <<< WINKLER
             for n in 1:4, c in 1:2

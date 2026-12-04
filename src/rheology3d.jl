@@ -399,6 +399,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     end
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field3!(zero_vec(dT), dT, temperature); V = fill_field3!(zero_vec(dv), dv, velocity, 3); Vn = zero_vec(dv)
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)  # WINKLER: the base is not prescribed
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
     stokes = StokesSolver3D(m, dv, dT, V; mask = velocity_mask)

@@ -237,7 +237,7 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location
     if m.winkler_foundation
         haskey(d, "winkler_reference_pressure") || error("checkpoint $dir: written without winkler_foundation")
         s.stokes.winkler_reference_pressure = gf("winkler_reference_pressure")
-        s.stokes.winkler_displacement .= read_checkpoint_array(dir, "winkler/displacement", Float64, m.Nx)
+        s.stokes.winkler_displacement .= read_checkpoint_array(dir, "winkler/displacement", Float64, winkler_basal_nodes(m))
     end
     # <<< WINKLER
     # outputs already written: the next ones are appended after them
