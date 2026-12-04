@@ -522,6 +522,9 @@ function time_step(s::Model)
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
     # refined mesh: the smallest element (conservative); annulus: the arc length at the inner radius
     h = u >= w ? min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth) : min_element_dz(s.m)
+    # annulus: the smallest element, whatever the component (as the C++ code does in the annulus): with the metric
+    # R/r a particle could otherwise move more than the 2 ghost elements in one RK4 stage
+    is_annulus(s.m) && (h = min(min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth), min_element_dz(s.m)))
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 

@@ -93,9 +93,10 @@ Base.@kwdef struct ModelParameters
     velocity_bc_front_tangential::Bool = false # bcv_front_slip
     velocity_bc_back_normal::Bool = true       # bcv_back_normal
     velocity_bc_back_tangential::Bool = false  # bcv_back_slip
-    # new: geometry of the domain. :cartesian (box) or :annulus (2D ring or ring segment, as the spherical annulus of
-    # StagYY). In the annulus the mesh is logical: x is the arc length at the outer radius (0 to Lx) and z the radius
-    # minus the outer radius (-depth to 0); the velocity components are tangential (u, increasing x) and radial (w)
+    # new: geometry of the domain. :cartesian (box) or :annulus (2D ring or ring segment in polar coordinates: the
+    # cylindrical annulus, not the spherical annulus of Hernlund and Tackley, 2008). In the annulus the mesh is
+    # logical: x is the arc length at the outer radius (0 to Lx) and z the radius minus the outer radius (-depth to
+    # 0); the velocity components are tangential (u, increasing x) and radial (w)
     geometry::Symbol = :cartesian              # geometry
     outer_radius::Float64 = 6371.0e3           # outer_radius (m; annulus)
     remove_net_rotation::Bool = true           # remove_net_rotation (full annulus with free slip at top and bottom)

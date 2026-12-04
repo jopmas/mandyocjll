@@ -1,5 +1,6 @@
 """Writes the inputs of the example annulus_mantle_convection: thermal convection in the whole mantle, in a full
-ring (geometry = annulus, the 2D spherical annulus of Hernlund and Tackley, 2008, used by StagYY).
+ring (geometry = annulus: the 2D cylindrical annulus, in polar coordinates; StagYY also offers the spherical
+annulus of Hernlund and Tackley, 2008, which is not implemented here).
 
 Radii of 3481 km (core-mantle boundary) and 6371 km, basal heating, constant viscosity, free slip at both boundaries
 (the net rotation is removed at each solve). Rayleigh number Ra = rho g alpha dT D^3 / (kappa eta) = 1e5 by default.
