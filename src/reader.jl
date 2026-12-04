@@ -13,6 +13,20 @@ function ModelParameters(d::Dict{String, String}; overrides...)
     b(k, default) = haskey(d, k) ? lowercase(d[k]) in ("true", "on", "fixed") : default
     Nx, Nz = parse(Int, d["nx"]), parse(Int, d["nz"]); Lx, depth = f("lx", 0.0), f("lz", 0.0)
     dimensions = Int(f("dimensions", 2.0))
+    # new: geometry = annulus (2D ring or ring segment). lx is the arc length at the outer radius; angular_span
+    # (degrees), if given, replaces it (lx = outer_radius*span). A span of 360 degrees is a full, periodic ring.
+    geometry = Symbol(lowercase(get(d, "geometry", "cartesian")))
+    geometry in (:cartesian, :annulus) || error("geometry = $geometry: use cartesian or annulus")
+    outer_radius = f("outer_radius", 6371.0e3)
+    periodic = b("periodic_boundary", false)
+    if geometry === :annulus
+        dimensions == 2 || error("geometry = annulus is 2D (dimensions = 2); the 3D spherical shell is not available yet")
+        haskey(d, "angular_span") && (Lx = outer_radius * deg2rad(f("angular_span", 0.0)))
+        depth < outer_radius || error("lz ($depth m) must be smaller than outer_radius ($outer_radius m)")
+        span = Lx / outer_radius
+        span <= 2pi * (1 + 1e-9) || error("the annulus spans $(rad2deg(span)) degrees (more than 360)")
+        isapprox(span, 2pi; rtol = 1e-9) && (Lx = 2pi * outer_radius; periodic = true)   # full ring: periodic in x
+    end
     Ny, Ly = dimensions == 3 ? (Int(f("ny", 0.0)), f("ly", 0.0)) : (2, 0.0)
     dimensions == 3 && Ny < 2 && error("ny must be at least 2 in 3D")
     ppe = Int(f("particles_per_element", 81.0))
@@ -29,7 +43,8 @@ function ModelParameters(d::Dict{String, String}; overrides...)
     return ModelParameters(; dimensions, Nx, Ny, Nz, Lx, Ly, domain_depth = depth, particles_per_element_x = g("particles_per_element_x", nx),
         particles_per_element_y = g("particles_per_element_y", ny),
         particles_per_element_z = g("particles_per_element_z", nz), particles_perturb_factor = f("particles_perturb_factor", 0.5),
-        use_runge_kutta_4 = get(d, "RK4", "Euler") == "Runge-Kutta", periodic_boundary = b("periodic_boundary", false),
+        use_runge_kutta_4 = get(d, "RK4", "Euler") == "Runge-Kutta", periodic_boundary = periodic,
+        geometry, outer_radius, remove_net_rotation = b("remove_net_rotation", true),
         thermal_diffusivity = f("thermal_diffusivity_coefficient", def.thermal_diffusivity),
         thermal_expansion_coefficient = f("thermal_expansion_coefficient", def.thermal_expansion_coefficient),
         gravity_acceleration = f("gravity_acceleration", 10.0), heat_capacity = f("heat_capacity", 1250.0), basal_heat_flow = f("basal_heat", -1.0),

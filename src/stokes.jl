@@ -8,19 +8,26 @@ struct StokesElement
     VCe::Vector{Float64}     # VCe: pressure gradient
     VfMe::Matrix{Float64}    # VfMe: body force
 end
+# In the annulus the components are tangential (u) and radial (w), bilinear in (theta, r); the strain rate has the
+# curvature terms of the polar coordinates (e_tt = du/(r dtheta) + w/r, e_rr = dw/dr, 2e_rt = dw/(r dtheta) +
+# du/dr - u/r) and the divergence the term w/r. A rigid rotation (u = omega*r, w = 0) has no strain, exactly.
+# The body force (dRho) is radial, along the w of each node.
 function StokesElement(m, e::ElementMatrices)  # montaKeVeloc_general_2d, montaCeVeloc2d, montafeVeloc2d
     Ke, VCe, VfMe = zeros(8, 8), zeros(8), zeros(8, 4)
     for q in 1:9
-        SN = zeros(3, 8)
+        SN = zeros(3, 8); ir = e.inverse_radius[q]
         for n in 1:4
-            x, z = e.NT_x[n, q], e.NT_z[n, q]
-            SN[1, 2n-1] = x; SN[2, 2n] = z; SN[3, 2n-1] = z; SN[3, 2n] = x
+            x, z, N = e.NT_x[n, q], e.NT_z[n, q], e.NT[n, q]
+            SN[1, 2n-1] = x; SN[1, 2n] = N * ir
+            SN[2, 2n] = z
+            SN[3, 2n-1] = z - N * ir; SN[3, 2n] = x
         end
         for i in 1:8, j in 1:8
             Ke[i, j] += e.gauss_weight[q] * (2SN[1, i] * SN[1, j] + 2SN[2, i] * SN[2, j] + SN[3, i] * SN[3, j])
         end
         for n in 1:4
-            VCe[2n-1] -= e.gauss_weight[q] * e.NT_x[n, q]; VCe[2n] -= e.gauss_weight[q] * e.NT_z[n, q]
+            VCe[2n-1] -= e.gauss_weight[q] * e.NT_x[n, q]
+            VCe[2n] -= e.gauss_weight[q] * (e.NT_z[n, q] + e.NT[n, q] * ir)
             for j in 1:4; VfMe[2n, j] += e.gauss_weight[q] * e.NT[n, q] * e.NT[j, q]; end
         end
     end
@@ -29,7 +36,7 @@ end
 
 mutable struct StokesSolver{D, V, M, K}
     m::ModelParameters
-    element::ElementSizes{StokesElement, 2}     # matrices of each element size (thermal.jl)
+    element::ElementSizes{StokesElement, 3}     # matrices of each element shape (element_shape)
     da_Veloc::D                          # da_Veloc
     da_Thermal::D                        # da_Thermal
     velocity_stiffness_matrix::M         # VA
@@ -65,6 +72,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         end
         k == 0 && (w |= m.velocity_bc_bottom_normal; u |= m.velocity_bc_bottom_tangential)
         k == m.Nz - 1 && (w |= m.velocity_bc_top_normal; u |= m.velocity_bc_top_tangential)
+        rotation_pinned(m) && i == 1 && k == 0 && (u = true)       # removes the rigid rotation (remove_net_rotation!)
         (Float64(!u), Float64(!w))
     end
     velocity_bc_mask = fill_field!(gv(), da_Veloc, mask === nothing ? default : mask, 2)
@@ -76,7 +84,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver(m, ElementSizes{StokesElement, 2}((dx, dz) -> StokesElement(m, ElementMatrices(m, dx, dz))), da_Veloc, da_Thermal,
+    s = StokesSolver(m, ElementSizes{StokesElement, 3}((dx, dz, zb) -> StokesElement(m, ElementMatrices(m, dx, dz, zb))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
@@ -99,7 +107,7 @@ function assemble_gradient!(s)
     for ek in zs, ei in xs
         for (n, (i, k)) in enumerate(element_nodes(s.m, ei, ek)); rows[2n-1] = row(i, k, 0); rows[2n] = row(i, k, 1); end
         col[1] = row(ei, ek, 0)
-        el = element_at(s.element, element_dx(s.m, ei), element_dz(s.m, ek))
+        el = element_at(s.element, element_shape(s.m, ei, ek)...)
         LibPETSc.MatSetValuesLocal(P, G, PInt(8), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
     finish_matrix(G)
@@ -145,7 +153,7 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
         Ke, values, rows, free, fe, de = zeros(8, 8), zeros(64), zeros(PInt, 8), zeros(Bool, 8), zeros(8), zeros(4)
         xs, zs = element_ranges(m, s.da_Veloc)
         for ek in zs, ei in xs
-            dx = element_dx(m, ei); el = element_at(s.element, dx, element_dz(m, ek))
+            dx = element_arc_dx(m, ei, ek); el = element_at(s.element, element_shape(m, ei, ek)...)
             Ke .= visc[ei, ek] .* el.Ke_veloc
             de[1] = D[ei, ek]; de[2] = D[ei+1, ek]; de[3] = D[ei, ek+1]; de[4] = D[ei+1, ek+1]
             if m.free_surface_stabilization
@@ -196,6 +204,45 @@ function stokes_solve!(s::StokesSolver, velocity_next, pressure, velocity, visco
     assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
     # 16 = 4^2: G is 4 times larger in Mandyoc, so the tolerance has the same meaning
     uzawa!(s, velocity_next, pressure, 16.0, max_iterations)
+    rotation_pinned(s.m) && s.m.remove_net_rotation && remove_net_rotation!(s.m, s.da_Veloc, velocity_next)
+    return velocity_next
+end
+
+"""
+Full annulus with free slip at the top and at the bottom: a rigid rotation (u = omega*r, w = 0) does not change the
+equations. The tangential velocity of one node (i = 1, k = 0; as in the C++ code, where the column i = 0 receives
+the forces of its periodic copy) is fixed to remove it from the system, and after the
+solve the net rotation of the whole ring (angular momentum / moment of inertia, uniform density) is subtracted, as
+StagYY does at each time step (Tackley, 2008).
+"""
+rotation_pinned(m::ModelParameters) = full_annulus(m) && !m.velocity_bc_top_tangential && !m.velocity_bc_bottom_tangential
+function net_rotation(m::ModelParameters, da, velocity)
+    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da))
+    a = [0.0, 0.0]                                                  # integral of r*u dA and of r^2 dA
+    PETSc.with_local_array!(velocity; write = false) do v
+        V = reshape(v, 2, mi, mk)
+        for k in sk:sk+mk-1, i in si:si+mi-1
+            i == m.Nx - 1 && continue                               # the same nodes as i = 0
+            z = node_z(m, k); r = node_radius(m, z)
+            dz = (element_dz(m, max(k - 1, 0)) * (k > 0) + element_dz(m, min(k, m.Nz - 2)) * (k < m.Nz - 1)) / 2
+            dx = (element_dx(m, max(i - 1, 0)) + element_dx(m, min(i, m.Nx - 2))) / 2
+            dA = r * dz * dx / m.outer_radius                       # r dr dtheta
+            a[1] += r * V[1, i-si+1, k-sk+1] * dA; a[2] += r^2 * dA
+        end
+    end
+    a = MPI.Allreduce(a, +, MPI.COMM_WORLD)
+    return a[1] / a[2]                                              # omega (rad/s)
+end
+function remove_net_rotation!(m::ModelParameters, da, velocity)
+    omega = net_rotation(m, da, velocity)
+    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da))
+    PETSc.with_local_array!(velocity) do v
+        V = reshape(v, 2, mi, mk)
+        for k in sk:sk+mk-1, i in si:si+mi-1
+            V[1, i-si+1, k-sk+1] -= omega * node_radius(m, node_z(m, k))
+        end
+    end
+    return omega
 end
 
 "Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc."

@@ -45,8 +45,21 @@ zattrs_json(a::ZarrArray) = json(merge(a.attributes, Dict{String, Any}("_ARRAY_D
 write_chunk(store, a::ZarrArray, index, data, level) = write_atomic(joinpath(store, a.name, join(index, ".")),
     zlib_compress(collect(reinterpret(UInt8, vec(convert(Array{a.type}, data)))), level))
 
+"Global attributes of every store (run_scenario): the geometry of the domain."
+const OUTPUT_ATTRIBUTES = Ref(Dict{String, Any}())
+"""
+Attributes of the geometry. In the annulus the mesh variables keep the logical coordinates (x: arc length at the outer
+radius, z: radius - outer radius) and vx, vz are the tangential and radial velocities; the physical position is
+X = r sin(theta), Z = r cos(theta) - outer_radius, with r = outer_radius + z and theta = (x - lx/2)/outer_radius.
+"""
+geometry_attributes(m::ModelParameters) = is_annulus(m) ?
+    Dict{String, Any}("geometry" => "annulus", "outer_radius" => m.outer_radius, "inner_radius" => inner_radius(m),
+        "angular_span_degrees" => rad2deg(angular_span(m)), "lx" => m.Lx,
+        "velocity_components" => "vx: tangential (increasing x, clockwise), vz: radial (outward)") :
+    Dict{String, Any}("geometry" => "cartesian")
+
 "Metadata of the store (.zgroup, .zarray, .zattrs and the consolidated .zmetadata)."
-function write_metadata(store, arrays, shapes, level, attributes = Dict{String, Any}())
+function write_metadata(store, arrays, shapes, level, attributes = OUTPUT_ATTRIBUTES[])
     meta = Dict(".zgroup" => "{\"zarr_format\": 2}", ".zattrs" => json(attributes))
     for a in arrays
         meta["$(a.name)/.zarray"] = zarray_json(a, shapes[a.name], level)

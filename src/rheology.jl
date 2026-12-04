@@ -170,19 +170,22 @@ function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain
         j = image(i, V, 2); q = image(i, T, 1)
         Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
         Pp = linear_interpolation(rx, rz, Pn[q, k], Pn[q+1, k], Pn[q, k+1], Pn[q+1, k+1])
-        # strain rate at the point
+        # strain rate at the point; in the annulus x is the angle (d/dx -> R_outer/r d/dx) and the polar coordinates
+        # add the curvature terms w/r (e_tt) and -u/r (shear)
         exx = ezz = g = 0.0
+        sm, ir = metric_x(m, z), inverse_radius(m, z)
         for (di, dk) in ((0, 0), (1, 0), (0, 1), (1, 1))
             sx, sz = 2di - 1, 2dk - 1
-            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx * sm; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            N = (1 + sx * (2rx - 1)) * (1 + sz * (2rz - 1)) / 4
             u, w = V[1, j+di, k+dk], V[2, j+di, k+dk]
-            exx += Nx * u; ezz += Nz * w; g += Nx * w + Nz * u
+            exx += Nx * u + N * ir * w; ezz += Nz * w; g += Nx * w + Nz * u - N * ir * u
         end
         mean = (exx + ezz) / 3
         e2 = sqrt(((exx - mean)^2 + mean^2 + (ezz - mean)^2 + g^2 / 2) / 2)
         if move
             if stages === nothing
-                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1])
+                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1]) * sm
                 w = linear_interpolation(rx, rz, V[2, j, k], V[2, j+1, k], V[2, j, k+1], V[2, j+1, k+1])
             else    # RK4 from the position at t_n; T, P and the strain rate stay there, as in Euler
                 u, w = runge_kutta_4_velocity(m, stages..., x, z, dt)
@@ -517,7 +520,8 @@ function time_step(s::Model)
         u = maximum(abs, @view a[1:2:end]; init = 0.0); w = maximum(abs, @view a[2:2:end]; init = 0.0)
     end
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
-    h = u >= w ? min_element_dx(s.m) : min_element_dz(s.m)       # refined mesh: the smallest element (conservative)
+    # refined mesh: the smallest element (conservative); annulus: the arc length at the inner radius
+    h = u >= w ? min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth) : min_element_dz(s.m)
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 

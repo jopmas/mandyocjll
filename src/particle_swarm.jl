@@ -168,6 +168,7 @@ end
 linear_interpolation(rx, rz, v0, v1, v2, v3) =
     (1 - rx) * (1 - rz) * v0 + rx * (1 - rz) * v1 + (1 - rx) * rz * v2 + rx * rz * v3
 
+"Velocity of the logical coordinates (x, z) at the point: (u*R_outer/r, w) in the annulus, (u, w) in a box."
 function interpolate_velocity(m, V, x, z)                           # V: VV
     (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z)
     if m.periodic_boundary                  # use the periodic image available on this rank
@@ -176,7 +177,7 @@ function interpolate_velocity(m, V, x, z)                           # V: VV
     end
     u = linear_interpolation(rx, rz, V[1, i, k], V[1, i+1, k], V[1, i, k+1], V[1, i+1, k+1])
     w = linear_interpolation(rx, rz, V[2, i, k], V[2, i+1, k], V[2, i, k+1], V[2, i+1, k+1])
-    return u, w
+    return u * metric_x(m, z), w                # velocity of the logical coordinates (dtheta/dt*R_outer in the annulus)
 end
 
 # Mandyoc does a `break` here in RK4, which skips the remaining particles of the rank; here only

@@ -6,27 +6,36 @@ struct ElementMatrices
     NT::Matrix{Float64}; NT_x::Matrix{Float64}; NT_z::Matrix{Float64}  # NT, NT_x, NT_z [node, point]
     gauss_weight::Vector{Float64}    # prodH*volume; here with the 1/4 Jacobian, which Mandyoc leaves out
     TKe::Matrix{Float64}; TMe::Matrix{Float64}; TFe::Vector{Float64}   # TKe, TMe, TFe
+    inverse_radius::Vector{Float64}  # new: 1/r at each point in the annulus (curvature terms of Stokes); 0 in a box
 end
 
-# montaKeThermal_general_2d, for an element of size dx x dz
-function ElementMatrices(m::ModelParameters, dx, dz)
+"""
+montaKeThermal_general_2d, for an element of size dx x dz. In the annulus (`z_bottom`: z of its lower nodes) the
+element is bilinear in (theta, r): NT_x = (1/r) dN/dtheta, NT_z = dN/dr and the weights have the area r dtheta dr, so
+the matrices below (and those of Stokes and of the advection) are those of the polar coordinates.
+"""
+function ElementMatrices(m::ModelParameters, dx, dz, z_bottom = 0.0)
     g = (-sqrt(0.6), 0.0, sqrt(0.6)); w = (5 / 9, 8 / 9, 5 / 9)      # r06, r5p9, r8p9
-    NT, NT_x, NT_z = zeros(4, 9), zeros(4, 9), zeros(4, 9); gw = zeros(9)
+    NT, NT_x, NT_z = zeros(4, 9), zeros(4, 9), zeros(4, 9); gw = zeros(9); inv_r = zeros(9)
     q = 0
     for c in 1:3, a in 1:3
         q += 1; kx, kz = g[a], g[c]; gw[q] = w[a] * w[c] * dx * dz / 4
+        z = z_bottom + (1 + kz) * dz / 2
+        s = metric_x(m, z)                                          # R_outer/r: d/dx of the logical x -> (1/r) d/dtheta
+        gw[q] /= s                                                  # r dtheta dr = (r/R_outer) dx dz
+        inv_r[q] = inverse_radius(m, z)
         n = 0
         for ez in (-1, 1), ex in (-1, 1)
             n += 1
             NT[n, q] = (1 + ex * kx) * (1 + ez * kz) / 4
-            NT_x[n, q] = ex * (1 + ez * kz) / 2 / dx
+            NT_x[n, q] = ex * (1 + ez * kz) / 2 / dx * s
             NT_z[n, q] = (1 + ex * kx) * ez / 2 / dz
         end
     end
     TKe = [sum(gw[q] * (NT_x[i, q] * NT_x[j, q] + NT_z[i, q] * NT_z[j, q]) for q in 1:9) for i in 1:4, j in 1:4]
     TMe = [sum(gw[q] * NT[i, q] * NT[j, q] for q in 1:9) for i in 1:4, j in 1:4]
     TFe = [sum(gw[q] * NT[i, q] for q in 1:9) / m.heat_capacity for i in 1:4]
-    return ElementMatrices(NT, NT_x, NT_z, gw, TKe, TMe, TFe)
+    return ElementMatrices(NT, NT_x, NT_z, gw, TKe, TMe, TFe, inv_r)
 end
 ElementMatrices(m::ModelParameters) = ElementMatrices(m, element_size_x(m), element_size_z(m))   # uniform mesh
 
@@ -60,7 +69,7 @@ end
 
 mutable struct ThermalSolver{D, V, M, K}
     m::ModelParameters
-    element::ElementSizes{ElementMatrices, 2}   # matrices of each element size
+    element::ElementSizes{ElementMatrices, 3}   # matrices of each element size (element_shape)
     da_Thermal::D                        # da_Thermal
     da_Veloc::D                          # da_Veloc
     thermal_matrix_lhs::M                # TA
@@ -116,7 +125,7 @@ function ThermalSolver(m::ModelParameters, da_Thermal, da_Veloc, temperature)   
     end
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "thermal_")
-    s = ThermalSolver(m, ElementSizes{ElementMatrices, 2}((dx, dz) -> ElementMatrices(m, dx, dz)), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
+    s = ThermalSolver(m, ElementSizes{ElementMatrices, 3}((dx, dz, zb) -> ElementMatrices(m, dx, dz, zb)), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
         global_vec(), ksp, bc_values, mask, local_vec(), local_vec(), local_vec(), local_vec(), local_vec(), local_vec(),
         LibPETSc.DMCreateLocalVector(P, da_Veloc), 0)
     global_to_local(da_Thermal, mask, s.local_temperature_bc_mask)
@@ -166,8 +175,9 @@ function assemble_lhs!(s::ThermalSolver, velocity_next, dt)         # AssembleA_
         TCe = zeros(4, 4); values = zeros(16); index = zeros(PInt, 4)
         for ek in element_ranges(m, s.da_Thermal)[2], ei in element_ranges(m, s.da_Thermal)[1]
             u, w = mean_velocity(V, ei, ek)
-            dx, dz = element_dx(m, ei), element_dz(m, ek); e = element_at(s.element, dx, dz)
-            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), dx, dz)
+            e = element_at(s.element, element_shape(m, ei, ek)...)
+            # physical sizes for the artificial diffusion (the arc length in the annulus)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), element_arc_dx(m, ei, ek), element_dz(m, ek))
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             nodes = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))
             for a in 1:4
@@ -197,8 +207,9 @@ function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_
         TCe = zeros(4, 4)
         for ek in element_ranges(m, s.da_Thermal)[2], ei in element_ranges(m, s.da_Thermal)[1]
             u, w = mean_velocity(V, ei, ek)
-            dx, dz = element_dx(m, ei), element_dz(m, ek); e = element_at(s.element, dx, dz)
-            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), dx, dz)
+            e = element_at(s.element, element_shape(m, ei, ek)...)
+            # physical sizes for the artificial diffusion (the arc length in the annulus)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), element_arc_dx(m, ei, ek), element_dz(m, ek))
             old = ((ei, ek), (ei + 1, ek), (ei, ek + 1), (ei + 1, ek + 1))
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             new = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))

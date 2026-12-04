@@ -93,7 +93,46 @@ Base.@kwdef struct ModelParameters
     velocity_bc_front_tangential::Bool = false # bcv_front_slip
     velocity_bc_back_normal::Bool = true       # bcv_back_normal
     velocity_bc_back_tangential::Bool = false  # bcv_back_slip
+    # new: geometry of the domain. :cartesian (box) or :annulus (2D ring or ring segment, as the spherical annulus of
+    # StagYY). In the annulus the mesh is logical: x is the arc length at the outer radius (0 to Lx) and z the radius
+    # minus the outer radius (-depth to 0); the velocity components are tangential (u, increasing x) and radial (w)
+    geometry::Symbol = :cartesian              # geometry
+    outer_radius::Float64 = 6371.0e3           # outer_radius (m; annulus)
+    remove_net_rotation::Bool = true           # remove_net_rotation (full annulus with free slip at top and bottom)
 end
+# ---- annulus ------------------------------------------------------------------------------------------
+is_annulus(m::ModelParameters) = m.geometry === :annulus
+"Angular span of the annulus (rad): the logical x is the arc length at the outer radius."
+angular_span(m::ModelParameters) = m.Lx / m.outer_radius
+"Full ring (360 degrees, periodic in x)."
+full_annulus(m::ModelParameters) = is_annulus(m) && isapprox(angular_span(m), 2pi; rtol = 1e-9)
+"Radius of the logical z (z from -depth to 0)."
+node_radius(m::ModelParameters, z) = m.outer_radius + z
+inner_radius(m::ModelParameters) = m.outer_radius - m.domain_depth
+"""
+Factor from the physical tangential velocity (or derivative) to the logical x: dx/dt = metric_x * u, with
+metric_x = R_outer / r in the annulus and 1 in a box.
+"""
+metric_x(m::ModelParameters, z) = is_annulus(m) ? m.outer_radius / (m.outer_radius + z) : 1.0
+"1/r of the curvature terms of the strain rate and of the divergence (0 in a box)."
+inverse_radius(m::ModelParameters, z) = is_annulus(m) ? 1 / (m.outer_radius + z) : 0.0
+"""
+Physical position (X, Z) of the logical (x, z): the angle from the vertical axis is theta = (x - Lx/2)/R_outer (the
+middle of the domain at the top), X = r sin(theta) and Z = r cos(theta) - R_outer (0 at the top of the middle).
+"""
+function physical_coordinates(m::ModelParameters, x, z)
+    is_annulus(m) || return (x, z)
+    t = (x - m.Lx / 2) / m.outer_radius; r = node_radius(m, z)
+    return r * sin(t), r * cos(t) - m.outer_radius
+end
+"""
+Key of the element matrices: (dx, dz) in a box; (dx, dz, z of the bottom) in the annulus, where the matrices depend
+on the radius (they do not depend on the angle, the components being tangential and radial).
+"""
+element_shape(m::ModelParameters, ei, ek) = (element_dx(m, ei), element_dz(m, ek), is_annulus(m) ? node_z(m, ek) : 0.0)
+"Physical length of the element in x at its middle (arc length in the annulus)."
+element_arc_dx(m::ModelParameters, ei, ek) = element_dx(m, ei) / metric_x(m, node_z(m, ek) + element_dz(m, ek) / 2)
+
 # ---- geometry of the mesh ----------------------------------------------------------------------------
 # A uniform mesh (the C++ code) uses the constant element sizes; a refined mesh (x_nodes, y_nodes, z_nodes) the
 # coordinates of its nodes. element_size_* is the constant size and stops in a direction that is refined, so that
