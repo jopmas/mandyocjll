@@ -264,9 +264,39 @@ Tabela: Tempo de parede no anel, em segundos (medianas de 3 rodadas). {#tab:anel
 | Anel completo, reologia 19 (N = 10) | C++ | 129,1 | 306,4 | 19,7 | |
 | | Julia | 125,5 | 295,5 | 18,9 | 0,96 |
 
-Nos dois casos com reologia 19, os códigos fazem o mesmo trabalho nos passos medidos: entre a rodada de 1 passo e a de N passos, são 209 iterações não lineares nos dois no setor e 76 nos dois no anel completo. Por iteração não linear, o Julia leva 0,73 s contra 0,82 s do C++ no setor, e 2,24 s contra 2,33 s no anel completo. A diferença entre os códigos diminui quando o problema cresce e passa a ser dominado pelo solver do PETSc, que é o mesmo nos dois. A partida (o passo 0, com a rampa da viscosidade) leva o mesmo tempo nos dois. Os tempos das 3 rodadas ficaram a menos de 1% da mediana, exceto na primeira rodada do anel completo: o C++ com 1 passo e o Julia com 10 passos foram cerca de 20% mais rápidos que nas outras duas. A causa não foi identificada, e as medianas descartam essas duas medidas.
+Nos dois casos com reologia 19, os códigos fazem o mesmo trabalho nos passos medidos: entre a rodada de 1 passo e a de N passos, são 209 iterações não lineares nos dois no setor e 76 nos dois no anel completo. Por iteração não linear, o Julia leva 0,73 s contra 0,82 s do C++ no setor, e 2,24 s contra 2,33 s no anel completo. A diferença entre os códigos diminui quando o problema cresce e passa a ser dominado pelo solver do PETSc, que é o mesmo nos dois. A partida (o passo 0, com a rampa da viscosidade) leva o mesmo tempo nos dois. Os tempos das 3 rodadas ficaram a menos de 1% da mediana, exceto na primeira rodada do anel completo: o C++ com 1 passo e o Julia com 10 passos foram cerca de 20% mais rápidos que nas outras duas. A causa não foi identificada, e as medianas descartam essas duas medidas. A Figura @fig:anel-tempo mostra os tempos e as iterações de cada passo.
 
-Os tempos das outras rodadas do anel (o benchmark de Hernlund e Tackley e as comparações da superfície) não servem para comparar o desempenho, porque elas rodaram ao mesmo tempo que outros jobs.
+![Tempo no anel. (a) Tempo por passo do C++ e do Julia (barras: medianas; pontos: cada rodada) e a razão Julia / C++. (b, c) Iterações não lineares em cada passo, nos casos com reologia 19: os dois códigos fazem as mesmas iterações em todos os passos.](figures/anel_tempo.png){#fig:anel-tempo}
+
+Os tempos das outras rodadas do anel (o benchmark de Hernlund e Tackley e as comparações da superfície) não servem para comparar o desempenho, porque elas rodaram ao mesmo tempo que outros jobs. Elas servem para comparar as soluções, que é o assunto da seção seguinte.
+
+## As soluções do anel: C++ × Julia
+
+Uma comparação de tempo só faz sentido se os dois códigos resolvem o mesmo problema. Os testes do anel estão descritos no relatório `spherical_shell_doc/anel_mandyoc.pdf` do `mandyoc_jpm`, e os dados, em `annulus_benchmarks/`. As figuras desta seção resumem os resultados (script `scripts/fig_anel.py`). A diferença entre os códigos é medida por $\max|f_\mathrm{C++} - f_\mathrm{Julia}| / \max|f_\mathrm{Julia}|$. O C++ escreve as saídas com 6 algarismos significativos, então $10^{-6}$ é o menor valor que se pode medir.
+
+**Viscosidade constante.** No anel completo de 385 × 65 nós ($Ra = 10^5$, 10 passos), os campos coincidem a $10^{-6}$, o limite da saída, sem estrutura espacial (Figura @fig:anel-ra1e5).
+
+![Anel completo com viscosidade constante, passo 10: velocidade do C++ (esquerda) e diferenças C++ − Julia, normalizadas (centro e direita). Figura do relatório do anel.](figures/anel_cpp_vs_julia_ra1e5.png){#fig:anel-ra1e5}
+
+**Reologias não lineares e o FSSA.** No setor de 30° com as reologias 9 e 19 (Figura @fig:anel-reologia19), o passo 0, com todo o laço não linear, coincide a $10^{-6}$. A partir do passo 1 entra o FSSA. Com o peso do FSSA corrigido no Julia (bug 7 do C++), as soluções se afastam até 10% na velocidade e 64% na viscosidade. Com `fssa_legacy = True`, o Julia usa o peso do C++, e a diferença cai para menos de $10^{-5}$ na reologia 19 e para $4 \times 10^{-4}$ na velocidade na reologia 9 (Figura @fig:anel-fssa). É o mesmo efeito do rift 2D: o peso do FSSA muda a solução, e as comparações de tempo usam `fssa_legacy` para que os dois códigos façam as mesmas iterações.
+
+![Reologia 19 no setor de 30°, passo 10 (Julia, `fssa_legacy`): viscosidade, temperatura e velocidade. Figura do relatório do anel.](figures/anel_reologia19.png){#fig:anel-reologia19}
+
+![C++ × Julia com o FSSA do Julia (contínuo) e com `fssa_legacy` (tracejado): reologia 9 (a) e 19 (b) no setor de 30°, e magmatismo sem extração no setor e na caixa (c).](figures/anel_fssa.png){#fig:anel-fssa}
+
+**Magmatismo, superfície e extração.** No cenário das medidas de tempo, com `fssa_legacy`, a velocidade difere em $5 \times 10^{-5}$, a viscosidade em $5 \times 10^{-4}$ e a fração de fusão $\Phi$ em $2 \times 10^{-3}$ (Figura @fig:anel-campos). As diferenças de $\Phi$ ficam na borda da região fundida e são as mesmas na caixa (Figura @fig:anel-diferencas a): vêm do cálculo do magmatismo nos dois códigos (bug 22 do C++), e não do anel. O setor com raio de $10^6$ km, quase plano, dá as mesmas diferenças. No anel completo, as diferenças entre os códigos são maiores ($3 \times 10^{-3}$ em $v_x$, Figura @fig:anel-diferencas b), mas não crescem ao longo dos passos. A superfície dos dois códigos se sobrepõe (Figura @fig:anel-superficie).
+
+![Setor de 30°, passo 20, em coordenadas físicas (até 700 km do centro): o Julia (esquerda) e a diferença C++ − Julia (direita). Na temperatura, a diferença é o arredondamento da saída do C++. A velocidade inclui o ar.](figures/anel_campos.png){#fig:anel-campos}
+
+![(a, b) C++ × Julia ao longo dos passos, na caixa, no setor de 30° e no anel de raio $10^6$ km (a) e no anel completo (b). (c, d) O anel completo com o afinamento no centro e sobre a emenda, girado de meio anel, em $v_x$ (relativo ao máximo) e na superfície (metros).](figures/anel_diferencas.png){#fig:anel-diferencas}
+
+![Superfície em torno do centro do setor nos passos 5, 10 e 20: C++ e Julia com difusão, e o Julia com a FastScape no setor e na caixa. Figura do relatório do anel.](figures/anel_superficie.png){#fig:anel-superficie}
+
+**A emenda do anel completo.** O mesmo modelo com o afinamento no centro e sobre a emenda (x = 0), girado de meio anel, deve dar a mesma solução. Antes da correção do bug 35, o nó que fixa a rotação rígida mudava a solução em volta dele, e $v_x$ diferia em 2% (Figura @fig:anel-diferencas c, cinza). Com a correção, a diferença sem superfície é de $5 \times 10^{-8}$. Com a superfície e a extração, ela é de $5 \times 10^{-5}$ e 2 cm, desde que o afinamento não esteja exatamente sobre um nó. Se estiver, as duas partículas mais rasas que fundiram são espelhadas, e a escolha entre elas desloca a extrusão de 4 km (linha pontilhada; até 1,6 km de diferença na superfície no passo 5).
+
+**Hernlund e Tackley (2008).** O benchmark de convecção no anel completo, com 10 casos (aquecimento basal e interno, viscosidade constante e dependente da temperatura, $Ra$ de $10^4$ a $10^6$), dá o mesmo resultado nos dois códigos (Figura @fig:anel-ht). Nos casos estacionários, as médias coincidem em três algarismos. Nos casos caóticos com $\eta(T)$, as séries se separam com o tempo, como se espera, mas as médias ficam próximas (Nu de 13,3 e 13,2 no B6). As diferenças em relação ao artigo (A5, B6, D6) são as mesmas nos dois códigos: vêm da discretização comum e da condição inicial, que o artigo não informa, e não da implementação.
+
+![Hernlund e Tackley (2008): médias de Nu ou $\langle T \rangle$ (a) e de $v_\mathrm{rms}$ (b) dos dois códigos divididas pelas do cilindro reescalado do artigo (barras: metade da variação pico a pico), e Nu no topo ao longo do tempo no caso B6 (c).](figures/anel_ht.png){#fig:anel-ht}
 
 # Memória
 
@@ -294,7 +324,6 @@ O `rft_sed_melt` rodou 400 passos (4 Myr) com 48 processos em quatro casos: o Ju
 Dois dos jobs dividiram um nó, e o script também contou os processos do outro job com o mesmo nome; só as amostras com os 48 processos do próprio job foram usadas (dados em `data/memoria`, figura de `scripts/fig_memoria.py`). A Tabela @tab:memoria e a Figura @fig:memoria mostram o resultado.
 
 Tabela: Memória do `rft_sed_melt` com 48 processos, média depois do passo 50 (no C++, das amostras da última hora), em GB, e tempo dos 400 passos. {#tab:memoria}
-
 | Caso | RSS | PSS | Anônima | Anônima, maior processo | Tempo |
 |---|---:|---:|---:|---:|---:|
 | Julia | 41,8 | 24,3 | 23,9 | 0,62 | 4333 s |
@@ -317,5 +346,5 @@ O que o teste mostra:
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
 - A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
 - A FastScape funciona em 3D e em 2D (30 Myr). Em 2D, a instabilidade da difusão marinha foi corrigida: a grade da FastScape tem o tamanho do elemento e o subpasso da difusão marinha é limitado. Com a FastScape a bacia recebe mais sedimentos (até 13 km) que com a `theunissen_sedimentation` (até 10 km), e os ombros do rift são erodidos.
-- No anel (manto inteiro em 2D), o mandyocjll é de 4% a 19% mais rápido por passo que o C++. A vantagem é maior com viscosidade constante e menor no anel completo com reologia 19, em que os dois fazem as mesmas iterações e o solver do PETSc domina.
+- No anel (manto inteiro em 2D), o mandyocjll é de 4% a 19% mais rápido por passo que o C++. A vantagem é maior com viscosidade constante e menor no anel completo com reologia 19, em que os dois fazem as mesmas iterações e o solver do PETSc domina. As soluções coincidem a $10^{-6}$ com viscosidade constante e a $10^{-5}$–$10^{-3}$ com reologia 19 e magmatismo (com `fssa_legacy`), e os dois códigos dão o mesmo resultado no benchmark de Hernlund e Tackley.
 - O mandyocjll ocupa cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo); o MaxRSS do Slurm exagera um pouco a diferença porque conta a imagem compilada uma vez por processo. A memória a mais é memória em uso, não lixo do coletor: o `--heap-size-hint` não a reduz. Isso não impede rodar esses modelos num nó do Hypatia.
