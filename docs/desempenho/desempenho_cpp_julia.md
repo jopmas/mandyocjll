@@ -244,6 +244,37 @@ Tabela: `rft_sed_melt` sem a deformação inicial aleatória: tempo, tempo simul
 
 Sem a deformação aleatória, a convergência fica mais difícil nos três (o Julia levou 47,5 h, contra 5,7 h com ela). Mas, na Tabela @tab:fssa, o Julia com o peso nominal termina, e com o peso do C++ quase metade dos passos não converge. O peso do FSSA do C++ (bug 7) é, portanto, a causa principal das iterações não lineares que não convergem no C++ e da maior parte da diferença de tempo da primeira parte.
 
+## Crameri et al. (2012), caso 2, com o FSSA corrigido no C++
+
+O FSSA foi corrigido também no C++, seguindo os itens 7 e 8 do relatório de bugs: sem o $g$ a mais no termo, com o `dRho` da montagem atual e com o peso por nó consistente com as matrizes do Mandyoc (peso efetivo de 0,496 com `theta_FSSA = 0.5`, contra 2,48 antes). A correção está no branch `winkler` do `mandyoc_jpm` (commit `76780fc`), e está descrita, com o teste abaixo, no documento `winkler_doc/winkler_mandyoc.pdf` desse branch.
+
+O teste é o caso 2 de Crameri et al. (2012), um benchmark da superfície livre. Uma pluma sobe sob a litosfera e levanta a superfície, com um passo de tempo grande (10 mil anos) e uma camada de ar fraca, que são as condições em que o FSSA importa. O caso é o do exemplo `examples/Crameri2012_case2`:
+
+- caixa de 2800 × 850 km, com 281 × 169 nós e 600 partículas por elemento (cerca de 28 milhões);
+- ar de 150 km ($10^{19}$ Pa s, densidade zero), litosfera de 100 km ($10^{23}$ Pa s, 3300 kg/m³), manto ($10^{21}$ Pa s, 3300 kg/m³) e uma pluma circular de 50 km de raio, com o centro a 300 km da base ($10^{20}$ Pa s, 3200 kg/m³), sem temperatura;
+- topo e laterais com deslizamento livre e base sem deslizamento (a fundação de Winkler fica desligada);
+- `free_surface_stab = True`, `theta_FSSA = 0.5`, $\Delta t$ fixo de 10 mil anos até 21 Myr (2100 passos), solver direto e `denok` = $10^{-15}$.
+
+Rodou só o C++ (binário do commit `548dcf6`), com 8 processos num Mac, em 3 h 51 min; o Uzawa convergiu em 4,8 iterações por passo, em média. A métrica é a do notebook do exemplo: o ponto mais alto da superfície rastreada menos a sua altura inicial, em cada uma das 251 saídas. As curvas de referência (I2VES, StagYY e Underworld) foram digitalizadas do artigo.
+
+![Crameri et al. (2012), caso 2, no C++ com o FSSA corrigido. (a) Soerguimento central máximo ao longo do tempo, com os três códigos de referência (as curvas do I2VES e do StagYY terminam em 20 Myr e a do Underworld em 14,5 Myr). (b) Diferença entre o C++ e cada referência.](figures/crameri_soerguimento.png){#fig:crameri}
+
+Tabela: Diferença entre o soerguimento do C++ e o de cada referência, nas saídas dentro do intervalo de tempo da referência, em metros. A última coluna é a diferença média entre os próprios códigos de referência. {#tab:crameri}
+| Referência | Média de $\vert\Delta\vert$ | RMS | Maior $\vert\Delta\vert$ | Entre as referências |
+|---|---:|---:|---:|---|
+| I2VES | 17 | 19 | 73 (em 0,02 Myr) | I2VES e StagYY: 21 |
+| StagYY | 26 | 29 | 45 (em 4,8 Myr) | I2VES e Underworld: 55 |
+| Underworld | 72 | 73 | 91 (em 8,8 Myr) | StagYY e Underworld: 58 |
+
+O soerguimento sobe cerca de 240 m nos primeiros 0,5 Myr (a resposta do fluxo viscoso ao empuxo da pluma), cresce quase linearmente até 750 m em 11 Myr e forma um platô, com pico de 844 m em 17,5 Myr, quando a pluma se achata sob a litosfera (Figura @fig:crameri-visc). O C++ fica 20 a 25 m abaixo do I2VES até 10 Myr e coincide com ele a partir de 14 Myr (Figura @fig:crameri). A diferença média para o I2VES (17 m) é menor que a diferença entre o I2VES e o StagYY (21 m), e a maior diferença (73 m) aparece só no primeiro passo, onde as curvas digitalizadas sobem quase na vertical. Nenhuma curva oscila, como se espera do FSSA com $\theta = 0,5$ e $\Delta t$ grande.
+
+![Viscosidade em 0, 5, 10 e 21 Myr, com a superfície rastreada em vermelho: a pluma sobe, encontra a litosfera e se espalha sob ela. Figura do documento da fundação de Winkler.](figures/crameri_viscosidade.png){#fig:crameri-visc}
+
+Há duas ressalvas:
+
+- **A altura média da superfície sobe.** Num domínio fechado e incompressível, ela deveria ficar constante, mas sobe cerca de 1,4 m por milhão de anos (29,5 m em 21 Myr, $4 \times 10^{-5}$ da espessura abaixo do ar). Deve vir do rastreamento da superfície ou da conservação de massa aproximada dos elementos Q1-P0, mas não foi investigado. Medido em relação à altura média, o soerguimento final seria 804 m em vez de 834 m, ainda entre o I2VES e o StagYY.
+- **Falta a comparação.** O caso não foi rodado com o FSSA antigo (peso efetivo 2,48), que deveria deixar a superfície mais rígida, nem no Julia. A rodada do Julia, com o mesmo `param.txt`, daria também a comparação C++ × Julia, que ainda não existe para esse exemplo.
+
 # Anel: manto inteiro em 2D
 
 O anel (branch `spherical_shell` dos dois códigos) resolve o mesmo problema numa coroa circular, com a malha lógica do caso cartesiano (x é o arco no raio externo e z é r − R). As rodadas desta parte foram feitas em Macs, com o mandyocjll usando a imagem compilada atualizada (`bin/mandyocjll.dylib`) e `OMP_NUM_THREADS=1`. O tempo de um passo é a diferença entre uma rodada de N passos e uma de 1 passo, dividida por N − 1: assim, a partida e a compilação do Julia ficam fora da conta. C++ e Julia rodaram alternados, 3 vezes, e os números são medianas. Os scripts e os tempos estão em `annulus_benchmarks/performance/` no `mandyoc_jpm` (cópia dos tempos em `data/anel/`).
@@ -346,5 +377,6 @@ O que o teste mostra:
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
 - A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
 - A FastScape funciona em 3D e em 2D (30 Myr). Em 2D, a instabilidade da difusão marinha foi corrigida: a grade da FastScape tem o tamanho do elemento e o subpasso da difusão marinha é limitado. Com a FastScape a bacia recebe mais sedimentos (até 13 km) que com a `theunissen_sedimentation` (até 10 km), e os ombros do rift são erodidos.
+- Com o FSSA corrigido também no C++ (branch `winkler` do `mandyoc_jpm`), o caso 2 de Crameri et al. (2012) fica a 17 m do I2VES, em média, num soerguimento de 840 m: mais perto dele que o StagYY (21 m). Falta rodar o mesmo caso no Julia e com o FSSA antigo.
 - No anel (manto inteiro em 2D), o mandyocjll é de 4% a 19% mais rápido por passo que o C++. A vantagem é maior com viscosidade constante e menor no anel completo com reologia 19, em que os dois fazem as mesmas iterações e o solver do PETSc domina. As soluções coincidem a $10^{-6}$ com viscosidade constante e a $10^{-5}$–$10^{-3}$ com reologia 19 e magmatismo (com `fssa_legacy`), e os dois códigos dão o mesmo resultado no benchmark de Hernlund e Tackley.
 - O mandyocjll ocupa cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo); o MaxRSS do Slurm exagera um pouco a diferença porque conta a imagem compilada uma vez por processo. A memória a mais é memória em uso, não lixo do coletor: o `--heap-size-hint` não a reduz. Isso não impede rodar esses modelos num nó do Hypatia.
