@@ -1,8 +1,8 @@
 ---
 title: "Mandyoc (C++) e mandyocjll (Julia)"
-subtitle: "Desempenho e benchmarks: rift 2D, solvers 3D, unidades, malha refinada e FastScape"
+subtitle: "Desempenho e benchmarks: rift 2D, solvers 3D, unidades, malha refinada, FastScape e anel"
 author: "João Macedo"
-date: "1 de dezembro de 2026"
+date: "5 de dezembro de 2026"
 ---
 
 # Resumo
@@ -244,6 +244,30 @@ Tabela: `rft_sed_melt` sem a deformação inicial aleatória: tempo, tempo simul
 
 Sem a deformação aleatória, a convergência fica mais difícil nos três (o Julia levou 47,5 h, contra 5,7 h com ela). Mas, na Tabela @tab:fssa, o Julia com o peso nominal termina, e com o peso do C++ quase metade dos passos não converge. O peso do FSSA do C++ (bug 7) é, portanto, a causa principal das iterações não lineares que não convergem no C++ e da maior parte da diferença de tempo da primeira parte.
 
+# Anel: manto inteiro em 2D
+
+O anel (branch `spherical_shell` dos dois códigos) resolve o mesmo problema numa coroa circular, com a malha lógica do caso cartesiano (x é o arco no raio externo e z é r − R). As rodadas desta parte foram feitas em Macs, com o mandyocjll usando a imagem compilada atualizada (`bin/mandyocjll.dylib`) e `OMP_NUM_THREADS=1`. O tempo de um passo é a diferença entre uma rodada de N passos e uma de 1 passo, dividida por N − 1: assim, a partida e a compilação do Julia ficam fora da conta. C++ e Julia rodaram alternados, 3 vezes, e os números são medianas. Os scripts e os tempos estão em `annulus_benchmarks/performance/` no `mandyoc_jpm` (cópia dos tempos em `data/anel/`).
+
+Os casos são três (Tabela @tab:anel):
+
+- **Viscosidade constante:** anel completo de 385 × 65 nós, convecção com $Ra = 10^5$ (`rheology_model = 0`), `denok` = $10^{-12}$, 4 processos, 1 e 51 passos, num MacBook Pro de 12 núcleos.
+- **Setor com magmatismo e superfície:** setor de 30° (R = 6371 km) de 335 × 71 nós, manto superior com ar, crosta e litosfera afinada para 40 km, reologia 19, magmatismo com extração, superfície com difusão, 1 processo, 1 e 20 passos, no Mac mini (M4 Pro). O Julia usa `fssa_legacy = True`, o peso do FSSA do C++.
+- **Anel completo com magmatismo:** o mesmo modelo em 360° (1001 × 71 nós), sem a superfície, 4 processos, 1 e 10 passos, no Mac mini.
+
+Tabela: Tempo de parede no anel, em segundos (medianas de 3 rodadas). {#tab:anel}
+| Caso | Código | 1 passo | N passos | Por passo | Julia / C++ |
+|---|---|---:|---:|---:|---:|
+| Viscosidade constante (N = 51) | C++ | 2,65 | 16,1 | 0,27 | |
+| | Julia | 3,2 | 14,1 | 0,22 | 0,81 |
+| Setor, reologia 19 (N = 20) | C++ | 37,2 | 208,4 | 9,0 | |
+| | Julia | 35,0 | 187,6 | 8,0 | 0,89 |
+| Anel completo, reologia 19 (N = 10) | C++ | 129,1 | 306,4 | 19,7 | |
+| | Julia | 125,5 | 295,5 | 18,9 | 0,96 |
+
+Nos dois casos com reologia 19, os códigos fazem o mesmo trabalho nos passos medidos: entre a rodada de 1 passo e a de N passos, são 209 iterações não lineares nos dois no setor e 76 nos dois no anel completo. Por iteração não linear, o Julia leva 0,73 s contra 0,82 s do C++ no setor, e 2,24 s contra 2,33 s no anel completo. A diferença entre os códigos diminui quando o problema cresce e passa a ser dominado pelo solver do PETSc, que é o mesmo nos dois. A partida (o passo 0, com a rampa da viscosidade) leva o mesmo tempo nos dois. Os tempos das 3 rodadas ficaram a menos de 1% da mediana, exceto na primeira rodada do anel completo: o C++ com 1 passo e o Julia com 10 passos foram cerca de 20% mais rápidos que nas outras duas. A causa não foi identificada, e as medianas descartam essas duas medidas.
+
+Os tempos das outras rodadas do anel (o benchmark de Hernlund e Tackley e as comparações da superfície) não servem para comparar o desempenho, porque elas rodaram ao mesmo tempo que outros jobs.
+
 # Memória
 
 O mandyocjll usou 42,6 GB e o Mandyoc 24,3 GB (Tabela @tab:resultados), ou seja, 0,89 GB e 0,51 GB por processo. Esses números são o MaxRSS do Slurm: a soma da memória residente (RSS) dos 48 processos. O RSS conta as páginas compartilhadas entre os processos (a imagem compilada do Julia e as bibliotecas do PETSc e do MPI) uma vez por processo, então parte da diferença pode não ser memória ocupada de fato. Os dados das partículas são do mesmo tamanho nos dois códigos (cerca de 70 bytes por partícula, 1,2 GB no total). A diferença de cerca de 0,4 GB por processo pode vir de duas fontes:
@@ -293,4 +317,5 @@ O que o teste mostra:
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
 - A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
 - A FastScape funciona em 3D e em 2D (30 Myr). Em 2D, a instabilidade da difusão marinha foi corrigida: a grade da FastScape tem o tamanho do elemento e o subpasso da difusão marinha é limitado. Com a FastScape a bacia recebe mais sedimentos (até 13 km) que com a `theunissen_sedimentation` (até 10 km), e os ombros do rift são erodidos.
+- No anel (manto inteiro em 2D), o mandyocjll é de 4% a 19% mais rápido por passo que o C++. A vantagem é maior com viscosidade constante e menor no anel completo com reologia 19, em que os dois fazem as mesmas iterações e o solver do PETSc domina.
 - O mandyocjll ocupa cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo); o MaxRSS do Slurm exagera um pouco a diferença porque conta a imagem compilada uma vez por processo. A memória a mais é memória em uso, não lixo do coletor: o `--heap-size-hint` não a reduz. Isso não impede rodar esses modelos num nó do Hypatia.

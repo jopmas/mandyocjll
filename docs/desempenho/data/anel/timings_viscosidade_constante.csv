@@ -1,0 +1,17 @@
+code,julia_image,repetition,steps,wall_s,julia_internal_s
+cpp,,1,1,2.79,
+cpp,,1,51,16.12,
+cpp,,2,1,2.65,
+cpp,,2,51,16.51,
+cpp,,3,1,2.65,
+cpp,,3,51,15.90,
+jl,updated,1,1,5.90,0.8
+jl,updated,1,51,14.05,11.6
+jl,updated,2,1,3.20,0.8
+jl,updated,2,51,13.95,11.5
+jl,updated,3,1,3.17,0.8
+jl,updated,3,51,14.25,11.8
+cpp,,0,1,2.6,
+cpp,,0,51,16.4,
+jl,out_of_date,0,1,18.3,7.2
+jl,out_of_date,0,51,28.7,17.9
