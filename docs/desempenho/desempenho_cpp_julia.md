@@ -2,7 +2,7 @@
 title: "Mandyoc (C++) e mandyocjll (Julia)"
 subtitle: "Desempenho e benchmarks: rift 2D, solvers 3D, unidades, malha refinada e FastScape"
 author: "João Macedo"
-date: "1 de dezembro de 2026"
+date: "5 de dezembro de 2026"
 ---
 
 # Resumo
@@ -168,6 +168,18 @@ A Figura @fig:longa-custo mostra o custo ao longo da rodada. Depois dos primeiro
 
 ![Custo da rodada longa do `model2`: a) iterações não lineares por passo (cinza) e a média de 50 passos (azul); b) tempo médio por passo entre duas saídas.](figures/longa_3d_custo.png){#fig:longa-custo}
 
+## Validação longa em 2D
+
+O cenário `Ho35S1_Clc10` (rift continental de 1600 × 400 km, malha de 1 km com 1601 × 401 nós, 10 partículas por elemento, magmatismo sem extração, `dt_max` = 5 kyr, 60 Myr, MUMPS) já tinha sido rodado com o Mandyoc em C++ (job 326354, 90 processos, limite de 72 h). O mandyocjll rodou o mesmo `param.txt`, com as mesmas opções de linha de comando (`-seed 0,2 -strain_seed 0.0,1.0`), com 40 processos (job 337332). A Tabela @tab:ho35s1 compara as duas rodadas.
+
+Tabela: `Ho35S1_Clc10` em C++ e em Julia. O tempo por passo do C++ é o tempo do job dividido pelo número de passos; as iterações do C++ são as soluções de Stokes do log. {#tab:ho35s1}
+| | Processos | Chegou a | Passos | Tempo | Por passo | Iterações por passo |
+|---|---:|---:|---:|---:|---:|---:|
+| C++ | 90 | 53,0 Myr (limite de 72 h) | 13.836 | 72 h | 18,7 s | 1,08 |
+| Julia | 40 | 60 Myr (concluído) | 14.834 | 37 h | 9,0 s | 1,20 |
+
+O mandyocjll terminou os 60 Myr em 37 h, com menos da metade dos processos, e o C++ parou aos 53 Myr no limite de 3 dias. Por passo, o mandyocjll foi 2,1 vezes mais rápido. Nesse cenário as iterações não lineares não explicam a diferença: os dois convergem em 1 ou 2 iterações por passo, e nenhum passo do mandyocjll passou de 50. A diferença vem do custo de cada passo, e parte dela pode vir dos 90 processos do C++, que dividem a matriz em pedaços menores e aumentam a comunicação do MUMPS. As rodadas foram feitas em datas diferentes. Os campos não foram comparados: a rodada do mandyocjll guardou só o `FD.out`.
+
 ## Malha refinada
 
 O rift `rifting_sedimentation.svg` do tapIOca (1200 × 400 km, sem processos de superfície, 30 Myr) rodou em três malhas: uniforme de 5 km, refinada (5 km, com 1 km em x entre 400 e 800 km e nos primeiros 150 km abaixo do topo, com transição de 10% por elemento) e uniforme de 1 km, a referência. A Figura @fig:setup-refinada mostra o *numerical setup* com a malha refinada, e a Figura @fig:malha, a própria malha.
@@ -289,6 +301,7 @@ O que o teste mostra:
 # Conclusões
 
 - No rift 2D com sedimentação e magmatismo, o mandyocjll foi 2,2 vezes mais rápido. A maior parte do ganho vem do peso do FSSA do C++ (bug 7), que impede a convergência das iterações não lineares; com o mesmo número de iterações, o mandyocjll é cerca de 1,3 vez mais rápido por passo.
+- No rift 2D longo `Ho35S1_Clc10` (60 Myr), o mandyocjll terminou em 37 h com 40 processos; o C++, com 90, chegou a 53 Myr no limite de 72 h. Por passo, o mandyocjll foi 2,1 vezes mais rápido, com o mesmo número de iterações.
 - Em 3D, com a tolerância do Uzawa corrigida, o mandyocjll é um pouco mais rápido que o C++ com o mesmo solver (0,7 a 0,96 do tempo). O GMRES + GAMG é o melhor solver nos modelos 3D grandes.
 - O mandyocjll dá a mesma solução com e sem `nondimensionalization`, com custo parecido; o C++ não.
 - A malha refinada fica cerca de 2 vezes mais perto da malha fina que a malha grossa, em metade do tempo da malha fina.
