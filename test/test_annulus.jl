@@ -86,6 +86,19 @@ function main()
     # 6. the net rotation is removed: free slip, force of mode 1 (a rotation is not excited, but the pinned node fixes it)
     omega = net_rotation(m, c.dv, c.Vn)
     report(abs(omega) < 1e-12, @sprintf("net rotation after the solve: %.3g", omega))
+    # 6b. the pinned node does not depend on the input velocity: after remove_net_rotation! its tangential velocity is
+    #     -omega*r, not 0; solving again from that solution (as the next nonlinear iteration or time step does) must
+    #     give the same velocity (with the value of the input at the node, the solution had a kink there)
+    m = ModelParameters(; Nx = 4(n - 1) + 1, Nz = n, Lx = 2pi * R2, periodic_boundary = true, base...)
+    c = setup(m; drho = (i, k) -> freeslip_Fr(polar(m, i, k)..., KMODE, R1, R2))
+    solve!(c)
+    first = LibPETSc.VecDuplicate(P, c.Vn); LibPETSc.VecCopy(P, c.Vn, first); LibPETSc.VecCopy(P, c.Vn, c.V)
+    pin = owned((v, i, k) -> i == 1 && k == 0 ? abs(v[1]) : 0.0, c.V, c.dv, 2)
+    solve!(c)
+    LibPETSc.VecAXPY(P, first, -1.0, c.Vn)
+    e = LibPETSc.VecNorm(P, first, LibPETSc.NORM_INFINITY) / LibPETSc.VecNorm(P, c.Vn, LibPETSc.NORM_INFINITY)
+    report(e < 1e-10 && pin > 1e-3 * LibPETSc.VecNorm(P, c.Vn, LibPETSc.NORM_INFINITY),
+        @sprintf("free slip ring solved again from its solution (pinned node at %.2g of the largest velocity): change %.2g", pin / LibPETSc.VecNorm(P, c.Vn, LibPETSc.NORM_INFINITY), e))
     # 7. steady conduction between T(R1) = 1 and T(R2) = 0: T = ln(R2/r)/ln(R2/R1); order 2
     errs = map((9, 17, 33)) do n
         m = ModelParameters(; Nx = 4(n - 1) + 1, Nz = n, Lx = 2pi * R2, periodic_boundary = true, base..., thermal_diffusivity = 1.0,

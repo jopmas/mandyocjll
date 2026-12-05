@@ -501,6 +501,16 @@ Com `periodic_boundary`, os campos das partículas nos nós 0 e `Nx-1` são soma
 
 **Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: os três campos são somados como os outros. **Julia:** já somava.
 
+# 35. No anel completo com deslizamento livre, o nó fixo recebe a velocidade do passo anterior
+
+**Onde:** `src/DM1_v.cpp`, `AssembleF_Veloc_2d` (lado direito dos nós de Dirichlet); só no branch `spherical_shell`.
+
+No anel completo com deslizamento livre no topo e na base, a rotação rígida é fixada com $u = 0$ no nó `(i=1, k=0)`, e `remove_net_rotation` tira a rotação líquida depois de cada solução. O lado direito dos nós de Dirichlet é a velocidade atual `VV`; depois da solução, esses nós voltam ao valor de contorno (`Veloc_0`, 0 no nó fixo). Mas a remoção da rotação deixa `VV` = $-\omega r$ no nó fixo, e a solução seguinte impõe esse valor ali e depois o troca por 0: uma dobra local proporcional à velocidade natural do nó. Ocorre em cada iteração da rampa e em cada passo.
+
+**Evidência:** o mesmo modelo não linear com o afinamento em x = Lx/2 e em x = 0, girado de meio anel, diferia em 0,5% em `u` já no passo 0, em volta do nó fixo, quando ele caía em material quente. Com viscosidade linear, sem a rampa, ou com o nó fixo girado junto com o modelo, a diferença sumia (até 4e-12). O operador era exato: `K·R` ≈ 1e-16 e `Gᵀ·R` ≈ 1e-12 para a rotação rígida `R`.
+
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: o lado direito do nó fixo é 0. Depois da correção, a diferença do teste acima caiu para 6e-10. **Julia:** repetia (`velocity_bc_values`); corrigido igual, com teste em `test/test_annulus.jl` (resolver de novo a partir da solução não muda nada; antes, mudava 35%).
+
 # Observações a confirmar
 
 - **Nível de base médio:** `sp_evaluate_adjusted_mean_elevation_with_sea_level` (`src/sp.cpp:324`) faz a média só do primeiro quarto dos pontos (`seq_surface_size / 2 / 4`), isto é, da borda esquerda do modelo. Vale confirmar se é intencional. O Julia repete.

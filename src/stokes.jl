@@ -72,7 +72,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         end
         k == 0 && (w |= m.velocity_bc_bottom_normal; u |= m.velocity_bc_bottom_tangential)
         k == m.Nz - 1 && (w |= m.velocity_bc_top_normal; u |= m.velocity_bc_top_tangential)
-        rotation_pinned(m) && i == 1 && k == 0 && (u = true)       # removes the rigid rotation (remove_net_rotation!)
+        pinned_node(m, i, k) && (u = true)                         # removes the rigid rotation (remove_net_rotation!)
         (Float64(!u), Float64(!w))
     end
     velocity_bc_mask = fill_field!(gv(), da_Veloc, mask === nothing ? default : mask, 2)
@@ -181,7 +181,9 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
             if m.periodic_boundary && i == m.Nx - 1
                 F[n, i, k] = 0.0
             elseif C[n, i, k] == 0
-                F[n, i, k] = V[n, i, k]
+                # the pinned node keeps its boundary value, 0, as after the solve (velocity_bc_values): V there is
+                # -omega*r after remove_net_rotation!, and with it the solution had a kink at the node
+                F[n, i, k] = n == 1 && pinned_node(m, i, k) ? 0.0 : V[n, i, k]
             end
         end
     end
@@ -216,6 +218,7 @@ solve the net rotation of the whole ring (angular momentum / moment of inertia, 
 StagYY does at each time step (Tackley, 2008).
 """
 rotation_pinned(m::ModelParameters) = full_annulus(m) && !m.velocity_bc_top_tangential && !m.velocity_bc_bottom_tangential
+pinned_node(m::ModelParameters, i, k) = rotation_pinned(m) && i == 1 && k == 0   # its tangential velocity is 0
 function net_rotation(m::ModelParameters, da, velocity)
     si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da))
     a = [0.0, 0.0]                                                  # integral of r*u dA and of r^2 dA
