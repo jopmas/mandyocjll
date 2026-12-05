@@ -322,8 +322,16 @@ function pressure_to_nodes!(m, da_Veloc, da_Thermal, pressure, local_pressure, p
             for (ii, kk) in ((i, k), (i - 1, k), (i, k - 1), (i - 1, k - 1))
                 0 <= ii < m.Nx - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
             end
+            if m.periodic_boundary && (i == 0 || i == m.Nx - 1)
+                # nodes 0 and Nx-1 are the same point: add the element across the seam. With the period of Nx
+                # nodes of the periodic DMDA, element Nx-2 is the ghost -2 and element 0 is the ghost Nx.
+                ii = i == 0 ? -2 : m.Nx
+                for kk in (k, k - 1)
+                    0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
+                end
+            end
             N[i, k] = s / c
-            k == m.Nz - 1 && (top += N[i, k]; count += 1)
+            k == m.Nz - 1 && !(m.periodic_boundary && i == m.Nx - 1) && (top += N[i, k]; count += 1)
         end
     end
     mean = MPI.Allreduce(top, +, MPI.COMM_WORLD) / MPI.Allreduce(count, +, MPI.COMM_WORLD)

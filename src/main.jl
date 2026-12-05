@@ -103,8 +103,6 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     three = m.dimensions == 3
     OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
     if is_annulus(m)
-        any(k -> lowercase(get(d, k, "false")) in ("true", "on"), ("sp_surface_tracking", "sp_surface_processes")) &&
-            error("geometry = annulus: the surface tracking and the surface processes are not available yet")
         say(@sprintf("annulus: radii %.6g to %.6g km, %.6g degrees%s", inner_radius(m) / 1e3, m.outer_radius / 1e3, rad2deg(angular_span(m)),
             full_annulus(m) ? " (full ring, periodic" * (rotation_pinned(m) ? ", net rotation removed)" : ")") : ""))
     end

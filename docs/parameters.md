@@ -136,6 +136,14 @@ with finite elements on the same logical mesh:
   integrals have the weight `r/outer_radius`. Rigid rotation is free of stress.
 - `angular_span = 360` gives the full ring, made periodic. With free slip at the top and the bottom the rigid rotation is
   a null mode: one node has `u = 0` and the net rotation is removed after each solve (`remove_net_rotation`).
-- Only in 2D. Not available: surface processes (`sp_surface_tracking`, `sp_surface_processes`). The 3D spherical shell
-  needs another mesh (yin-yang or cubed sphere) and is not done.
-- Tests: `test/test_annulus.jl` (manufactured solutions, order 2). Example: `examples/annulus_mantle_convection`.
+- Surface (`sp_surface_tracking`, `sp_surface_processes`): the surface is a radial height `z_s(x)` over the arc at the
+  outer radius, as in a box. Its points move with the velocity of the logical coordinates, `(u outer_radius/r, w)`,
+  as the particles. The melt extraction (`magmatism_extraction`) weights the volume of melt by `r/outer_radius`; the
+  Gaussian of the extrusion is along the arc. In the full ring the surface is periodic: the resampling and
+  `sp_mode = diffusion` wrap around; `sedimentation_rate_limited` and `theunissen_sedimentation` (which start at the
+  margins) and `fastscape` (FastScape needs a fixed base level; with all its boundaries cyclic it does not converge)
+  stop with an error. In a segment everything works as in a box, FastScape included.
+- Only in 2D. The 3D spherical shell needs another mesh (yin-yang or cubed sphere) and is not done.
+- Tests: `test/test_annulus.jl` (manufactured solutions, order 2), `test/test_annulus_surface.jl` (surface advection,
+  periodic diffusion, volume of melt). Example: `examples/annulus_mantle_convection`. Comparisons with the C++ code:
+  `annulus_benchmarks/` of `jopmas/mandyoc_jpm` (branch `spherical_shell`).

@@ -1,0 +1,107 @@
+# mpiexec -n N julia --project=. test/test_annulus_surface.jl   (or: julia --project=. test/mpirun.jl N test_annulus_surface.jl)
+# Surface tracking in the annulus with a prescribed velocity, the periodic surface diffusion of the full ring, and
+# the volume of melt (r/R_outer weight).
+using Mandyocjll, MPI, Printf
+const M = Mandyocjll
+const comm = MPI.COMM_WORLD
+report(ok, s) = MPI.Comm_rank(comm) == 0 && println("RESULT ", ok ? "OK   " : "FAIL ", "np=", MPI.Comm_size(comm), " ", s)
+
+const R, D = 6371e3, 700e3
+
+surface(x, z; mode = "none", kappa = 0.0, fs = nothing, ppe = 2) = M.Surface(x, Float64[], z, ppe, mode != "none", mode, kappa, 0.0, true, 0.0,
+    0.6, 0.0, 0, Tuple{Float64, Int}[], Tuple{Float64, Float64}[], Tuple{Float64, Float64}[], fs)
+
+function velocity_vector(da, f)
+    v = M.LibPETSc.DMCreateGlobalVector(M.P, da)
+    loc = M.LibPETSc.DMCreateLocalVector(M.P, da)
+    M.global_to_local(da, M.fill_field!(v, da, f, 2), loc)
+    return loc
+end
+
+"""
+Rigid rotation u = Omega r plus a radial velocity W(theta) (independent of r): the logical velocity is (Omega R, W).
+`geometry = :cartesian` runs the same logical velocity (U = Omega R) in a box, for the comparison of the sector.
+Returns the surface (x, z) and the exact height at x: h0 at the start of the path plus the integral of W along it.
+The resampling of every step (linear interpolation, as in the C++ code) diffuses the relief a little: with `ppe`
+points per element the error falls as the square of the spacing.
+"""
+function rotated_surface(ring, steps; rk4 = false, geometry = :annulus, ppe = 8)
+    span = ring ? 2pi : pi / 6
+    Lx = span * R; Nx = ring ? 129 : 33
+    m = M.ModelParameters(; Nx, Nz = 8, Lx, domain_depth = D, geometry, outer_radius = R, periodic_boundary = ring,
+        use_runge_kutta_4 = rk4)
+    t = 2.0e14                                   # 6.3 Myr
+    shift = (ring ? 0.4 : 0.2) * Lx              # the ring: across the seam (x = 0 = Lx)
+    omega = shift / (R * t); W0 = 3e3 / t         # 3 km of radial uplift at most
+    W(x) = W0 * (0.5 + 0.5sinpi(4x / Lx))
+    da = M.create_advection_mesh(m, M.create_velocity_mesh(m))
+    u(k) = omega * (geometry == :annulus ? R + M.node_z(m, k) : R)
+    lv = velocity_vector(da, (i, k) -> (u(k), W(M.node_x(m, i))))
+    h0(x) = -10e3 + 2e3cospi(6x / Lx)
+    x = collect(range(0, Lx, length = (Nx - 1) * ppe + 1))
+    sf = surface(copy(x), h0.(x); ppe)
+    dt = t / steps
+    for _ in 1:steps
+        M.advect_surface!(sf, m, da, lv, dt; runge_kutta_4 = rk4 ? (lv, lv) : nothing); M.interpolate_surface!(sf, m)
+    end
+    n = 400
+    exact(xp) = h0(xp - shift) + sum(W(xp - shift * (1 - s)) for s in (0.5:n) ./ n) * t / n
+    return sf.x, sf.z, exact.(sf.x), Lx
+end
+
+"Periodic diffusion of a sine on the full ring: decay of the amplitude against exp(-kappa k^2 t), and the mean."
+function diffusion_error()
+    Lx = 2pi * R; Nx = 257
+    m = M.ModelParameters(; Nx, Nz = 5, Lx, domain_depth = D, geometry = :annulus, outer_radius = R, periodic_boundary = true)
+    x = collect(range(0, Lx, length = (Nx - 1) * 2 + 1))
+    kw = 2pi * 5 / Lx; kappa = 1e-2
+    sf = surface(copy(x), -5e3 .+ 1e3 .* sin.(kw .* x); mode = "diffusion", kappa)
+    mean0 = sum(sf.z[1:end-1]) / (length(x) - 1)
+    t = 1 / (kappa * kw^2)                       # one e-folding time
+    for _ in 1:20; M.surface_processes!(sf, m, t / 20); end
+    amp = 2 * sum((sf.z[1:end-1] .- mean0) .* sin.(kw .* x[1:end-1])) / (length(x) - 1)
+    return abs(amp / 1e3 - exp(-1)) / exp(-1), abs(sum(sf.z[1:end-1]) / (length(x) - 1) - mean0), abs(sf.z[end] - sf.z[1])
+end
+
+"Volume of melt with Phi = 1: the rule of the 2D code (nodes times element area) with the area of each node times r/R."
+function melt_volume_error()
+    errs = map((true, false)) do ring
+        Lx = (ring ? 2pi : pi / 4) * R; Nx, Nz = 65, 15
+        m = M.ModelParameters(; Nx, Nz, Lx, domain_depth = D, geometry = :annulus, outer_radius = R, periodic_boundary = ring)
+        dT = M.create_thermal_mesh(m)
+        Phi = M.fill_field!(M.LibPETSc.DMCreateGlobalVector(M.P, dT), dT, (i, k) -> 1.0)
+        dz = D / (Nz - 1); dx = Lx / (Nx - 1)
+        columns = ring ? Nx - 1 : Nx
+        expected = columns * dx * dz * sum((R - D + k * dz) / R for k in 0:Nz-1)
+        abs(M.melt_volume_annulus(m, dT, Phi) / expected - 1)
+    end
+    return maximum(errs)
+end
+
+function main()
+    M.PETSc.initialize(M.P)
+    for rk4 in (false, true)
+        # sector: the annulus with u = Omega r is the box with U = Omega R, point by point
+        xa, za, _, _ = rotated_surface(false, 40; rk4)
+        xc, zc, _, _ = rotated_surface(false, 40; rk4, geometry = :cartesian)
+        d = max(maximum(abs.(xa .- xc)), maximum(abs.(za .- zc)))
+        report(d < 1e-6, @sprintf("annulus sector, rotation u = Omega r and radial uplift (%s): the same as the box with U = Omega R within %.1e m", rk4 ? "RK4" : "Euler", d))
+        # full ring: across the seam, against the exact solution, with 120 steps (0.43 of an element per step, within
+        # the reach of the ghosts as in a run with Courant 0.5); the error is the diffusion of the resampling of each
+        # step, and falls as the square of the spacing of the points
+        e = map((8, 16)) do ppe
+            x, z, ex, _ = rotated_surface(true, 120; rk4, ppe)
+            maximum(abs.(z .- ex))
+        end
+        # Euler keeps its first-order error in time (W varies along the path), so it falls less
+        report(e[1] < 25 && e[2] < (rk4 ? 0.35 : 0.6) * e[1], @sprintf("annulus full ring, rotation by 0.4 of the ring across the seam and radial uplift (%s, 120 steps): largest error %.1f m (8 points per element), %.1f m (16); relief 4 km, uplift 3 km",
+            rk4 ? "RK4" : "Euler", e...))
+    end
+    r, dmean, seam = diffusion_error()
+    report(r < 2e-3 && dmean < 1e-9 && seam == 0, @sprintf("full ring, periodic surface diffusion: amplitude after one e-folding time off by %.1e, mean changed by %.1e m, seam %.1e m",
+        r, dmean, seam))
+    e = melt_volume_error()
+    report(e < 1e-12, @sprintf("annulus, volume of melt (Phi = 1): relative error %.1e", e))
+    M.PETSc.finalize(M.P)
+end
+main()
