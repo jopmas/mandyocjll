@@ -198,6 +198,9 @@ function stokes_solve!(s::StokesSolver, velocity_next, pressure, velocity, visco
     uzawa!(s, velocity_next, pressure, 16.0, max_iterations)
 end
 
+# -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
+const UZAWA_MONITOR = Ref(false)
+
 "Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc."
 function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L, K, G = LibPETSc, s.velocity_stiffness_matrix, s.pressure_gradient_matrix
@@ -213,6 +216,9 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L.VecPointwiseMult(P, s.zk_vec2, M, s.rk_vec2)
     residual() = scale * Float64(L.VecDot(P, s.rk_vec2, s.rk_vec2))        # denok
     s.uzawa_residual = residual(); s.uzawa_iterations = 0
+    monitor = UZAWA_MONITOR[] && MPI.Comm_rank(MPI.COMM_WORLD) == 0
+    start = MPI.Wtime()
+    monitor && println("  uzawa 0: residual ", s.uzawa_residual, " (tolerance ", s.m.uzawa_residual_tolerance, ")")
     for k in 1:max_iterations-1
         s.uzawa_residual > s.m.uzawa_residual_tolerance || break
         if k == 1
@@ -234,7 +240,9 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
         L.MatMultTranspose(P, G, s.uk_vec, s.rk_vec2)
         L.VecAYPX(P, s.rk_vec2, -alpha, s.rk_vec)
         s.uzawa_iterations = k; s.uzawa_residual = residual()
+        monitor && println("  uzawa ", k, ": residual ", s.uzawa_residual)
     end
+    monitor && (println("  uzawa: ", s.uzawa_iterations, " iterations, ", round(MPI.Wtime() - start; digits = 1), " s"); flush(stdout))
     s.uzawa_residual > s.m.uzawa_residual_tolerance && MPI.Comm_rank(MPI.COMM_WORLD) == 0 &&
         @warn "Uzawa stopped before reaching the tolerance" s.uzawa_residual
     return velocity_next

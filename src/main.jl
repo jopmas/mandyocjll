@@ -78,6 +78,8 @@ end
 
 function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
     restart = nothing)
+    UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
+    petsc_options = filter(!=("-uzawa_monitor"), petsc_options)
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
     restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
