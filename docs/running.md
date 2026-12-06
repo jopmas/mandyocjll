@@ -27,6 +27,7 @@ ln -s ~/opt/mandyocjll/bin/mandyocjll ~/.local/bin/
 | `-strain_seed S1,S2,...` | initial strain of these layers (default: 0.5 for each) |
 | `-h_air H` | thickness of the air layer [m], needed by the depth dependent rheology (`viscosity_dependence = depth`) |
 | `-restart C` | continue from the checkpoint `C`: a `checkpoint_<step>` folder (in the output folder, or a path), or `last`, the latest one in the output folder |
+| `-uzawa_monitor` | prints the residual of each Uzawa iteration (rank 0), and the iterations and time of each Uzawa call |
 | `-Px N`, `-Py N`, `-Pz N` | number of ranks in x, y (3D) and z (default: chosen by PETSc) |
 | `-h`, `--help` | help |
 
