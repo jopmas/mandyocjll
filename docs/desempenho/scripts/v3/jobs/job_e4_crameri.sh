@@ -14,6 +14,8 @@
 source ./common.sh
 cd $ROOT
 NP=40
+BIND="--bind-to none"      # 40 Slurm CPUs are 20 physical cores on a shared node: no binding
+rm -rf crameri
 prepare crameri/cpp $IN/crameri cpp zarr_output=True particles_perturb_factor=0.0
 run crameri crameri/cpp $NP $CPP
 prepare crameri/jll $IN/crameri jll zarr_output=True particles_perturb_factor=0.0

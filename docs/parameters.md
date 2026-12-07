@@ -58,6 +58,10 @@ element size (a warning is printed above 1e-10 times the square of the smallest 
 `nondimensionalization = True` uses veloc0·h0 in 2D and veloc0·h0² in 3D.
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
 
+`dt_legacy` is new (benchmark_annulus branch): `True` reproduces the time step of the C++ code, which divides by the element size along
+the component of the other velocity extreme (bug 36 of `docs/bugs_mandyoc_cpp`). Uniform meshes only; for comparisons with Mandyoc
+when the CFL condition limits the step.
+
 ## Refined mesh
 
 `mesh_from_ascii = True` (new) reads the nodes of a mesh refined in x, z (and y in 3D) from `x_nodes.txt`,

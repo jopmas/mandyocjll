@@ -12,14 +12,16 @@
 # (FSSA, initial strain and particle positions), and the memory of the processes (Rss, Pss, anonymous) every 30 s.
 source ./common.sh
 cd $ROOT
+# TAG=seed (sbatch --export=ALL,TAG=seed): the same with the weak seed (input rft_1km_seed, folder seed/, label seed_)
+S=${TAG:+_$TAG}; P=${TAG:+$TAG/}; Q=${TAG:+${TAG}_}
 BASE="random_initial_strain=0.3 $SAME"
 for code in cpp jll; do
-    d=completa/$code
+    d=${P}completa/$code
     exe=$CPP; name=mandyoc
     [ $code = jll ] && { exe=$JLL; name=julia; }
-    prepare $d $IN/rft_1km $code $BASE
+    prepare $d $IN/rft_1km$S $code $BASE
     bash $V3/sample_memory.sh $name $ROOT/$d/memory.csv $ROOT/$d/FD.out &
     sampler=$!
-    run completa $d 48 $exe
+    run ${Q}completa $d 48 $exe
     sleep 5; kill $sampler
 done

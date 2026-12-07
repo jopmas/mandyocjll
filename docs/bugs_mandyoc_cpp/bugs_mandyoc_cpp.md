@@ -511,6 +511,16 @@ No anel completo com deslizamento livre no topo e na base, a rotação rígida �
 
 **Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: o lado direito do nó fixo é 0. Depois da correção, a diferença do teste acima caiu para 6e-10. **Julia:** repetia (`velocity_bc_values`); corrigido igual, com teste em `test/test_annulus.jl` (resolver de novo a partir da solução não muda nada; antes, mudava 35%).
 
+# 36. O passo de tempo usa o tamanho do elemento da componente errada
+
+**Onde:** `src/main.cpp`, `Calc_dt_calor`.
+
+O passo de tempo é 10% do tempo para cruzar um elemento: `0.1*dh/max|v|`, com `dh` o tamanho do elemento na direção da componente da maior velocidade. Mas `VecMax(Veloc_fut, &ind_v_min, &max_v)` e `VecMin(Veloc_fut, &ind_v_max, &min_v)` trocam os índices: quando o maior $|v|$ é o máximo, `ind_v_mod` recebe o índice do mínimo, e vice-versa. A velocidade está certa, mas `dh` é o da componente do outro extremo. Com elementos quadrados não muda nada; com `dx` ≠ `dz`, o passo fica maior ou menor pela razão entre eles. Só aparece quando o CFL limita o passo, antes de `dt_max`.
+
+**Evidência:** van Keken et al. (1997), caso 1a (81 × 81, `dx` = 1,14 km e `dz` = 1,25 km): o maior $|v|$ é o mínimo de `vx`, e o C++ usa `dz`, com passo de 94,4 mil anos contra 86,3 mil no Julia (razão 1,094 = `dz/dx`). A velocidade dos dois difere 2e-2 no passo 3. Com `dt_legacy = True` no Julia, a diferença cai para 1e-13, também em 3D (81 × 2 × 81).
+
+**Sugestão** (não executada): trocar os dois índices (`VecMax(Veloc_fut,&ind_v_max,&max_v)` e `VecMin(Veloc_fut,&ind_v_min,&min_v)`). **Julia:** usa a regra pretendida; `dt_legacy = True` (só malha uniforme) reproduz a do C++, para comparar rodadas limitadas pelo CFL.
+
 # Observações a confirmar
 
 - **Nível de base médio:** `sp_evaluate_adjusted_mean_elevation_with_sea_level` (`src/sp.cpp:324`) faz a média só do primeiro quarto dos pontos (`seq_surface_size / 2 / 4`), isto é, da borda esquerda do modelo. Vale confirmar se é intencional. O Julia repete.

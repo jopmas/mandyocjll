@@ -16,6 +16,10 @@ JLL=$HOME/opt/mandyocjll_bench/bin/mandyocjll
 CPP=$HOME/opt/mandyoc_bench/bin/mandyoc
 CPP_O0=$HOME/opt/mandyoc_bench/bin/mandyoc_O0
 CPP_OLD=$HOME/opt/mandyoc/bin/mandyoc          # ggciag/mandyoc main 956af67: old FSSA weight, no optimization
+# second part (7/12/2026): the annulus. C++: mandyoc_jpm spherical_shell + FSSA fix (benchmark_annulus e889c52), with
+# ASCII outputs only. Julia: benchmark_dez2026 + spherical_shell + dt_legacy (benchmark_annulus 88905d4)
+CPPA=$HOME/opt/mandyoc_annulus_bench/bin/mandyoc
+JLLA=$HOME/opt/mandyocjll_annulus/bin/mandyocjll
 V3=/scratch/jpmacedo/mandyocjll_tests/v3
 OLD=/scratch/jpmacedo/mandyocjll_tests
 IN=$V3/inputs
@@ -35,39 +39,48 @@ setp() {
 }
 
 # prepare <folder> <source folder> <code: cpp|jll> [key=value ...]: copies the input files and sets the keys.
-# The keys only the Julia knows (random_strain_legacy, fssa_legacy) are written only for the Julia.
+# The keys only the Julia knows (random_strain_legacy, fssa_legacy, dt_legacy) are written only for the Julia; the
+# code cppa (C++ with the annulus) has no zarr_output either.
 prepare() {
     local dir=$1 src=$2 code=$3; shift 3
     mkdir -p "$ROOT/$dir"
     for f in "$src"/*.txt; do
         case $(basename "$f") in
-            param.txt|interfaces.txt|input_*_0.txt|sedimentation_rate.txt|sediment_layers.txt|base_level.txt) cp "$f" "$ROOT/$dir"/ ;;
+            param.txt|interfaces.txt|input_*_0.txt|sedimentation_rate.txt|sediment_layers.txt|base_level.txt|?_nodes.txt|vel*_bc.txt) cp "$f" "$ROOT/$dir"/ ;;
         esac
     done
     local p="$ROOT/$dir/param.txt" kv
     for kv in "$@"; do
         case ${kv%%=*} in
-            random_strain_legacy|fssa_legacy) [ "$code" = jll ] && setp "$p" "${kv%%=*}" "${kv#*=}" ;;
+            random_strain_legacy|fssa_legacy|dt_legacy) [ "$code" = jll ] && setp "$p" "${kv%%=*}" "${kv#*=}" ;;
             *) setp "$p" "${kv%%=*}" "${kv#*=}" ;;
         esac
     done
+    [ "$code" = cppa ] && sed -i "/^zarr_output/d" "$p"
+    return 0
 }
 
 # out_times <folder>: times (s, since the epoch) at which each output was written: the chunk files of the
 # temperature store, one per output (k.0.0 in 2D, k.0.0.0 in 3D), in the order of k
 out_times() {
-    find "$1/temperature.zarr/temperature" -maxdepth 1 -type f -name '[0-9]*' -printf '%f %T@\n' 2>/dev/null |
-        sort -t. -k1,1n | awk '{printf "%s%s", (NR > 1 ? ";" : ""), $2}'
+    if [ -d "$1/temperature.zarr" ]; then
+        find "$1/temperature.zarr/temperature" -maxdepth 1 -type f -name '[0-9]*' -printf '%f %T@\n' 2>/dev/null |
+            sort -t. -k1,1n | awk '{printf "%s%s", (NR > 1 ? ";" : ""), $2}'
+    else                                # ASCII outputs (the C++ with the annulus): temperature_<step>.txt
+        find "$1" -maxdepth 1 -type f -name 'temperature_[0-9]*.txt' -printf '%f %T@\n' 2>/dev/null |
+            sed 's/^temperature_//; s/\.txt / /' | sort -k1,1n | awk '{printf "%s%s", (NR > 1 ? ";" : ""), $2}'
+    fi
 }
 
-# run <label> <folder> <ranks> <executable> [options]: runs in the folder (cores bound, one rank per core) and
+# run <label> <folder> <ranks> <executable> [options]: runs in the folder (one rank per physical core, bound; BIND
+# replaces the binding options, e.g. BIND="--bind-to none" on a shared node) and
 # appends to timing.csv: label, folder, code, ranks, rc, start, end, seconds, output times
 run() {
     local label=$1 dir=$2 np=$3 exe=$4; shift 4
     cd "$ROOT/$dir" || return
     local t0 t1 rc
     t0=$(date +%s.%N)
-    mpirun -n "$np" --bind-to core --map-by core "$exe" "$@" > FD.out 2>&1
+    mpirun -n "$np" ${BIND:---bind-to core --map-by core} "$exe" "$@" > FD.out 2>&1
     rc=$?
     t1=$(date +%s.%N)
     [ -f "$ROOT/timing.csv" ] || echo "label,folder,code,ranks,rc,start,end,seconds,outputs" > "$ROOT/timing.csv"

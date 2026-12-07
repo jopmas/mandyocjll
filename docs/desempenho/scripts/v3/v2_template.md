@@ -45,6 +45,14 @@ Tabela: Os cenários. "v1" são as rodadas da versão 1, "v3" as desta versão. 
 | 13 | FastScape 3D e 2D (v1) | III | 3D malha S; 2D 2 km | 30 Myr | FastScape, sedimentação | Julia | – |
 | 14 | `rft3d_D_test50`, passo 0 (v1) | IV | 3D, 201 × 31 × 61 | 1 h | reologia 19, GAMG | C++, Julia | sim (passo 0, sem FSSA) |
 | 15 | `rft_sed_melt`, primeira rodada e FSSA (v1) | histórico | 2D, 1 km | 20 Myr | L3 | C++, Julia | não |
+| 16 | `rft_sed_melt` com *weak seed*: escada, escalabilidade e completo (v3) | I | idem 1 a 3 | idem 1 a 3 | L1 a L3, com *weak seed* | C++, Julia | sim |
+| 17 | Crameri caso 2, desempenho (v3) | I | 2D, 281 × 169 | 200 passos e 21 Myr | viscoso, superfície livre | C++, Julia | sim |
+| 18 | Crameri caso 2 no anel (v3) | I e II | anel, setor de 25,2°, 281 × 169 | 21 Myr | idem, gravidade radial | C++, Julia | sim |
+| 19 | van Keken et al. (1997), caso 1a (v3) | I e II | 2D 81 × 81; 3D 81 × 2 × 81 e 41 × 41 × 41 | 4000 e 1000 passos | Rayleigh-Taylor isoviscoso | C++, Julia | sim (com `dt_legacy`) |
+| 20 | Crameri caso 2, malhas fina e refinada (v3) | III | 2D, 1121 × 341 e 541 × 241 | 21 Myr | viscoso, superfície livre | Julia | – |
+| 21 | Malha refinada e FastScape 2D com *weak seed* (v3) | III | idem 12 e 13 (2D) | 30 Myr | idem, com *weak seed* | Julia | – |
+
+Os rifts 2D (cenários 1 a 3, 12, 13 e 15) rodaram **sem *weak seed***. O rift nasce no centro porque a crosta engrossa suavemente para o centro do modelo (o Moho desce de 72,5 para 77,5 km em x = 600 km) e por causa do strain inicial aleatório. Nos rifts do tapIOca, o costume é uma *weak seed*: um bloco de 6 × 6 km no centro, logo acima do Moho, com a reologia da crosta inferior, C = 0,1 e `weakening_seed` = 1 (as partículas começam com strain 1). Os cenários 16 e 21 repetem os rifts com essa *weak seed* (`scripts/v3/add_weak_seed.py`), e a seção "Com e sem *weak seed*" compara as duas versões. O `model2` 3D (cenários 4, 5, 7 e 11) tem a sua *seed* (camada 2 com C = 0,1 e strain 1, pelas opções `-seed 0,2 -strain_seed 0.0,1.0`).
 
 # O que mudou em relação à versão 1
 
@@ -114,6 +122,12 @@ Tabela: Jobs da campanha v3 no Hypatia. {#tab:jobs}
 | 342286 `v3-completa` | `rft_sed_melt` completo (20 Myr), C++ e depois Julia, com a memória | exclusivo |
 | 342287 `v3-3d` | solvers 3D (S, M, L), RK4 3D, unidades 2D e 3D | exclusivo |
 | 342288 `v3-crameri` | Crameri caso 2: C++ corrigido, C++ antigo, Julia nominal e Julia `fssa_legacy` | compartilhado (40 processos) |
+| 342290 `v3-escada-L12`, 342291 `v3-crameri` | os níveis L1 e L2 da escada e o Crameri, de novo (os primeiros falharam na configuração) | exclusivo; compartilhado |
+| 342292 `v3s-valid` | validação da *weak seed*: C++ × Julia, 20 passos, 2 km | compartilhado (24 processos) |
+| 342296 `v3s-escada`, 342297 `v3s-completa` | escada, escalabilidade e `rft_sed_melt` completo com a *weak seed* | exclusivo |
+| 342293 a 342295 `v3s-ref`, `v3s-fine`, `v3s-fs2d` | malha refinada e FastScape 2D com a *weak seed*, só Julia | compartilhado (40 processos) |
+| 342298 `v3b-codigos` | Crameri (200 passos × 3, escalabilidade, 21 Myr), Crameri no anel, van Keken 2D e 3D, nos dois códigos | exclusivo |
+| 342299 `v3b-malhas` | Crameri nas malhas de 10 × 5 km, refinada e de 2,5 km, só Julia | exclusivo |
 
 # Parte I: desempenho com a mesma física
 
@@ -169,6 +183,19 @@ A análise da versão 1 continua valendo, porque a memória não depende do FSSA
 
 **Pendente** (job 342287). As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, `-O2`) e com o Julia sem FSSA em 3D. Na versão 1, o C++ dava outra solução no rift 2D com e sem adimensionalização (diferença de 0,88 na velocidade), por causa do peso do FSSA (bug 7) e da mistura de unidades no passo de tempo (bug 27). Com o FSSA corrigido, sobra só o bug 27: o teste mostra quanto ele pesa sozinho. O `data/unidades.json` da versão 1 mostra também que Julia e C++ em SI diferiam 6% na velocidade do rift 2D; com o protocolo, essa diferença deve cair para o nível dos solvers.
 
+## Com e sem *weak seed*
+
+**Pendente** (jobs 342292, 342296 e 342297). A validação curta (2 km, 20 passos) confere que os dois códigos leem a *weak seed* da mesma forma. A escada e a escalabilidade com a *seed* mostram se ela muda o custo por passo; o `rft_sed_melt` completo, com e sem *seed*, compara onde e quando o rift localiza, o número de soluções de Stokes por passo, o tempo total, a litologia e a superfície aos 20 Myr.
+
+## Crameri e van Keken: desempenho em problemas com solução de referência
+
+**Pendente** (job 342298). O rift tem física demais para isolar o custo do Stokes e das partículas. Dois benchmarks clássicos, com solução de referência, completam a comparação:
+
+- **Crameri et al. (2012), caso 2**, o mesmo da Parte II: 3 repetições de 200 passos (24 processos), escalabilidade forte de 6 a 96 processos (100 passos) e a rodada inteira de 21 Myr nos dois códigos, no mesmo nó.
+- **van Keken et al. (1997), caso 1a** (instabilidade de Rayleigh-Taylor isoviscosa, sem superfície livre e, por isso, sem FSSA): em 2D (81 × 81), em 3D com um elemento em y (81 × 2 × 81, que deve repetir o 2D) e em 3D com a perturbação em x e em y (41 × 41 × 41, 1000 passos). Como não tem superfície livre, é o caso que permite comparar os dois códigos em 3D sem o bug 29.
+
+Os testes locais acharam um bug novo no C++ (bug 36 do relatório de bugs): `Calc_dt_calor` troca os índices de `VecMax` e `VecMin` e divide pelo tamanho do elemento da componente errada. Quando o CFL limita o passo (o van Keken, mas não o Crameri, que fica em `dt_max` = 10 mil anos), o passo do C++ fica `dz/dx` = 1,094 vez o do Julia, e as soluções se separam (2e-2 na velocidade em 3 passos). O Julia ganhou a opção `dt_legacy = True`, que reproduz a regra do C++. Com ela, as soluções coincidem a $10^{-13}$ em 2D e no 3D quase 2D. No 3D completo, a diferença de $10^{-4}$ vem dos sorteios da adição e da remoção de partículas, a única diferença que sobra no protocolo.
+
 # Parte II: validação das soluções
 
 ## Crameri et al. (2012), caso 2
@@ -176,6 +203,10 @@ A análise da versão 1 continua valendo, porque a memória não depende do FSSA
 {{V1:249:276:0}}
 
 **Pendente** (job 342288). O caso rodou de novo no Hypatia, nos dois códigos e com os dois pesos do FSSA: o C++ corrigido e o Julia nominal (o mesmo termo), o C++ antigo (ggciag `main`) e o Julia com `fssa_legacy` (o peso antigo). Responde às duas ressalvas da versão 1: falta da comparação com o FSSA antigo e com o Julia. As partículas estão sem perturbação (`particles_perturb_factor = 0`) nas quatro rodadas.
+
+## Crameri et al. (2012), caso 2, no anel
+
+**Pendente** (job 342298). O mesmo caso num setor de anel: raio externo de 6371 km, 850 km de espessura e o mesmo arco de 2800 km no topo (25,2°), gravidade radial e a pluma como um círculo de 50 km de raio em coordenadas físicas (`scripts/v3/make_bench_cases.py`). Os dois códigos têm o anel: o C++ no branch `benchmark_annulus` do `mandyoc_jpm` (o `spherical_shell` com a correção do FSSA; a largura do elemento no termo é a do arco da linha de elementos) e o Julia no branch `benchmark_annulus` do mandyocjll (`benchmark_dez2026` com o anel e o `dt_legacy`). Num teste local de 3 passos (8 processos), as velocidades diferem $10^{-6}$ desde o passo 0, sem crescer: é a precisão das saídas ASCII do C++, que não tem as saídas zarr nesse branch. A curvatura deve mudar pouco o soerguimento (a pluma sobe para um topo menor que a base); a comparação com a caixa e com as referências mostra quanto.
 
 ## O anel
 
@@ -190,6 +221,10 @@ Os testes desta parte rodaram só no mandyocjll (versão 1). Eles mostram que os
 ## Validação longa em 3D
 
 {{V1:161:169:1}}
+
+## Crameri em malha refinada
+
+**Pendente** (job 342299). O caso 2 de Crameri em três malhas, só no Julia: a do exemplo (281 × 169, 10 × 5,06 km), uma refinada para 2,5 km onde a pluma sobe e a superfície se levanta (x de 1000 a 1800 km e os 350 km de cima; 10 km em x e 5 km em z fora disso; 541 × 241 nós) e uma uniforme de 2,5 km (1121 × 341). A malha refinada deve chegar perto da fina com um quarto dos nós. Com os elementos menores, o CFL limita o passo a cerca de 5,5 mil anos, metade do `dt_max` do caso: as rodadas refinada e fina têm quase o dobro dos passos.
 
 ## Malha refinada
 
@@ -220,6 +255,7 @@ Os números desta seção são os da versão 1. Eles **não** medem o desempenho
 # O que falta
 
 - **Os resultados da campanha v3** (Tabela @tab:jobs), que substituem as seções marcadas como pendentes.
+- **O bug 36 nos outros testes.** Nos rifts 2D os elementos são quadrados (1 × 1 e 2 × 2 km), e o bug não muda nada. No `model2` 3D (8 × 7,5 × 7,5 km), ele muda o passo quando o CFL o limita antes de `dt_max`: conferir nos `FD.out` dos testes 3D se isso aconteceu.
 - **Os tempos do anel com o C++ em `-O2`**, no Mac mini, com o mesmo método da versão 1 (medianas de 3 rodadas alternadas).
 - **O FSSA do C++ em 3D** (bug 29). Hoje a comparação 3D é feita sem FSSA nos dois códigos. Com o termo corrigido também em 3D no C++, seria possível comparar os dois códigos com o FSSA em 3D.
 - **A adição e a remoção de partículas.** É a única fonte de diferença que sobra entre os códigos com o protocolo. Uma regra de sorteio comum, que não dependa do processo, deixaria as soluções iguais por mais tempo.

@@ -6,8 +6,10 @@
 Writes data/v3/*.json and figures/v3/*.png next to the document and prints the tables in Markdown.
 
 Times: each run writes the time of each output (the chunk file of the temperature store); with outputs at the steps
-0, N/2 and N, the time of step 0 is the first output minus the start, and the time per step is the time between the
-first and the last outputs divided by N (it includes one write of the outputs in both codes). Stokes solves: the
+0, N/2 and N, the time of step 0 is the first output minus the start, and the time per step is the time between two
+outputs divided by the steps between them (it includes one write of the outputs in both codes). The comparison uses
+the first half (steps 1 to N/2): the two codes make the same Stokes solves there, while the random draws of the
+addition and removal of particles have not yet separated them; the time per Stokes solve of the whole run is given too. Stokes solves: the
 "Xi =" lines of the C++ log between "step = k" lines, and the "k nonlinear iterations" of the Julia log, from step 1
 on (the two count the solves of step 0 differently: the C++ also prints those of the viscosity ramp).
 """
@@ -69,6 +71,8 @@ def read_timing(root):
         for r in csv.DictReader(open(tfile)):
             folder = root / r["folder"]
             outs = [float(x) for x in r["outputs"].split(";") if x]
+            if not (folder / "param.txt").exists():
+                continue
             n = int(float(param(folder, "step_max")))
             code = code_of(r["code"])
             s = solves_per_step(folder, code) if (folder / "FD.out").exists() else {}
@@ -76,7 +80,10 @@ def read_timing(root):
                              seconds=float(r["seconds"]), steps=n,
                              step0=outs[0] - float(r["start"]) if outs else float("nan"),
                              per_step=(outs[-1] - outs[0]) / n if len(outs) > 1 else float("nan"),
-                             solves=sum(s.values()), solves_max=max(s.values()) if s else 0))
+                             solves=sum(s.values()), solves_max=max(s.values()) if s else 0,
+                             # first half (outputs 0 and N/2): the two codes still make the same Stokes solves
+                             per_step_h1=(outs[1] - outs[0]) / (n // 2) if len(outs) > 2 else float("nan"),
+                             solves_h1=sum(v for k, v in s.items() if k <= n // 2)))
     return rows
 
 
@@ -98,10 +105,12 @@ def f(x, d=1):
 
 
 rows = read_timing(RUNS)
+rows = list({r["folder"]: r for r in rows}.values())          # a case run again: its last run
 json.dump(rows, open(DATA / "timing.json", "w"), indent=1)
 failed = [r for r in rows if r["rc"] != 0]
 if failed:
     print("FAILED:", [(r["folder"], r["rc"]) for r in failed], "\n")
+rows = [r for r in rows if r["rc"] == 0]
 
 # ---- E1: physics ladder ----------------------------------------------------------------------------------------
 lad = [r for r in rows if r["label"].startswith("escada")]
@@ -115,26 +124,29 @@ if lad:
         if not c or not j:
             continue
         summary[f"{res}_{lvl}"] = {k: {"step0": med(v, "step0"), "per_step": med(v, "per_step"), "solves": med(v, "solves"),
+                                       "per_step_h1": med(v, "per_step_h1"), "solves_h1": med(v, "solves_h1"),
                                        "per_solve": med(v, "per_step") * v[0]["steps"] / med(v, "solves"),
-                                       "spread": (max(r["per_step"] for r in v) - min(r["per_step"] for r in v)) / med(v, "per_step"),
+                                       "spread_h1": (max(r["per_step_h1"] for r in v) - min(r["per_step_h1"] for r in v)) / med(v, "per_step_h1"),
                                        "n": len(v)} for k, v in (("cpp", c), ("jll", j), ("cpp_O0", o)) if v}
         s = summary[f"{res}_{lvl}"]
-        lines.append([f"{res.replace('km', ' km')}, {lvl}", f(s["cpp"]["step0"], 0), f(s["jll"]["step0"], 0),
-                      f(s["cpp"]["per_step"], 2), f(s["jll"]["per_step"], 2), f(s["jll"]["per_step"] / s["cpp"]["per_step"], 2),
-                      f"{s['cpp']['solves']:.0f} / {s['jll']['solves']:.0f}",
-                      f(s["cpp_O0"]["per_step"], 2) if "cpp_O0" in s else "–"])
+        cc, jj = s["cpp"], s["jll"]
+        lines.append([f"{res.replace('km', ' km')}, {lvl}", f"{f(cc['step0'], 0)} / {f(jj['step0'], 0)}",
+                      f"{cc['solves_h1']:.0f} / {jj['solves_h1']:.0f}", f(cc["per_step_h1"], 2), f(jj["per_step_h1"], 2),
+                      f(jj["per_step_h1"] / cc["per_step_h1"], 2), f(jj["per_solve"] / cc["per_solve"], 2),
+                      f(s["cpp_O0"]["per_step_h1"] / cc["per_step_h1"], 2) if "cpp_O0" in s else "–"])
     json.dump(summary, open(DATA / "escada.json", "w"), indent=1)
     print("Tabela: escada (medianas de 3 repetições)")
-    table(["Caso", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Por passo, C++ (s)", "Por passo, Julia (s)", "Julia / C++",
-           "Soluções de Stokes C++ / Julia", "Por passo, C++ -O0 (s)"], lines)
+    table(["Caso", "Passo 0, C++ / Julia (s)", "Soluções de Stokes, 1ª metade, C++ / Julia", "Por passo, C++ (s)",
+           "Por passo, Julia (s)", "Julia / C++, por passo", "Julia / C++, por solução (rodada inteira)",
+           "C++ -O0 / -O2"], lines)
     fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.8), sharey=False)
     for ax, res in zip(axes, ("2km", "1km")):
         x = np.arange(3)
         for k, (code, color, lab) in enumerate((("cpp", CPP, "C++ (-O2)"), ("jll", JL, "Julia"), ("cpp_O0", CPP0, "C++ (-O0)"))):
-            y = [summary.get(f"{res}_{l}", {}).get(code, {}).get("per_step", np.nan) for l in ("L1", "L2", "L3")]
+            y = [summary.get(f"{res}_{l}", {}).get(code, {}).get("per_step_h1", np.nan) for l in ("L1", "L2", "L3")]
             ax.bar(x + (k - 1) * 0.27, y, 0.27, color=color, label=lab)
             for i, l in enumerate(("L1", "L2", "L3")):
-                pts = [r["per_step"] for r in lad if f"/{res}/{l}/" in r["folder"] and r["code"] == code]
+                pts = [r["per_step_h1"] for r in lad if f"/{res}/{l}/" in r["folder"] and r["code"] == code]
                 ax.plot([x[i] + (k - 1) * 0.27] * len(pts), pts, "o", ms=2.5, color=INK)
         ax.set_xticks(x, ["L1\nviscoplástico", "L2\n+ magmatismo", "L3\n+ sedimentação"])
         ax.set_title(f"malha de {res.replace('km', ' km')}", loc="left"); ax.set_ylabel("tempo por passo (s)")
@@ -147,17 +159,17 @@ if sca:
     out, lines = {}, []
     for code in ("cpp", "jll"):
         rs = sorted((r for r in sca if r["code"] == code), key=lambda r: r["ranks"])
-        out[code] = [{"ranks": r["ranks"], "step0": r["step0"], "per_step": r["per_step"], "solves": r["solves"]} for r in rs]
+        out[code] = [{"ranks": r["ranks"], "step0": r["step0"], "per_step": r["per_step_h1"], "solves": r["solves_h1"]} for r in rs]
     json.dump(out, open(DATA / "escala.json", "w"), indent=1)
     ranks = [r["ranks"] for r in out["cpp"]]
     for i, n in enumerate(ranks):
         c, j = out["cpp"][i], out["jll"][i]
-        lines.append([str(n), f(c["step0"], 0), f(j["step0"], 0), f(c["per_step"], 2), f(j["per_step"], 2),
+        lines.append([str(n), f(c["step0"], 0), f(j["step0"], 0), f"{c['solves']} / {j['solves']}", f(c["per_step"], 2), f(j["per_step"], 2),
                       f(j["per_step"] / c["per_step"], 2),
                       f(out["cpp"][0]["per_step"] * ranks[0] / (c["per_step"] * n) * 100, 0) + "%",
                       f(out["jll"][0]["per_step"] * ranks[0] / (j["per_step"] * n) * 100, 0) + "%"])
     print("Tabela: escalabilidade forte (L3, 1 km)")
-    table(["Processos", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Por passo, C++ (s)", "Por passo, Julia (s)",
+    table(["Processos", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Soluções, passos 1 a 15, C++ / Julia", "Por passo, C++ (s)", "Por passo, Julia (s)",
            "Julia / C++", "Eficiência C++", "Eficiência Julia"], lines)
     fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 2.8))
     for code, color, lab in (("cpp", CPP, "C++ (-O2)"), ("jll", JL, "Julia")):
