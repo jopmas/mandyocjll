@@ -6,7 +6,8 @@ C = 0.1 and weakening_seed = 1.0 (the particles in it start with strain 1).
 
 The seed is a new layer right above the interface --moho (the top of the lithospheric mantle): a new interface,
 equal to the Moho except within |x - x0| <= width/2, where it is height above it (and never above the next
-interface). The layers above it move up by one: their property columns, magmatic_layer in param.txt and the
+interface). The layers above it move up by one: their property columns, magmatic_layer in param.txt (and n_interfaces grows
+by one) and the
 layers of sediment_layers.txt. The x of the interfaces are the nodes of the mesh: x_nodes.txt if the mesh is
 refined, else nx nodes from 0 to lx.
 """
@@ -72,6 +73,9 @@ def main():
     out += [" ".join(f"{v:.1f}" for v in r) for r in z]
     (dst / "interfaces.txt").write_text("\n".join(out) + "\n")
 
+    ni = param(pf, "n_interfaces")              # the C++ reads the number of interfaces from param.txt
+    if ni is not None:
+        set_param(pf, "n_interfaces", int(ni) + 1)
     ml = param(pf, "magmatic_layer")
     if ml is not None and int(ml) > m:
         set_param(pf, "magmatic_layer", int(ml) + 1)
