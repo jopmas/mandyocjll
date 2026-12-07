@@ -1,0 +1,242 @@
+"""Tables and figures of the v3 campaign (C++ x Julia with the same physics) of desempenho_cpp_julia_v2.md.
+
+    python analyze_v3.py RUNS          # RUNS: a copy of /scratch/jpmacedo/mandyocjll_tests/v3 (timing.csv, FD.out,
+                                       # param.txt and the zarr stores of the cases)
+
+Writes data/v3/*.json and figures/v3/*.png next to the document and prints the tables in Markdown.
+
+Times: each run writes the time of each output (the chunk file of the temperature store); with outputs at the steps
+0, N/2 and N, the time of step 0 is the first output minus the start, and the time per step is the time between the
+first and the last outputs divided by N (it includes one write of the outputs in both codes). Stokes solves: the
+"Xi =" lines of the C++ log between "step = k" lines, and the "k nonlinear iterations" of the Julia log, from step 1
+on (the two count the solves of step 0 differently: the C++ also prints those of the viscosity ramp).
+"""
+import csv
+import json
+import re
+import statistics as st
+import sys
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+HERE = Path(__file__).resolve().parents[2]
+RUNS = Path(sys.argv[1])
+DATA, FIG = HERE / "data/v3", HERE / "figures/v3"
+DATA.mkdir(parents=True, exist_ok=True); FIG.mkdir(parents=True, exist_ok=True)
+JL, CPP, CPP0, INK, GRID = "#2a78d6", "#eb6834", "#b8b6ae", "#52514e", "#e4e3de"
+plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8.5, "axes.edgecolor": GRID, "axes.labelcolor": INK,
+                     "xtick.color": INK, "ytick.color": INK, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
+                     "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False, "savefig.dpi": 200,
+                     "savefig.bbox": "tight", "lines.linewidth": 1.8, "figure.constrained_layout.use": True})
+sys.path.insert(0, str(Path(__file__).parent))
+
+
+def code_of(exe):
+    return {"mandyoc": "cpp", "mandyoc_O0": "cpp_O0", "mandyocjll": "jll"}.get(exe, exe)
+
+
+def param(folder, key):
+    m = re.search(rf"^{key}\s*=\s*([^\s#]+)", (folder / "param.txt").read_text(), re.M)
+    return m.group(1) if m else None
+
+
+def solves_per_step(folder, code):
+    """Stokes solves of each step >= 1 (dict step -> solves)."""
+    log = (folder / "FD.out").read_text(errors="replace")
+    out = {}
+    if code.startswith("cpp"):
+        step = 0
+        for line in log.splitlines():
+            m = re.match(r"step = (\d+),", line)
+            if m:
+                step = int(m.group(1))
+            elif "Xi =" in line and step > 0:
+                out[step] = out.get(step, 0) + 1
+    else:
+        for m in re.finditer(r"^step (\d+): .*?(\d+) nonlinear iterations", log, re.M):
+            if int(m.group(1)) > 0:
+                out[int(m.group(1))] = int(m.group(2))
+    return out
+
+
+def read_timing(root):
+    rows = []
+    for tfile in sorted(root.glob("timing.csv")):
+        for r in csv.DictReader(open(tfile)):
+            folder = root / r["folder"]
+            outs = [float(x) for x in r["outputs"].split(";") if x]
+            n = int(float(param(folder, "step_max")))
+            code = code_of(r["code"])
+            s = solves_per_step(folder, code) if (folder / "FD.out").exists() else {}
+            rows.append(dict(label=r["label"], folder=r["folder"], code=code, ranks=int(r["ranks"]), rc=int(r["rc"]),
+                             seconds=float(r["seconds"]), steps=n,
+                             step0=outs[0] - float(r["start"]) if outs else float("nan"),
+                             per_step=(outs[-1] - outs[0]) / n if len(outs) > 1 else float("nan"),
+                             solves=sum(s.values()), solves_max=max(s.values()) if s else 0))
+    return rows
+
+
+def med(rows, key):
+    v = [r[key] for r in rows if np.isfinite(r[key])]
+    return st.median(v) if v else float("nan")
+
+
+def table(header, lines):
+    print("| " + " | ".join(header) + " |")
+    print("|" + "|".join("---" if i == 0 else "---:" for i in range(len(header))) + "|")
+    for l in lines:
+        print("| " + " | ".join(l) + " |")
+    print()
+
+
+def f(x, d=1):
+    return "–" if not np.isfinite(x) else f"{x:,.{d}f}".replace(",", " ").replace(".", ",")
+
+
+rows = read_timing(RUNS)
+json.dump(rows, open(DATA / "timing.json", "w"), indent=1)
+failed = [r for r in rows if r["rc"] != 0]
+if failed:
+    print("FAILED:", [(r["folder"], r["rc"]) for r in failed], "\n")
+
+# ---- E1: physics ladder ----------------------------------------------------------------------------------------
+lad = [r for r in rows if r["label"].startswith("escada")]
+if lad:
+    res_levels = [(res, lvl) for res in ("2km", "1km") for lvl in ("L1", "L2", "L3")]
+    lines, summary = [], {}
+    for res, lvl in res_levels:
+        c = [r for r in lad if f"/{res}/{lvl}/" in r["folder"] and r["code"] == "cpp"]
+        j = [r for r in lad if f"/{res}/{lvl}/" in r["folder"] and r["code"] == "jll"]
+        o = [r for r in lad if f"/{res}/{lvl}/" in r["folder"] and r["code"] == "cpp_O0"]
+        if not c or not j:
+            continue
+        summary[f"{res}_{lvl}"] = {k: {"step0": med(v, "step0"), "per_step": med(v, "per_step"), "solves": med(v, "solves"),
+                                       "per_solve": med(v, "per_step") * v[0]["steps"] / med(v, "solves"),
+                                       "spread": (max(r["per_step"] for r in v) - min(r["per_step"] for r in v)) / med(v, "per_step"),
+                                       "n": len(v)} for k, v in (("cpp", c), ("jll", j), ("cpp_O0", o)) if v}
+        s = summary[f"{res}_{lvl}"]
+        lines.append([f"{res.replace('km', ' km')}, {lvl}", f(s["cpp"]["step0"], 0), f(s["jll"]["step0"], 0),
+                      f(s["cpp"]["per_step"], 2), f(s["jll"]["per_step"], 2), f(s["jll"]["per_step"] / s["cpp"]["per_step"], 2),
+                      f"{s['cpp']['solves']:.0f} / {s['jll']['solves']:.0f}",
+                      f(s["cpp_O0"]["per_step"], 2) if "cpp_O0" in s else "–"])
+    json.dump(summary, open(DATA / "escada.json", "w"), indent=1)
+    print("Tabela: escada (medianas de 3 repetições)")
+    table(["Caso", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Por passo, C++ (s)", "Por passo, Julia (s)", "Julia / C++",
+           "Soluções de Stokes C++ / Julia", "Por passo, C++ -O0 (s)"], lines)
+    fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.8), sharey=False)
+    for ax, res in zip(axes, ("2km", "1km")):
+        x = np.arange(3)
+        for k, (code, color, lab) in enumerate((("cpp", CPP, "C++ (-O2)"), ("jll", JL, "Julia"), ("cpp_O0", CPP0, "C++ (-O0)"))):
+            y = [summary.get(f"{res}_{l}", {}).get(code, {}).get("per_step", np.nan) for l in ("L1", "L2", "L3")]
+            ax.bar(x + (k - 1) * 0.27, y, 0.27, color=color, label=lab)
+            for i, l in enumerate(("L1", "L2", "L3")):
+                pts = [r["per_step"] for r in lad if f"/{res}/{l}/" in r["folder"] and r["code"] == code]
+                ax.plot([x[i] + (k - 1) * 0.27] * len(pts), pts, "o", ms=2.5, color=INK)
+        ax.set_xticks(x, ["L1\nviscoplástico", "L2\n+ magmatismo", "L3\n+ sedimentação"])
+        ax.set_title(f"malha de {res.replace('km', ' km')}", loc="left"); ax.set_ylabel("tempo por passo (s)")
+    axes[0].legend(fontsize=7.5)
+    fig.savefig(FIG / "escada.png"); plt.close(fig)
+
+# ---- E1: strong scaling ----------------------------------------------------------------------------------------
+sca = [r for r in rows if r["label"].startswith("escala")]
+if sca:
+    out, lines = {}, []
+    for code in ("cpp", "jll"):
+        rs = sorted((r for r in sca if r["code"] == code), key=lambda r: r["ranks"])
+        out[code] = [{"ranks": r["ranks"], "step0": r["step0"], "per_step": r["per_step"], "solves": r["solves"]} for r in rs]
+    json.dump(out, open(DATA / "escala.json", "w"), indent=1)
+    ranks = [r["ranks"] for r in out["cpp"]]
+    for i, n in enumerate(ranks):
+        c, j = out["cpp"][i], out["jll"][i]
+        lines.append([str(n), f(c["step0"], 0), f(j["step0"], 0), f(c["per_step"], 2), f(j["per_step"], 2),
+                      f(j["per_step"] / c["per_step"], 2),
+                      f(out["cpp"][0]["per_step"] * ranks[0] / (c["per_step"] * n) * 100, 0) + "%",
+                      f(out["jll"][0]["per_step"] * ranks[0] / (j["per_step"] * n) * 100, 0) + "%"])
+    print("Tabela: escalabilidade forte (L3, 1 km)")
+    table(["Processos", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Por passo, C++ (s)", "Por passo, Julia (s)",
+           "Julia / C++", "Eficiência C++", "Eficiência Julia"], lines)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 2.8))
+    for code, color, lab in (("cpp", CPP, "C++ (-O2)"), ("jll", JL, "Julia")):
+        n = np.array([r["ranks"] for r in out[code]]); t = np.array([r["per_step"] for r in out[code]])
+        t0 = np.array([r["step0"] for r in out[code]])
+        a.loglog(n, t, "o-", color=color, label=f"{lab}, por passo")
+        a.loglog(n, t0 / 10, "s--", color=color, ms=3, lw=1, label=f"{lab}, passo 0 / 10")
+        b.semilogx(n, t[0] * n[0] / (t * n) * 100, "o-", color=color, label=lab)
+    a.loglog(n, t[0] * n[0] / n, ":", color=INK, lw=1, label="ideal")
+    a.set_xlabel("processos MPI"); a.set_ylabel("tempo (s)"); a.legend(fontsize=7)
+    a.set_title("tempo por passo", loc="left")
+    b.set_xlabel("processos MPI"); b.set_ylabel("eficiência paralela (%)"); b.set_ylim(0, 110)
+    b.set_title(f"eficiência em relação a {n[0]} processos", loc="left"); b.legend(fontsize=7.5)
+    for ax in (a, b):
+        ax.set_xticks(n, [str(k) for k in n]); ax.minorticks_off()
+    fig.savefig(FIG / "escala.png"); plt.close(fig)
+
+# ---- E2: the whole rft_sed_melt ----------------------------------------------------------------------------------
+full = [r for r in rows if r["label"] == "completa"]
+if full:
+    fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 2.8))
+    res = {}
+    for r in full:
+        folder = RUNS / r["folder"]
+        s = solves_per_step(folder, r["code"])
+        steps = np.array(sorted(s)); n = np.array([s[k] for k in steps])
+        color = CPP if r["code"] == "cpp" else JL
+        lab = "C++ (-O2)" if r["code"] == "cpp" else "Julia"
+        a.plot(steps, np.convolve(n, np.ones(25) / 25, mode="same"), color=color, label=lab)
+        mem = folder / "memory.csv"
+        memd = {}
+        if mem.exists():
+            m = np.genfromtxt(mem, delimiter=",", names=True)
+            m = m[m["processes"] == r["ranks"]]
+            memd = {k: float(np.max(m[k]) / 1024) for k in ("rss_sum", "pss_sum", "anon_sum")} if len(m) else {}
+        res[r["code"]] = {"seconds": r["seconds"], "steps": int(steps.max()) if len(steps) else 0, "solves": int(n.sum()),
+                          "max_solves": int(n.max()) if len(n) else 0, "steps_700": int((n >= 700).sum()),
+                          "memory_GB": memd}
+    for r in full:
+        rr = [x for x in csv.DictReader(open(RUNS / "timing.csv")) if x["folder"] == r["folder"]][0]
+        outs = np.array([float(x) for x in rr["outputs"].split(";") if x])
+        sp = int(float(param(RUNS / r["folder"], "step_print")))
+        b.plot(np.arange(len(outs)) * sp, (outs - float(rr["start"])) / 3600, "o-", ms=2.5,
+               color=CPP if r["code"] == "cpp" else JL, label="C++ (-O2)" if r["code"] == "cpp" else "Julia")
+    a.set_xlabel("passo"); a.set_ylabel("soluções de Stokes por passo"); a.set_title("média de 25 passos", loc="left"); a.legend()
+    b.set_xlabel("passo"); b.set_ylabel("tempo desde o início (h)"); b.set_title("tempo acumulado", loc="left"); b.legend()
+    fig.savefig(FIG / "completa.png"); plt.close(fig)
+    json.dump(res, open(DATA / "completa.json", "w"), indent=1)
+    print("completa:", json.dumps(res, indent=1))
+    if all((RUNS / r["folder"] / "temperature.zarr").exists() for r in full):
+        from compare_runs import compare
+        d = compare(RUNS / "completa/cpp", RUNS / "completa/jll")
+        json.dump(d, open(DATA / "completa_campos.json", "w"), indent=1)
+        print("completa, C++ x Julia:", {v: {k: f"{x:.1e}" for k, x in list(s.items())[::8]} for v, s in d.items()})
+
+# ---- E3: 3D solvers, RK4, units ------------------------------------------------------------------------------------
+sol = [r for r in rows if r["label"].startswith("solvers")]
+if sol:
+    out, lines = {}, []
+    for mesh in ("S", "M", "L"):
+        for solver in ("direct", "gamg", "bjacobi"):
+            v = {code: [r for r in sol if r["folder"].startswith(f"solvers/{mesh}/{solver}/") and r["code"] == code]
+                 for code in ("cpp", "jll")}
+            if not v["cpp"] and not v["jll"]:
+                continue
+            out[f"{mesh}_{solver}"] = {c: {"seconds": med(x, "seconds"), "n": len(x), "solves": med(x, "solves"),
+                                           "rc": [r["rc"] for r in x]} for c, x in v.items() if x}
+            o = out[f"{mesh}_{solver}"]
+            tc, tj = o.get("cpp", {}).get("seconds", np.nan), o.get("jll", {}).get("seconds", np.nan)
+            lines.append([mesh, {"direct": "MUMPS", "gamg": "GMRES + GAMG", "bjacobi": "GMRES + bjacobi"}[solver],
+                          f(tc, 0), f(tj, 0), f(tj / tc, 2)])
+    json.dump(out, open(DATA / "solvers.json", "w"), indent=1)
+    print("Tabela: solvers 3D (5 passos; medianas de 3 repetições na malha S)")
+    table(["Malha", "Solver", "C++ (s)", "Julia (s)", "Julia / C++"], lines)
+for label, name in (("rk4", "rk4"), ("unidades", "unidades")):
+    rs = [r for r in rows if r["label"].startswith(label)]
+    if rs:
+        print(f"{name}:")
+        for r in rs:
+            print(f"  {r['folder']:32s} {r['code']:8s} rc={r['rc']} {r['seconds']:9.0f} s, solves {r['solves']}")
+        json.dump(rs, open(DATA / f"{name}.json", "w"), indent=1)
+        print()
