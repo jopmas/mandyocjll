@@ -79,7 +79,8 @@ end
 function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
     restart = nothing)
     UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
-    petsc_options = filter(!=("-uzawa_monitor"), petsc_options)
+    ASSEMBLY_SETVALUES[] = "-assembly_setvalues" in petsc_options      # also of mandyocjll (3D, stokes3d.jl)
+    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues")), petsc_options)
     ivec = findfirst(==("-dm_vec_type"), petsc_options)               # read by mandyocjll (no DMSetFromOptions)
     DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
