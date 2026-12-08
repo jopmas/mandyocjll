@@ -1,0 +1,62 @@
+[
+ {
+  "label": "rk4_direct",
+  "folder": "rk4/direct/cpp",
+  "code": "cpp",
+  "ranks": 40,
+  "rc": 0,
+  "seconds": 460.9,
+  "steps": 30,
+  "step0": 130.87265920639038,
+  "per_step": 10.985542742411296,
+  "solves": 62,
+  "solves_max": 4,
+  "per_step_h1": 11.07347952524821,
+  "solves_h1": 40
+ },
+ {
+  "label": "rk4_direct",
+  "folder": "rk4/direct/jll",
+  "code": "jll",
+  "ranks": 40,
+  "rc": 0,
+  "seconds": 553.9,
+  "steps": 30,
+  "step0": 146.6565203666687,
+  "per_step": 13.55761357943217,
+  "solves": 70,
+  "solves_max": 4,
+  "per_step_h1": 11.792600027720134,
+  "solves_h1": 40
+ },
+ {
+  "label": "rk4_bjacobi",
+  "folder": "rk4/bjacobi/cpp",
+  "code": "cpp",
+  "ranks": 40,
+  "rc": 0,
+  "seconds": 2388.4,
+  "steps": 30,
+  "step0": 429.4579396247864,
+  "per_step": 65.28537970383962,
+  "solves": 63,
+  "solves_max": 5,
+  "per_step_h1": 65.6960148970286,
+  "solves_h1": 40
+ },
+ {
+  "label": "rk4_bjacobi",
+  "folder": "rk4/bjacobi/jll",
+  "code": "jll",
+  "ranks": 40,
+  "rc": 0,
+  "seconds": 2581.6,
+  "steps": 30,
+  "step0": 437.8109037876129,
+  "per_step": 71.44553654988607,
+  "solves": 69,
+  "solves_max": 4,
+  "per_step_h1": 61.24424465497335,
+  "solves_h1": 39
+ }
+]

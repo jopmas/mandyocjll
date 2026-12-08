@@ -1,0 +1,122 @@
+{
+ "S_direct": {
+  "cpp": {
+   "seconds": 235.6,
+   "n": 3,
+   "solves": 18,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 231.3,
+   "n": 3,
+   "solves": 17,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "S_gamg": {
+  "cpp": {
+   "seconds": 93.7,
+   "n": 3,
+   "solves": 18,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 114.1,
+   "n": 3,
+   "solves": 18,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "S_bjacobi": {
+  "cpp": {
+   "seconds": 980.1,
+   "n": 3,
+   "solves": 18,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 1010.4,
+   "n": 3,
+   "solves": 18,
+   "rc": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "M_direct": {
+  "cpp": {
+   "seconds": 2649.9,
+   "n": 1,
+   "solves": 18,
+   "rc": [
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 2464.2,
+   "n": 1,
+   "solves": 17,
+   "rc": [
+    0
+   ]
+  }
+ },
+ "M_gamg": {
+  "cpp": {
+   "seconds": 675.8,
+   "n": 1,
+   "solves": 18,
+   "rc": [
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 688.0,
+   "n": 1,
+   "solves": 18,
+   "rc": [
+    0
+   ]
+  }
+ },
+ "L_gamg": {
+  "cpp": {
+   "seconds": 6533.0,
+   "n": 1,
+   "solves": 23,
+   "rc": [
+    0
+   ]
+  },
+  "jll": {
+   "seconds": 6543.4,
+   "n": 1,
+   "solves": 23,
+   "rc": [
+    0
+   ]
+  }
+ }
+}

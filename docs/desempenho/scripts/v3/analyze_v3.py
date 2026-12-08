@@ -113,8 +113,10 @@ if failed:
 rows = [r for r in rows if r["rc"] == 0]
 
 # ---- E1: physics ladder ----------------------------------------------------------------------------------------
-lad = [r for r in rows if r["label"].startswith("escada")]
-if lad:
+def ladder(prefix, tag):
+    lad = [r for r in rows if r["label"].startswith(prefix + "escada")]
+    if not lad:
+        return
     res_levels = [(res, lvl) for res in ("2km", "1km") for lvl in ("L1", "L2", "L3")]
     lines, summary = [], {}
     for res, lvl in res_levels:
@@ -134,8 +136,8 @@ if lad:
                       f"{cc['solves_h1']:.0f} / {jj['solves_h1']:.0f}", f(cc["per_step_h1"], 2), f(jj["per_step_h1"], 2),
                       f(jj["per_step_h1"] / cc["per_step_h1"], 2), f(jj["per_solve"] / cc["per_solve"], 2),
                       f(s["cpp_O0"]["per_step_h1"] / cc["per_step_h1"], 2) if "cpp_O0" in s else "–"])
-    json.dump(summary, open(DATA / "escada.json", "w"), indent=1)
-    print("Tabela: escada (medianas de 3 repetições)")
+    json.dump(summary, open(DATA / f"escada{tag}.json", "w"), indent=1)
+    print(f"Tabela: escada{tag} (medianas de 3 repetições)")
     table(["Caso", "Passo 0, C++ / Julia (s)", "Soluções de Stokes, 1ª metade, C++ / Julia", "Por passo, C++ (s)",
            "Por passo, Julia (s)", "Julia / C++, por passo", "Julia / C++, por solução (rodada inteira)",
            "C++ -O0 / -O2"], lines)
@@ -151,16 +153,18 @@ if lad:
         ax.set_xticks(x, ["L1\nviscoplástico", "L2\n+ magmatismo", "L3\n+ sedimentação"])
         ax.set_title(f"malha de {res.replace('km', ' km')}", loc="left"); ax.set_ylabel("tempo por passo (s)")
     axes[0].legend(fontsize=7.5)
-    fig.savefig(FIG / "escada.png"); plt.close(fig)
+    fig.savefig(FIG / f"escada{tag}.png"); plt.close(fig)
 
 # ---- E1: strong scaling ----------------------------------------------------------------------------------------
-sca = [r for r in rows if r["label"].startswith("escala")]
-if sca:
+def scaling(prefix, tag):
+    sca = [r for r in rows if r["label"].startswith(prefix + "escala")]
+    if not sca:
+        return
     out, lines = {}, []
     for code in ("cpp", "jll"):
         rs = sorted((r for r in sca if r["code"] == code), key=lambda r: r["ranks"])
         out[code] = [{"ranks": r["ranks"], "step0": r["step0"], "per_step": r["per_step_h1"], "solves": r["solves_h1"]} for r in rs]
-    json.dump(out, open(DATA / "escala.json", "w"), indent=1)
+    json.dump(out, open(DATA / f"escala{tag}.json", "w"), indent=1)
     ranks = [r["ranks"] for r in out["cpp"]]
     for i, n in enumerate(ranks):
         c, j = out["cpp"][i], out["jll"][i]
@@ -168,7 +172,7 @@ if sca:
                       f(j["per_step"] / c["per_step"], 2),
                       f(out["cpp"][0]["per_step"] * ranks[0] / (c["per_step"] * n) * 100, 0) + "%",
                       f(out["jll"][0]["per_step"] * ranks[0] / (j["per_step"] * n) * 100, 0) + "%"])
-    print("Tabela: escalabilidade forte (L3, 1 km)")
+    print(f"Tabela: escalabilidade forte{tag} (L3, 1 km)")
     table(["Processos", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Soluções, passos 1 a 15, C++ / Julia", "Por passo, C++ (s)", "Por passo, Julia (s)",
            "Julia / C++", "Eficiência C++", "Eficiência Julia"], lines)
     fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 2.8))
@@ -185,7 +189,14 @@ if sca:
     b.set_title(f"eficiência em relação a {n[0]} processos", loc="left"); b.legend(fontsize=7.5)
     for ax in (a, b):
         ax.set_xticks(n, [str(k) for k in n]); ax.minorticks_off()
-    fig.savefig(FIG / "escala.png"); plt.close(fig)
+    fig.savefig(FIG / f"escala{tag}.png"); plt.close(fig)
+
+
+ladder("", "")
+scaling("", "")
+ladder("seed_", "_seed")
+scaling("seed_", "_seed")
+
 
 # ---- E2: the whole rft_sed_melt ----------------------------------------------------------------------------------
 full = [r for r in rows if r["label"] == "completa"]
@@ -252,3 +263,83 @@ for label, name in (("rk4", "rk4"), ("unidades", "unidades")):
             print(f"  {r['folder']:32s} {r['code']:8s} rc={r['rc']} {r['seconds']:9.0f} s, solves {r['solves']}")
         json.dump(rs, open(DATA / f"{name}.json", "w"), indent=1)
         print()
+
+# ---- E7: Crameri and van Keken, performance ----------------------------------------------------------------------
+cr = [r for r in rows if r["label"].startswith("b2_crameri_200")]
+if cr:
+    out = {c: {"seconds": med([r for r in cr if r["code"] == c], "seconds"),
+               "all": [r["seconds"] for r in cr if r["code"] == c]} for c in ("cpp", "jll")}
+    print("Crameri, 200 passos, 24 processos (3 repetições):", {c: (f(v["seconds"], 1), v["all"]) for c, v in out.items()},
+          "Julia / C++", f(out["jll"]["seconds"] / out["cpp"]["seconds"], 2))
+    sc = [r for r in rows if r["label"].startswith("b2_crameri_escala")]
+    out["escala"] = {c: sorted(((r["ranks"], r["seconds"], r["step0"], r["per_step"]) for r in sc if r["code"] == c)) for c in ("cpp", "jll")}
+    lines = []
+    for (n, tc, c0, pc), (_, tj, j0, pj) in zip(out["escala"]["cpp"], out["escala"]["jll"]):
+        n0, t0c, t0j = out["escala"]["cpp"][0][0], out["escala"]["cpp"][0][3], out["escala"]["jll"][0][3]
+        lines.append([str(n), f(c0, 1), f(j0, 1), f(pc, 2), f(pj, 2), f(pj / pc, 2), f(t0c * n0 / (pc * n) * 100, 0) + "%",
+                      f(t0j * n0 / (pj * n) * 100, 0) + "%"])
+    print("Tabela: Crameri, escalabilidade (100 passos)")
+    table(["Processos", "Passo 0, C++ (s)", "Passo 0, Julia (s)", "Por passo, C++ (s)", "Por passo, Julia (s)", "Julia / C++",
+           "Eficiência C++", "Eficiência Julia"], lines)
+    for lab in ("b2_crameri", "b2_crameri_annulus", "b2_vk2d", "b2_vk3d_q2d", "b2_vk3d", "b2_malhas_crameri",
+                "b2_malhas_crameri_refined", "b2_malhas_crameri_fine"):
+        rs = {r["code"]: r for r in rows if r["label"] == lab}
+        log = {}
+        for c, r in rs.items():
+            s = solves_per_step(RUNS / r["folder"], c)
+            log[c] = {"seconds": r["seconds"], "steps": max(s) if s else 0, "solves": sum(s.values()), "ranks": r["ranks"]}
+        out[lab] = log
+        print(lab, {c: (f(v["seconds"], 0), v["steps"], v["solves"], v["ranks"]) for c, v in log.items()},
+              "Julia / C++ " + f(log["jll"]["seconds"] / log["cpp"]["seconds"], 2) if {"cpp", "jll"} <= set(log) else "")
+    json.dump(out, open(DATA / "benchmarks.json", "w"), indent=1)
+
+
+# ---- E9 and E10: -log_view of the diagnostic and of the two PETSc builds -------------------------------------------
+EVENTS = ("MatLUFactorNum", "MatSolve", "KSPSolve", "PCSetUp", "MatAssemblyEnd", "MatMult")
+
+
+def log_view(folder):
+    text = (RUNS / folder / "FD.out").read_text(errors="replace")
+    out = {}
+    m = re.search(r"^Time \(sec\):\s+([0-9.e+]+)", text, re.M)
+    if m:
+        out["total"] = float(m.group(1))
+    for ev in EVENTS:
+        m = re.search(rf"^{ev}\s+(\d+)\s+[0-9.]+\s+([0-9.e+-]+)", text, re.M)
+        if m:
+            out[ev] = {"count": int(m.group(1)), "seconds": float(m.group(2))}
+    return out
+
+
+lv = {}
+for r in rows:
+    if r["label"].startswith(("petsc_", "diag_prof")):
+        lv[r["folder"]] = {"seconds": r["seconds"], "solves": r["solves"], **log_view(r["folder"])}
+if lv:
+    json.dump(lv, open(DATA / "log_view.json", "w"), indent=1)
+    lines = []
+    for case, label in (("petsc/rft", "rift 1 km, 30 passos, MUMPS"), ("petsc/S_direct", "model2 S, 5 passos, MUMPS"),
+                        ("petsc/S_gamg", "model2 S, 5 passos, GMRES + GAMG")):
+        for code, name in (("cpp", "C++"), ("jll", "Julia")):
+            old = [v for k, v in lv.items() if k.startswith(case + "/" + code) and not k.startswith(case + "/" + code + "3")]
+            new = [v for k, v in lv.items() if k.startswith(case + "/" + code + "3")]
+            if not old or not new:
+                continue
+            to, tn = st.median(v["seconds"] for v in old), st.median(v["seconds"] for v in new)
+            lo = st.median(v.get("MatLUFactorNum", {}).get("seconds", np.nan) for v in old)
+            ln = st.median(v.get("MatLUFactorNum", {}).get("seconds", np.nan) for v in new)
+            so = st.median(v.get("MatSolve", {}).get("seconds", np.nan) for v in old)
+            sn = st.median(v.get("MatSolve", {}).get("seconds", np.nan) for v in new)
+            lines.append([label, name, f(to, 0), f(tn, 0), f(to / tn, 2), f(lo, 0) + " → " + f(ln, 0),
+                          f(so, 0) + " → " + f(sn, 0), f"{old[0]['solves']} / {new[0]['solves']}"])
+    print("Tabela: PETSc antigo × -O3 + OpenBLAS (40 processos, nó compartilhado)")
+    table(["Caso", "Código", "PETSc antigo (s)", "PETSc novo (s)", "Ganho", "Fatoração LU (s)", "MatSolve (s)",
+           "Soluções de Stokes"], lines)
+    for k in ("diag/prof/cpp", "diag/prof/jll"):
+        if k in lv:
+            print(k, json.dumps(lv[k]))
+diag = [r for r in rows if r["label"] == "diag_traj"]
+if diag:
+    print("diag_traj:", [(r["folder"], f(r["seconds"], 0), r["solves"], r["solves_max"]) for r in diag])
+    full_s = {r["code"]: solves_per_step(RUNS / r["folder"], r["code"]) for r in rows if r["label"] == "completa"}
+    print("completa, passos 1-400:", {c: sum(v for k, v in s.items() if k <= 400) for c, s in full_s.items()})

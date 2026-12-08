@@ -2,7 +2,7 @@
 title: "Mandyoc (C++) e mandyocjll (Julia)"
 subtitle: "Desempenho e benchmarks, versão 2: os dois códigos com a mesma física"
 author: "João Macedo"
-date: "6 de dezembro de 2026"
+date: "6 de dezembro de 2026; resultados de 8 de dezembro de 2026"
 ---
 
 # Resumo
@@ -21,7 +21,14 @@ Esta versão separa os testes em três partes e refaz as comparações de desemp
 - **Parte II, validação das soluções:** Crameri et al. (2012) nos dois códigos e com os dois pesos do FSSA, o anel e o benchmark de Hernlund e Tackley (2008).
 - **Parte III, recursos só do mandyocjll:** malha refinada, FastScape e a validação longa em 3D. Não são comparações.
 
-O protocolo foi validado antes das rodadas (seção "Validação do protocolo"): com a mesma física e as mesmas partículas, os dois códigos dão a mesma solução a $10^{-7}$ na velocidade, em 2D (com FSSA, magmatismo e sedimentação) e em 3D. Os resultados da campanha v3 ainda estão rodando no Hypatia; as seções que dependem deles estão marcadas como **pendentes**.
+O protocolo foi validado antes das rodadas (seção "Validação do protocolo"): com a mesma física e as mesmas partículas, os dois códigos dão a mesma solução a $10^{-7}$ na velocidade, em 2D (com FSSA, magmatismo e sedimentação) e em 3D. Os resultados da campanha v3 estão nas seções seguintes, exceto dois que ainda rodam no Hypatia (8/12/2026): o `rft_sed_melt` completo do Julia com a *weak seed* (job 342297) e o van Keken 3D completo do Julia (job 342298), marcados como **pendentes**. Em resumo:
+
+- **Com a mesma conta, o Julia leva de 1,15 a 1,18 vez o tempo do C++ em `-O2` por passo no rift 2D de 2 km**; na malha de 1 km e em 3D, onde o tempo está quase todo no MUMPS, os dois empatam (0,93 a 1,17, dentro do ruído). O `-O0` custava de 9% a 14% ao C++.
+- **No `rft_sed_melt` completo, o Julia levou 1,91 vez o tempo do C++**, quase tudo por um episódio de não convergência (até 700 iterações num passo) que o C++ não teve em três trajetórias. Por solução de Stokes, 1,17 vez. A causa do episódio está em aberto.
+- **Nos benchmarks dominados pelas partículas** (Crameri e van Keken, com uma iteração por passo), o Julia é de 1,1 a 2,1 vezes mais lento e escala pior.
+- **Um PETSc compilado com `-O3` e OpenBLAS** deixa os dois códigos de 1,8 a 2,8 vezes mais rápidos com o MUMPS. As instalações de produção no Hypatia já usam esse PETSc.
+- **As soluções dos dois códigos coincidem** no Crameri (8 m de soerguimento em 21 Myr), no anel e no van Keken, e o Julia dá a mesma solução com e sem adimensionalização; o C++ adimensional, não (bug 27).
+- **Com a *weak seed*, o rift abre no mesmo lugar** nos dois códigos e nas três malhas (600 a 608 km), e o custo por solução não muda.
 
 # Os cenários
 
@@ -76,7 +83,7 @@ Tabela: Problemas da versão 1 e o que foi feito na versão 2. {#tab:mudancas}
 
 - **Mandyoc (C++):** `mandyoc_jpm`, branch `benchmark_dez2026`, criado a partir do `zarr_outputs` (RK4 corrigido em 2D e 3D e saídas em zarr, como as do mandyocjll) com o commit `76780fc` do branch `winkler_fssa` (FSSA corrigido em 2D, bugs 7 e 8) e o `return` que faltava em `calc_magmatic_extraction` (bug 26). Ele não tem a fundação de Winkler. Os binários no Hypatia estão em `~/opt/mandyoc_bench/bin`: `mandyoc`, compilado com `-O2 -mavx2 -mfma`, e `mandyoc_O0`, compilado como o Makefile do Mandyoc compila (`${PCC} -c`, sem opção de otimização).
 - **mandyocjll (Julia):** `main` (`fed5c6b`) com uma opção nova, `random_strain_legacy` (seção seguinte), no branch `benchmark_dez2026`; instalado em `~/opt/mandyocjll_bench`, com a imagem compilada.
-- Os dois usam o mesmo PETSc (3.24.1, `optimized-v3.24.1-openmpi`) e o mesmo OpenMPI 5.0.3 do Hypatia.
+- Os dois usam o mesmo PETSc (3.24.1, `optimized-v3.24.1-openmpi`) e o mesmo OpenMPI 5.0.3 do Hypatia. Esse PETSc foi configurado com `--with-debugging=0`, mas compilado com `-g -O` e com o BLAS de referência (`--download-fblaslapack`). Depois da campanha, um PETSc compilado com `-O3 -mavx2 -mfma` e OpenBLAS deixou os dois códigos de 1,8 a 2,8 vezes mais rápidos com o MUMPS (seção "O PETSc com `-O3` e OpenBLAS"); os tempos das outras seções são todos do PETSc antigo.
 
 O Makefile do Mandyoc compila cada `.cpp` com `${PCC} -DGIT_VERSION=... -Wall -c`, sem as variáveis de opções do PETSc (`PCC_FLAGS`, `CXX_FLAGS`). O resultado é código sem otimização. O PETSc, o MUMPS e o BLAS, onde está boa parte do tempo, são compilados à parte com otimização, então o efeito aparece na montagem das matrizes, nas partículas, na superfície e no magmatismo, isto é, no tempo "fora do Stokes".
 
@@ -128,6 +135,8 @@ Tabela: Jobs da campanha v3 no Hypatia. {#tab:jobs}
 | 342293 a 342295 `v3s-ref`, `v3s-fine`, `v3s-fs2d` | malha refinada e FastScape 2D com a *weak seed*, só Julia | compartilhado (40 processos) |
 | 342298 `v3b-codigos` | Crameri (200 passos × 3, escalabilidade, 21 Myr), Crameri no anel, van Keken 2D e 3D, nos dois códigos | exclusivo |
 | 342299 `v3b-malhas` | Crameri nas malhas de 10 × 5 km, refinada e de 2,5 km, só Julia | exclusivo |
+| 342315 `v3d-diag` | diagnóstico do episódio de não convergência: `-log_view` em 30 passos; C++ com 40 e 32 processos por 400 passos | compartilhado (40 processos) |
+| 342319 `v3p-petsc` | o PETSc da campanha contra o PETSc compilado com `-O3` e OpenBLAS, nos dois códigos | compartilhado (40 processos) |
 
 # Parte I: desempenho com a mesma física
 
@@ -143,23 +152,74 @@ Cada nível roda em duas malhas: 601 × 201 nós (2 km, 100 passos, entradas rea
 
 ![*Numerical setup* do `rft_sed_melt`: camadas, perfis iniciais de temperatura e de resistência, velocidade nas bordas e propriedades das camadas. As camadas de sedimentos e o basalto extrudido começam com espessura zero e são preenchidos durante a simulação. Os perfis de temperatura e de resistência ($\sigma_{YSE}$, a menor entre a tensão de escoamento plástica e a viscosa a $10^{-15}$ s$^{-1}$) são os da coluna marcada com o triângulo preto.](figures/setup_rft_sed_melt.png){#fig:setup-rft}
 
-**Pendente** (job 342285). Tabela e figura (`figures/v3/escada.png`) geradas por `scripts/v3/analyze_v3.py`: tempo do passo 0, tempo por passo, número de soluções de Stokes e a razão Julia / C++ em cada nível e malha, com o C++ em `-O2` e, no L3, em `-O0`. A diferença entre L1, L2 e L3 mostra quanto custam o magmatismo e a sedimentação em cada código.
+Os níveis L1 e L2 rodaram no job 342290 (a primeira rodada, no 342285, falhou na configuração) e o L3 no 342285, todos num nó exclusivo, com 48 processos. A Tabela @tab:escada e a Figura @fig:escada mostram o resultado (`scripts/v3/analyze_v3.py`). O tempo por passo é o da primeira metade da rodada (passos 1 a N/2), em que os dois códigos ainda fazem as mesmas soluções de Stokes; a última coluna divide o tempo da rodada inteira pelo número de soluções, para descontar a diferença de iterações na segunda metade.
+
+Tabela: Escada de física, sem *weak seed*, 48 processos, nó exclusivo (medianas de 3 repetições; C++ `-O0`, uma rodada). {#tab:escada}
+| Caso | Passo 0, C++ / Julia (s) | Soluções de Stokes, 1ª metade, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++, por passo | Julia / C++, por solução (rodada inteira) | C++ `-O0` / `-O2` |
+|------------|--------:|------------:|--------:|--------:|--------:|------------:|--------:|
+| 2 km, L1 | 16 / 19 | 240 / 234 | 2,77 | 3,24 | 1,17 | 1,25 | – |
+| 2 km, L2 | 17 / 19 | 240 / 234 | 2,83 | 3,25 | 1,15 | 1,24 | – |
+| 2 km, L3 | 16 / 19 | 233 / 235 | 2,71 | 3,18 | 1,18 | 1,21 | 1,14 |
+| 1 km, L1 | 57 / 63 | 131 / 140 | 11,72 | 13,66 | 1,17 | 0,86 | – |
+| 1 km, L2 | 57 / 61 | 131 / 140 | 11,83 | 13,15 | 1,11 | 0,81 | – |
+| 1 km, L3 | 63 / 58 | 134 / 137 | 13,42 | 12,51 | 0,93 | 0,95 | 1,09 |
+
+![Tempo por passo na primeira metade da escada, sem *weak seed*: barras com as medianas e pontos com as 3 repetições.](figures/v3/escada.png){#fig:escada}
+
+O que a escada mostra:
+
+- **Na malha de 2 km, o Julia leva de 1,15 a 1,18 vez o tempo do C++ por passo**, com o mesmo número de soluções de Stokes. As 3 repetições ficam a menos de 3% umas das outras (exceto uma rodada do C++ no L2). É o número que a versão 1 não tinha: o C++ em `-O2` contra o Julia, com a mesma conta.
+- **Na malha de 1 km, a razão fica entre 0,93 e 1,17**, e a variação entre as repetições chega a 24%. Nessa malha o tempo está quase todo na fatoração do MUMPS, que é a mesma nos dois códigos, e o ruído do nó pesa mais que a diferença entre eles.
+- **O magmatismo e a sedimentação quase não custam**: L1, L2 e L3 têm o mesmo tempo por passo, nos dois códigos, dentro da variação entre as repetições. O tempo está no Stokes.
+- **O `-O0` custa de 9% a 14% ao C++.** É o que a versão 1 cobrava a mais do C++ em tudo o que não é PETSc.
+- **Os dois códigos fazem as mesmas iterações até o passo 19** (as listas de iterações por passo são idênticas). Depois, a adição e a remoção de partículas separam as trajetórias. No L1 e no L2 de 1 km, o Julia entra num episódio de não convergência (32, 700 e 438 iterações nos passos 42 a 44, iguais nas três repetições, porque o Julia é determinístico); o C++ não. No L3 de 1 km acontece o contrário, em escala menor: o C++ faz 17, 9, 13 e 11 iterações nos passos 38 a 41, e o Julia fica em 1 ou 2. Por isso a razão por solução da rodada inteira cai para 0,81 a 0,95 na malha de 1 km: o tempo do passo com 700 iterações se divide por muitas soluções baratas.
 
 ## Escalabilidade forte
 
 O L3 em 1 km rodou 30 passos com 12, 24, 48, 96 e 192 processos, nos dois códigos.
 
-**Pendente** (job 342285). Tempo por passo, tempo do passo 0 e eficiência paralela em relação a 12 processos (`figures/v3/escala.png`).
+A rodada com 192 processos não rodou: o OpenMPI não achou 192 *slots* no nó (o job pediu 192 tarefas, mas o `mpirun` não as viu). A Tabela @tab:escala e a Figura @fig:escala mostram as outras.
+
+Tabela: Escalabilidade forte, L3 em 1 km, sem *weak seed*, 30 passos, tempos da primeira metade (passos 1 a 15), uma rodada por caso. {#tab:escala}
+| Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Soluções, passos 1 a 15, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
+|--------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
+| 12 | 132 | 154 | 83 / 83 | 31,66 | 36,01 | 1,14 | 100% | 100% |
+| 24 | 77 | 74 | 83 / 83 | 18,04 | 17,31 | 0,96 | 88% | 104% |
+| 48 | 60 | 65 | 83 / 83 | 13,43 | 14,71 | 1,10 | 59% | 61% |
+| 96 | 62 | 73 | 83 / 83 | 13,24 | 15,66 | 1,18 | 30% | 29% |
+
+![Escalabilidade forte do L3 em 1 km, sem *weak seed*: tempo por passo e do passo 0 (dividido por 10), e eficiência paralela em relação a 12 processos.](figures/v3/escala.png){#fig:escala}
+
+Os dois códigos escalam da mesma forma, porque o tempo está no MUMPS: a eficiência cai para cerca de 60% com 48 processos, e de 48 para 96 o tempo por passo não diminui. Com o MUMPS, 48 processos é o limite útil para esta malha (481 mil nós). A razão Julia / C++ fica entre 0,96 e 1,18, a mesma faixa da escada.
 
 ## O `rft_sed_melt` completo
 
 O L3 em 1 km por 20 Myr, com 48 processos: o C++ e depois o Julia, no mesmo nó exclusivo, com a memória dos processos medida a cada 30 s (`scripts/sample_memory.sh`).
 
-**Pendente** (job 342286). Tempo total, soluções de Stokes por passo, passos que não convergem, memória (RSS, PSS e anônima) e a diferença entre as soluções ao longo dos 20 Myr (`figures/v3/completa.png`). Com o FSSA igual, espera-se que nenhum dos dois chegue ao limite de 700 iterações (na versão 1, o C++ chegou nos passos 77 e 78). Com o mesmo strain inicial e as mesmas partículas, o rift deve nascer no mesmo lugar nos dois códigos; a adição e a remoção de partículas devem separar as soluções aos poucos.
+Tabela: `rft_sed_melt` completo (L3, 1 km, 20 Myr, 2002 passos), sem *weak seed*, 48 processos, nó exclusivo. Memória: o máximo da soma dos 48 processos, em GB. {#tab:completa}
+| | Tempo | Soluções de Stokes (passos ≥ 1) | Por solução | Maior número de iterações num passo | Passos com 700 iterações | RSS | PSS | Anônima |
+|------------|----------------:|------------:|--------:|------------:|------------:|--------:|--------:|--------:|
+| C++ (`-O2`) | 10.017 s (2,8 h) | 4125 | 2,43 s | 19 | 0 | 27,8 | 19,2 | 19,0 |
+| Julia | 19.091 s (5,3 h) | 6717 | 2,84 s | 700 | 1 | 40,2 | 24,2 | 23,8 |
+
+![`rft_sed_melt` completo, sem *weak seed*: soluções de Stokes por passo (média móvel de 25 passos) e tempo acumulado.](figures/v3/completa.png){#fig:completa}
+
+O Julia levou 1,91 vez o tempo do C++. A maior parte vem das iterações não lineares: o Julia fez 1,63 vez mais soluções de Stokes, quase todas num episódio entre os passos 100 e 400, com 700 iterações (o limite) no passo 174 (Figura @fig:completa). Por solução, o Julia levou 1,17 vez o tempo do C++, a mesma razão da escada em 2 km. O C++ teve um episódio menor, entre os passos 500 e 600 (até 10 soluções por passo na média de 25 passos); fora dos episódios, as curvas dos dois códigos ficam juntas. O C++ não chegou ao limite em nenhum passo (na versão 1, com o bug 7, chegou nos passos 77 e 78).
+
+A memória ocupada de fato (PSS) foi de 24,2 GB no Julia e 19,2 GB no C++, ou 0,50 e 0,40 GB por processo. O Julia ficou igual à versão 1 (24,3 GB). O C++ ocupou mais que no teste do `--heap-size-hint` da versão 1 (11,7 GB), que mediu a média de 400 passos, com outra versão do código; aqui é o máximo de 20 Myr. A diferença entre os códigos caiu de 2 vezes para 1,26 vez.
+
+### Por que o Julia entrou no episódio
+
+Dois diagnósticos (job 342315, `scripts/v3/jobs/job_e9_diag.sh`, num nó compartilhado, 40 processos):
+
+- **Onde vai o tempo de uma iteração.** Os dois códigos rodaram 30 passos com `-log_view`. A fatoração do MUMPS (`MatLUFactorNum`) foi de 62% a 70% do tempo nos dois, com as mesmas opções. O C++ levou 1158 s e o Julia 895 s: 3,8 s contra 2,8 s por fatoração. Num nó compartilhado, a mesma fatoração varia mais que a diferença entre os códigos; não há um custo do Julia por iteração além dos 15% a 18% da escada.
+- **Se o C++ também entra no episódio.** No C++, os sorteios da adição e da remoção de partículas dependem do número de processos (uma sequência por processo); com 40 e com 32 processos, ele percorre outras duas trajetórias do mesmo modelo. Nos 400 primeiros passos, que cobrem o episódio do Julia, o C++ fez 793 e 782 soluções (no máximo 11 e 8 num passo); na rodada completa, 847. O Julia fez 3609 nos mesmos 400 passos.
+
+Nas três trajetórias do C++ o episódio não aparece, e na escada de 1 km o Julia entrou num episódio parecido no L1 e no L2 (700 iterações no passo 43), enquanto o C++ teve um episódio menor no L3 (até 17 iterações). Os dois códigos podem entrar em episódios de não convergência, e as trajetórias se separam pelos sorteios das partículas; mas os episódios longos, até o limite de 700 iterações, até agora apareceram só no Julia. A causa continua em aberto: uma diferença no critério de convergência ou na atualização da viscosidade entre as iterações, que só pesa quando o problema está mal condicionado, é a hipótese a testar (seção "O que falta"). A rodada completa com *weak seed* (job 342297) dá uma quarta trajetória.
 
 ## Memória
 
-A análise da versão 1 continua valendo, porque a memória não depende do FSSA nem da otimização do C++: o mandyocjll ocupa cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo), e a memória a mais está em uso, não esperando o coletor de lixo. Os números da versão 1 estão abaixo. A rodada completa da v3 mede a memória de novo, com os dois códigos sozinhos no nó.
+A análise da versão 1 continua valendo, porque a memória não depende do FSSA nem da otimização do C++: a memória a mais do mandyocjll está em uso, não esperando o coletor de lixo. Na versão 1, o mandyocjll ocupava cerca de 2 vezes a memória do C++ (PSS de 0,51 contra 0,24 GB por processo, média de 400 passos). Na rodada completa da v3, com os dois códigos sozinhos no nó, o máximo dos 20 Myr foi de 0,50 GB por processo no Julia e 0,40 GB no C++ (Tabela @tab:completa): 1,26 vez. Os números da versão 1 estão abaixo.
 
 {{V1:334:371:1}}
 
@@ -171,30 +231,151 @@ A análise da versão 1 continua valendo, porque a memória não depende do FSSA
 
 {{V1:99:109:0}}
 
-**Pendente** (job 342287). Os mesmos 5 passos do `model2` (SI, `denok` = $10^{-14} \Delta z^2$) nas malhas S (3 repetições), M e L, com MUMPS, GMRES + GAMG e GMRES + bjacobi, nos dois códigos e sem FSSA nos dois. A malha L roda só com GAMG, agora também no C++. Na versão 1 o Julia tinha o FSSA e o C++ não (bug 29), e o C++ estava em `-O0`: os números abaixo, da versão 1, ficam como referência.
+Os mesmos 5 passos do `model2` (SI, `denok` = $10^{-14} \Delta z^2$) rodaram nas malhas S (3 repetições), M e L, com MUMPS, GMRES + GAMG e GMRES + bjacobi, nos dois códigos e sem FSSA nos dois (job 342287, nó exclusivo, 48 processos). A malha L rodou só com GAMG, agora também no C++. A Tabela @tab:solvers-v3 mostra o resultado.
+
+Tabela: Solvers 3D na v3: tempo total de 5 passos (medianas de 3 repetições na malha S; uma rodada nas malhas M e L) e soluções de Stokes. {#tab:solvers-v3}
+| Malha | Solver | C++ (s) | Julia (s) | Julia / C++ | Soluções, C++ / Julia |
+|----|----------------|--------:|--------:|--------:|------------:|
+| S | MUMPS | 236 | 231 | 0,98 | 18 / 17 |
+| S | GMRES + GAMG | 94 | 114 | 1,22 | 18 / 18 |
+| S | GMRES + bjacobi | 980 | 1010 | 1,03 | 18 / 18 |
+| M | MUMPS | 2650 | 2464 | 0,93 | 18 / 17 |
+| M | GMRES + GAMG | 676 | 688 | 1,02 | 18 / 18 |
+| L | GMRES + GAMG | 6533 | 6543 | 1,00 | 23 / 23 |
+
+Com a mesma física, os dois códigos empatam em 3D: a razão fica entre 0,93 e 1,03, exceto na malha S com GAMG, a rodada mais curta (94 s), em que os 20 s a mais do Julia são o custo fixo da partida (carregar a imagem e compilar o que falta), o mesmo nas três repetições. Em 3D o tempo está quase todo no PETSc. A conclusão da versão 1 sobre os solvers não muda: GMRES + GAMG é o mais rápido nas malhas grandes, de 3,6 a 3,9 vezes mais rápido que o MUMPS na malha M. Os números da versão 1, com físicas diferentes e o C++ em `-O0`, ficam abaixo como referência.
 
 {{V1:113:127:0}}
 
 ## RK4 em 3D
 
-**Pendente** (job 342287). O `model2` com RK4 por 30 passos, com MUMPS e com GMRES + bjacobi. Na versão 1 (Julia com FSSA, C++ sem FSSA e em `-O0`), o Julia levou 0,87 e 0,96 do tempo do C++.
+O `model2` com RK4 rodou 30 passos, com MUMPS e com GMRES + bjacobi (job 342287, uma rodada por caso).
+
+Tabela: RK4 em 3D, `model2` na malha S, 30 passos, 48 processos. {#tab:rk4}
+| Solver | C++ (s) | Julia (s) | Julia / C++ | Soluções, C++ / Julia | Por solução, Julia / C++ |
+|----------------|--------:|--------:|--------:|------------:|------------:|
+| MUMPS | 461 | 554 | 1,20 | 62 / 70 | 1,06 |
+| GMRES + bjacobi | 2388 | 2582 | 1,08 | 63 / 69 | 0,99 |
+
+O Julia fez de 10% a 13% mais soluções de Stokes; por solução, os dois empatam. Na versão 1 (Julia com FSSA, C++ sem FSSA e em `-O0`), o Julia tinha levado 0,87 e 0,96 do tempo do C++.
 
 ## Unidades: com e sem adimensionalização
 
-**Pendente** (job 342287). As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, `-O2`) e com o Julia sem FSSA em 3D. Na versão 1, o C++ dava outra solução no rift 2D com e sem adimensionalização (diferença de 0,88 na velocidade), por causa do peso do FSSA (bug 7) e da mistura de unidades no passo de tempo (bug 27). Com o FSSA corrigido, sobra só o bug 27: o teste mostra quanto ele pesa sozinho. O `data/unidades.json` da versão 1 mostra também que Julia e C++ em SI diferiam 6% na velocidade do rift 2D; com o protocolo, essa diferença deve cair para o nível dos solvers.
+As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, `-O2`) e com o Julia sem FSSA em 3D (job 342287): o `continental_rift_with_magmatism` em 2D (351 × 76, MUMPS, 451 passos) e o `model2` em 3D (malha S, GMRES + bjacobi com `rtol` = $10^{-6}$, 30 passos), com RK4, em SI e adimensional. Na versão 1, o C++ dava outra solução no rift 2D com e sem adimensionalização (diferença de 0,88 na velocidade), por causa do peso do FSSA (bug 7) e da mistura de unidades no passo de tempo (bug 27). Com o FSSA corrigido, sobra só o bug 27.
+
+Tabela: Unidades: diferença (norma L2 relativa) entre pares de rodadas, na última saída (passo 450 em 2D e 30 em 3D), e tempos. {#tab:unidades}
+| Par | Velocidade ($v_z$) | Temperatura | Strain | Tempos (s) |
+|------------------------|----------------:|--------:|--------:|------------|
+| 2D, C++ × Julia, SI | 6e-2 (3e-3 a 1e-2 até o passo 20) | 2e-3 | 3e-2 | 162 e 199 |
+| 2D, Julia adimensional × SI | 2e-6 | 6e-8 | 2e-6 | 202 e 199 |
+| 2D, C++ adimensional × SI | – | 6e-2 | 0,50 | 151 e 162 |
+| 3D, C++ × Julia, SI | 3e-2 | 1e-5 | 4e-3 | 821 e 912 |
+| 3D, Julia adimensional × SI | 2e-3 | 3e-6 | 1e-3 | 899 e 912 |
+| 3D, C++ adimensional × SI | – | 2e-3 | 7e-2 | 875 e 821 |
+
+- **O Julia dá a mesma solução com e sem adimensionalização**: $10^{-6}$ em 2D, com o MUMPS, e $10^{-3}$ a $10^{-2}$ em 3D, com o GMRES e `rtol` = $10^{-6}$ (a tolerância do solver iterativo; a diferença não cresce com os passos).
+- **O C++ adimensional continua dando outra solução**, também com o FSSA corrigido: o strain difere 50% em 2D aos 451 passos e 7% em 3D aos 30 passos, e a temperatura 6% e 0,2%. É o bug 27 sozinho. A velocidade, a pressão e a viscosidade não se comparam: o C++ adimensional escreve esses campos nas unidades adimensionais (diferença relativa de $3 \times 10^9$ na velocidade).
+- **C++ e Julia em SI** ficam iguais no passo 0 ($4 \times 10^{-10}$ em 2D) e se separam aos poucos, pela adição e remoção de partículas: $3 \times 10^{-3}$ na velocidade no passo 10 e 6% no fim. Na versão 1, sem o protocolo, a diferença era de 6%.
 
 ## Com e sem *weak seed*
 
-**Pendente** (jobs 342292, 342296 e 342297). A validação curta (2 km, 20 passos) confere que os dois códigos leem a *weak seed* da mesma forma. A escada e a escalabilidade com a *seed* mostram se ela muda o custo por passo; o `rft_sed_melt` completo, com e sem *seed*, compara onde e quando o rift localiza, o número de soluções de Stokes por passo, o tempo total, a litologia e a superfície aos 20 Myr.
+**Validação (job 342292).** C++ e Julia rodaram 20 passos do L3 em 2 km com a *weak seed* (24 processos). No passo 0, as soluções coincidem a $10^{-8}$ na velocidade e $5 \times 10^{-10}$ no strain: os dois leem a *seed* da mesma forma. No passo 10 a velocidade difere $2 \times 10^{-3}$, e no passo 20, $10^{-1}$ (a adição e a remoção de partículas, como sem a *seed*).
+
+**Escada e escalabilidade (job 342296).** As Tabelas @tab:escada-seed e @tab:escala-seed repetem as Tabelas @tab:escada e @tab:escala com a *weak seed*.
+
+Tabela: Escada de física com a *weak seed*, 48 processos, nó exclusivo (medianas de 3 repetições). {#tab:escada-seed}
+| Caso | Passo 0, C++ / Julia (s) | Soluções de Stokes, 1ª metade, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++, por passo | Julia / C++, por solução (rodada inteira) |
+|------------|--------:|------------:|--------:|--------:|--------:|------------:|
+| 2 km, L1 | 15 / 18 | 206 / 201 | 2,42 | 2,78 | 1,15 | 1,23 |
+| 2 km, L2 | 15 / 18 | 206 / 201 | 2,44 | 2,82 | 1,16 | 1,22 |
+| 2 km, L3 | 15 / 18 | 177 / 203 | 2,16 | 2,83 | 1,31 | 1,21 |
+| 1 km, L1 | 54 / 59 | 136 / 130 | 12,04 | 12,58 | 1,04 | 1,09 |
+| 1 km, L2 | 59 / 57 | 136 / 130 | 13,24 | 12,17 | 0,92 | 0,96 |
+| 1 km, L3 | 52 / 60 | 136 / 130 | 11,62 | 12,66 | 1,09 | 1,13 |
+
+Tabela: Escalabilidade forte com a *weak seed*, L3 em 1 km, 30 passos, tempos da primeira metade. {#tab:escala-seed}
+| Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Soluções, passos 1 a 15, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
+|--------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
+| 12 | 130 | 149 | 85 / 85 | 33,31 | 36,86 | 1,11 | 100% | 100% |
+| 24 | 82 | 83 | 85 / 85 | 20,45 | 20,53 | 1,00 | 81% | 90% |
+| 48 | 53 | 59 | 85 / 85 | 12,72 | 13,81 | 1,09 | 65% | 67% |
+| 96 | 62 | 79 | 91 / 85 | 15,15 | 18,21 | 1,20 | 27% | 25% |
+
+![Tempo por passo na primeira metade da escada, com a *weak seed*.](figures/v3/escada_seed.png){#fig:escada-seed}
+
+A *seed* não muda o custo de uma solução de Stokes: a razão Julia / C++ por solução fica em 1,21 a 1,23 em 2 km e 0,96 a 1,13 em 1 km, como sem a *seed*, e a escalabilidade é a mesma. Ela muda o número de soluções: em 2 km, a primeira metade da escada faz cerca de 15% menos soluções (206 contra 240), porque a deformação se concentra na *seed* desde o início em vez de se espalhar pelo strain aleatório. Nenhuma rodada da escada com a *seed* entrou num episódio de não convergência (no máximo 9 iterações num passo); no L3 de 2 km, os dois códigos já se separam na primeira metade (177 e 203 soluções), por isso a razão por passo (1,31) é maior que a por solução.
+
+**O `rft_sed_melt` completo (job 342297).** O C++ levou 8377 s (contra 10.017 s sem a *seed*). O Julia ainda está rodando; o tempo, as soluções de Stokes e a comparação entre os códigos entram quando ele terminar.
+
+![Superfície (variação da altitude em relação ao início) com e sem a *weak seed*. Acima: o `rft_sed_melt` completo em 10 e 20 Myr. Abaixo: com a *seed*, a malha refinada da versão 1 nas três malhas e o FastScape 2D, aos 30 Myr (só Julia).](figures/v3/seed_v3.png){#fig:seed}
+
+**Onde o rift localiza.** Sem a *seed*, o rift nasce do engrossamento suave da crosta no centro e do strain aleatório, e o lugar depende da trajetória: o centro da bacia (o centroide da parte que afundou mais que a metade da maior profundidade) fica em 617 km no C++ e 567 km no Julia aos 20 Myr, a mesma física com sorteios de partículas diferentes (Figura @fig:seed). Com a *seed*, o C++ abre a bacia em x = 600 km desde o começo: aos 10 Myr ela já tem 5,6 km de profundidade (2,7 km sem a *seed*), e aos 20 Myr o centro está em 588 km.
+
+**A malha refinada e o FastScape 2D com a *seed* (jobs 342293 a 342295, só Julia).** Os cenários 12 e 13 da versão 1 rodaram de novo com a *seed* (Tabela @tab:seed-rs).
+
+Tabela: Malha refinada e FastScape 2D com e sem a *weak seed*: tempo e centro da bacia aos 30 Myr. Sem a *seed*, os números da versão 1. {#tab:seed-rs}
+| Rodada | Tempo sem *seed* (v1) | Tempo com *seed* | Centro sem *seed* (v1) | Centro com *seed* | Maior profundidade com *seed* |
+|------------------------|------------:|------------:|------------:|------------:|------------:|
+| uniforme 5 km | 2236 s | 1892 s | 595 km | 600 km | 4,4 km |
+| refinada | 14.660 s | 10.607 s | 580 km | 608 km | 5,7 km |
+| uniforme 1 km | 30.444 s | 31.675 s | 550 km | 602 km | 6,7 km |
+| 2 km, sem processos de superfície | 9648 s | 9023 s | – | 596 km | 5,6 km |
+| 2 km, `theunissen_sedimentation` | 9559 s | 9360 s | – | 605 km | 4,0 km |
+| 2 km, FastScape | 8493 s | 8162 s | – | 602 km | 2,9 km |
+
+Com a *seed*, as três malhas abrem o rift no mesmo lugar: os centros ficam entre 600 e 608 km, contra 550 a 595 km sem ela. A diferença entre a malha refinada e a de 1 km, que na versão 1 era sobretudo o deslocamento de 30 km do centro do rift, cai para 6 km. A malha refinada levou 33% do tempo da de 1 km (48% sem a *seed*). Os processos de superfície fazem o que faziam na versão 1: a `theunissen_sedimentation` preenche parte da bacia e a FastScape erode os ombros e o planalto até perto do nível de base.
 
 ## Crameri e van Keken: desempenho em problemas com solução de referência
 
-**Pendente** (job 342298). O rift tem física demais para isolar o custo do Stokes e das partículas. Dois benchmarks clássicos, com solução de referência, completam a comparação:
+O rift tem física demais para isolar o custo do Stokes e das partículas. Dois benchmarks clássicos, com solução de referência, completam a comparação (job 342298, nó exclusivo):
 
 - **Crameri et al. (2012), caso 2**, o mesmo da Parte II: 3 repetições de 200 passos (24 processos), escalabilidade forte de 6 a 96 processos (100 passos) e a rodada inteira de 21 Myr nos dois códigos, no mesmo nó.
 - **van Keken et al. (1997), caso 1a** (instabilidade de Rayleigh-Taylor isoviscosa, sem superfície livre e, por isso, sem FSSA): em 2D (81 × 81), em 3D com um elemento em y (81 × 2 × 81, que deve repetir o 2D) e em 3D com a perturbação em x e em y (41 × 41 × 41, 1000 passos). Como não tem superfície livre, é o caso que permite comparar os dois códigos em 3D sem o bug 29.
 
+Tabela: Crameri e van Keken: tempo das rodadas, 24 processos (48 no van Keken 3D). {#tab:bench-tempo}
+| Caso | Passos | C++ (s) | Julia (s) | Julia / C++ |
+|--------------------------------|--------:|--------:|--------:|--------:|
+| Crameri, 200 passos (medianas de 3 repetições) | 200 | 247 | 288 | 1,17 |
+| Crameri, 21 Myr | 2100 | 2509 | 3014 | 1,20 |
+| Crameri no anel, 21 Myr | 2100 | 2736 | 3026 | 1,11 |
+| van Keken 2D, 81 × 81 | 4000 | 1006 | 1454 | 1,44 |
+| van Keken 3D quase 2D, 81 × 2 × 81 | 4000 | 2271 | 4713 | 2,08 |
+| van Keken 3D, 41 × 41 × 41 | 1000 | 21.569 | pendente | |
+
+Tabela: Crameri, escalabilidade forte: 100 passos, uma rodada por caso. {#tab:crameri-escala}
+| Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
+|--------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
+| 6 | 2,1 | 5,1 | 4,19 | 4,11 | 0,98 | 100% | 100% |
+| 12 | 1,4 | 4,3 | 2,20 | 2,39 | 1,09 | 95% | 86% |
+| 24 | 1,1 | 4,1 | 1,23 | 1,43 | 1,17 | 85% | 72% |
+| 48 | 1,0 | 4,2 | 0,77 | 0,98 | 1,28 | 68% | 52% |
+| 96 | 1,2 | 5,5 | 0,65 | 0,93 | 1,43 | 40% | 28% |
+
+Nestes benchmarks a viscosidade não depende da deformação, e o Stokes converge em uma iteração por passo. O custo está nas partículas: o Crameri tem 28 milhões (600 por elemento) e o van Keken, 1100 por elemento. Nesse regime o Julia é mais lento: 1,17 a 1,20 vez no Crameri, 1,44 vez no van Keken 2D e 2,08 vezes no van Keken 3D quase 2D. E escala pior: com 6 processos os dois empatam, mas com 96 o Julia leva 1,43 vez o tempo do C++ por passo (Tabela @tab:crameri-escala). Com poucas partículas por processo, sobra no Julia um custo por passo que não diminui com o número de processos; onde ele está (a troca das partículas entre os processos, a busca do elemento de cada partícula ou outra parte do passo) ainda não foi medido. No anel, o Julia leva quase o mesmo tempo que na caixa, e o C++ leva 9% mais (ele escreve as saídas em ASCII nesse branch). Medir onde está o tempo das partículas no Julia é um dos itens da seção "O que falta".
+
 Os testes locais acharam um bug novo no C++ (bug 36 do relatório de bugs): `Calc_dt_calor` troca os índices de `VecMax` e `VecMin` e divide pelo tamanho do elemento da componente errada. Quando o CFL limita o passo (o van Keken, mas não o Crameri, que fica em `dt_max` = 10 mil anos), o passo do C++ fica `dz/dx` = 1,094 vez o do Julia, e as soluções se separam (2e-2 na velocidade em 3 passos). O Julia ganhou a opção `dt_legacy = True`, que reproduz a regra do C++. Com ela, as soluções coincidem a $10^{-13}$ em 2D e no 3D quase 2D. No 3D completo, a diferença de $10^{-4}$ vem dos sorteios da adição e da remoção de partículas, a única diferença que sobra no protocolo.
+
+Nas rodadas longas do van Keken (com `dt_legacy` no Julia), os campos dos dois códigos coincidem, em 2D, a $10^{-13}$ até o passo 40 e a $2 \times 10^{-6}$ no passo 1000; depois, os sorteios das partículas os separam ($10^{-2}$ na velocidade no passo 2000). A Figura @fig:vankeken mostra o $v_{rms}$ nas unidades do artigo (velocidade em $\Delta\rho\, g\, h^2 / \eta$ = $10^{-7}$ m/s, tempo em $\eta / (\Delta\rho\, g\, h)$ = $10^{12}$ s). O primeiro pico é de 0,003135 em t = 210,5 nos dois códigos em 2D (van Keken et al. dão 0,003091 em t = 208,99; com as saídas a cada 13 unidades de tempo, o pico da rodada é aproximado) e 0,003105 no 3D quase 2D. O segundo pico (o diapiro secundário) vem mais tarde no 3D quase 2D que no 2D (t ≈ 1000 contra 870), igualmente nos dois códigos; a causa dessa diferença entre o 2D e o 3D quase 2D não foi investigada.
+
+![van Keken et al. (1997), caso 1a: $v_{rms}$ adimensional em 2D (81 × 81) e em 3D quase 2D (81 × 2 × 81), nos dois códigos, e o primeiro pico do artigo.](figures/v3/vankeken_v3.png){#fig:vankeken}
+
+## O PETSc com `-O3` e OpenBLAS
+
+A fatoração do MUMPS é a maior parte do tempo no rift (de 62% a 70% no diagnóstico do job 342315), e ela chama o BLAS. O PETSc da campanha usa o BLAS de referência, sem vetorização. Um PETSc 3.24.1 novo foi compilado no Hypatia com `-O3 -mavx2 -mfma` e `--download-openblas` (arch `opt-O3-openblas-v3.24.1-openmpi`), e os dois códigos foram compilados de novo contra ele, com as mesmas fontes (`~/opt/mandyoc_bench_O3` e `~/opt/mandyocjll_bench_O3`). O job 342319 (`scripts/v3/jobs/job_e10_petsc_O3.sh`, nó compartilhado, 40 processos, `-log_view`, `OPENBLAS_NUM_THREADS=1`) rodou os quatro binários alternados.
+
+Tabela: PETSc antigo × PETSc com `-O3` e OpenBLAS: tempo total (rift: medianas de 2 repetições), tempo da fatoração LU e do `MatSolve` do `-log_view`, e soluções de Stokes. {#tab:petsc}
+| Caso | Código | Antigo (s) | Novo (s) | Ganho | Fatoração LU, antigo / novo (s) | `MatSolve`, antigo / novo (s) | Soluções, antigo / novo |
+|------------------------|--------|--------:|--------:|--------:|------------:|------------:|------------:|
+| rift 1 km, 30 passos, MUMPS | C++ | 1076 | 589 | 1,83 | 724 / 242 | 215 / 207 | 161 / 161 |
+| rift 1 km, 30 passos, MUMPS | Julia | 1016 | 570 | 1,78 | 656 / 214 | 210 / 200 | 147 / 147 |
+| `model2` S, 5 passos, MUMPS | C++ | 516 | 182 | 2,84 | 422 / 87 | 81 / 82 | 18 / 18 |
+| `model2` S, 5 passos, MUMPS | Julia | 508 | 198 | 2,56 | 400 / 84 | 82 / 89 | 18 / 17 |
+| `model2` S, 5 passos, GMRES + GAMG | C++ | 375 | 362 | 1,04 | – | – | 18 / 18 |
+| `model2` S, 5 passos, GMRES + GAMG | Julia | 391 | 376 | 1,04 | – | – | 18 / 18 |
+
+O ganho está todo na fatoração do MUMPS, que usa o `dgemm` do BLAS: ela ficou 3 vezes mais rápida no rift 2D e 4,8 vezes no `model2` 3D. O `MatSolve` (as substituições, limitadas pela memória) e o GAMG quase não mudam. Os dois códigos fazem as mesmas soluções de Stokes com os dois PETSc. Com o PETSc novo, os dois empatam no rift (589 e 570 s): o tempo fora do PETSc fica pequeno nos dois.
+
+Em 8/12/2026 as instalações de produção no Hypatia passaram para o PETSc novo: o Mandyoc em `~/opt/mandyoc` (o binário antigo ficou em `bin/mandyoc_petsc_old`), o mandyocjll em `~/opt/mandyocjll` (a instalação antiga em `~/opt/mandyocjll_petsc_old`) e a arch do Hypatia no tapIOca. Os jobs precisam de `OPENBLAS_NUM_THREADS=1` (ou `OMP_NUM_THREADS=1`), para que o OpenBLAS não abra várias *threads* em cada processo MPI.
 
 # Parte II: validação das soluções
 
@@ -202,11 +383,42 @@ Os testes locais acharam um bug novo no C++ (bug 36 do relatório de bugs): `Cal
 
 {{V1:249:276:0}}
 
-**Pendente** (job 342288). O caso rodou de novo no Hypatia, nos dois códigos e com os dois pesos do FSSA: o C++ corrigido e o Julia nominal (o mesmo termo), o C++ antigo (ggciag `main`) e o Julia com `fssa_legacy` (o peso antigo). Responde às duas ressalvas da versão 1: falta da comparação com o FSSA antigo e com o Julia. As partículas estão sem perturbação (`particles_perturb_factor = 0`) nas quatro rodadas.
+### Os dois códigos e os dois pesos do FSSA (v3)
+
+O caso rodou de novo no Hypatia (job 342291, 40 processos, nó compartilhado), nos dois códigos e com os dois pesos do FSSA: o C++ corrigido (`benchmark_dez2026`) e o Julia nominal, que têm o mesmo termo, e o C++ antigo (ggciag `main`, com o bug 7) e o Julia com `fssa_legacy`, que têm o peso antigo. As partículas estão sem perturbação (`particles_perturb_factor = 0`) nas quatro rodadas. Isso responde às duas ressalvas acima.
+
+Tabela: Crameri caso 2 na v3: soerguimento máximo e diferença RMS para cada referência, em metros. {#tab:crameri-v3}
+| Rodada | 5 Myr | 10 Myr | 15 Myr | 21 Myr | RMS, I2VES | RMS, StagYY | RMS, Underworld | Tempo |
+|------------------------|--------:|--------:|--------:|--------:|--------:|--------:|------------:|--------:|
+| C++, FSSA corrigido | 476 | 707 | 821 | 815 | 21 | 25 | 75 | 3665 s |
+| Julia, FSSA nominal | 476 | 703 | 814 | 807 | 24 | 24 | 77 | 4707 s |
+| C++ antigo (bug 7) | 490 | 729 | 843 | 845 | 12 | 30 | 62 | 5903 s |
+| Julia, `fssa_legacy` | 489 | 726 | 842 | 844 | 12 | 29 | 63 | 4731 s |
+
+![Crameri caso 2 na v3. (a) Soerguimento nas quatro rodadas e nas referências. (b) Julia menos C++, com o mesmo peso do FSSA.](figures/v3/crameri_v3.png){#fig:crameri-v3}
+
+- **Os dois códigos concordam.** Com o mesmo peso, o soerguimento do Julia difere do C++ em no máximo 8 m (peso nominal) e 4 m (peso antigo), ao longo dos 21 Myr (Figura @fig:crameri-v3 b). Os campos coincidem a $10^{-11}$ nos primeiros passos e a 3% na velocidade no fim; a superfície difere no máximo 73 m em algum ponto aos 21 Myr. A separação vem, de novo, da adição e da remoção de partículas.
+- **O peso antigo levanta mais a superfície**, de 20 a 30 m (3% a 4%) a partir de 10 Myr, e fica mais perto do I2VES e mais longe do StagYY. As quatro rodadas ficam dentro da faixa das referências (o Underworld fica acima de todas). Nenhuma das curvas oscila: com $\Delta t$ = 10 mil anos, os dois pesos estabilizam a superfície, e o benchmark não diz qual deles é o certo (o nominal é o da formulação de Kaus et al., 2010).
+- **A rodada da versão 1** (branch `winkler`, partículas perturbadas, 8 processos num Mac) chegou a 844 m em 17,5 Myr; o C++ corrigido da v3 chega a 821 m em 15 Myr. A diferença de 25 m é do tamanho da diferença entre o I2VES e o StagYY e vem da versão do código e da posição inicial das partículas.
+- Os tempos são de um nó compartilhado e não se comparam; os tempos do Crameri num nó exclusivo estão na Tabela @tab:bench-tempo.
 
 ## Crameri et al. (2012), caso 2, no anel
 
-**Pendente** (job 342298). O mesmo caso num setor de anel: raio externo de 6371 km, 850 km de espessura e o mesmo arco de 2800 km no topo (25,2°), gravidade radial e a pluma como um círculo de 50 km de raio em coordenadas físicas (`scripts/v3/make_bench_cases.py`). Os dois códigos têm o anel: o C++ no branch `benchmark_annulus` do `mandyoc_jpm` (o `spherical_shell` com a correção do FSSA; a largura do elemento no termo é a do arco da linha de elementos) e o Julia no branch `benchmark_annulus` do mandyocjll (`benchmark_dez2026` com o anel e o `dt_legacy`). Num teste local de 3 passos (8 processos), as velocidades diferem $10^{-6}$ desde o passo 0, sem crescer: é a precisão das saídas ASCII do C++, que não tem as saídas zarr nesse branch. A curvatura deve mudar pouco o soerguimento (a pluma sobe para um topo menor que a base); a comparação com a caixa e com as referências mostra quanto.
+O mesmo caso num setor de anel: raio externo de 6371 km, 850 km de espessura e o mesmo arco de 2800 km no topo (25,2°), gravidade radial e a pluma como um círculo de 50 km de raio em coordenadas físicas (`scripts/v3/make_bench_cases.py`). Os dois códigos têm o anel: o C++ no branch `benchmark_annulus` do `mandyoc_jpm` (o `spherical_shell` com a correção do FSSA; a largura do elemento no termo é a do arco da linha de elementos) e o Julia no branch `benchmark_annulus` do mandyocjll (`benchmark_dez2026` com o anel e o `dt_legacy`). Num teste local de 3 passos (8 processos), as velocidades diferem $10^{-6}$ desde o passo 0, sem crescer: é a precisão das saídas ASCII do C++, que não tem as saídas zarr nesse branch. A curvatura deve mudar pouco o soerguimento (a pluma sobe para um topo menor que a base); a comparação com a caixa e com as referências mostra quanto.
+
+As rodadas de 21 Myr (job 342298, 24 processos, nó exclusivo) confirmam o teste local: no anel, os dois códigos ficam a $10^{-6}$ nos primeiros passos (a precisão das saídas ASCII do C++, convertidas para zarr com o `tools/txt2zarr.py` do `mandyoc_jpm`) e a 2% na velocidade no fim, e o soerguimento difere no máximo 6 m entre eles (Figura @fig:crameri-anel).
+
+Tabela: Crameri caso 2: soerguimento máximo na caixa e no anel, em metros (job 342298). {#tab:crameri-anel}
+| Rodada | 5 Myr | 10 Myr | 15 Myr | 21 Myr | RMS, I2VES | RMS, StagYY |
+|----------------|--------:|--------:|--------:|--------:|--------:|--------:|
+| C++, caixa | 475 | 706 | 817 | 812 | 22 | 25 |
+| Julia, caixa | 476 | 703 | 816 | 810 | 24 | 24 |
+| C++, anel | 488 | 724 | 832 | 818 | 10 | 23 |
+| Julia, anel | 488 | 727 | 829 | 813 | 11 | 22 |
+
+![Crameri caso 2 na caixa e no anel, nos dois códigos. (a) Soerguimento. (b) Anel menos caixa em cada código, e Julia menos C++ no anel.](figures/v3/crameri_anel_v3.png){#fig:crameri-anel}
+
+No anel, a superfície sobe de 13 a 24 m a mais que na caixa até 15 Myr, e a diferença diminui no fim (3 a 6 m aos 21 Myr), provavelmente porque a pluma sobe para um topo de raio menor e empurra uma coluna mais estreita. O efeito é pequeno, do tamanho da diferença entre as referências, e é o mesmo nos dois códigos. O vídeo `crameri_annulus_cpp_jll.mp4` (`scripts/v3/annulus_video.py`) mostra a viscosidade e as partículas dos dois códigos lado a lado, em coordenadas físicas.
 
 ## O anel
 
@@ -224,7 +436,18 @@ Os testes desta parte rodaram só no mandyocjll (versão 1). Eles mostram que os
 
 ## Crameri em malha refinada
 
-**Pendente** (job 342299). O caso 2 de Crameri em três malhas, só no Julia: a do exemplo (281 × 169, 10 × 5,06 km), uma refinada para 2,5 km onde a pluma sobe e a superfície se levanta (x de 1000 a 1800 km e os 350 km de cima; 10 km em x e 5 km em z fora disso; 541 × 241 nós) e uma uniforme de 2,5 km (1121 × 341). A malha refinada deve chegar perto da fina com um quarto dos nós. Com os elementos menores, o CFL limita o passo a cerca de 5,5 mil anos, metade do `dt_max` do caso: as rodadas refinada e fina têm quase o dobro dos passos.
+O caso 2 de Crameri em três malhas, só no Julia (job 342299, 48 processos, nó exclusivo): a do exemplo (281 × 169, 10 × 5,06 km), uma refinada para 2,5 km onde a pluma sobe e a superfície se levanta (x de 1000 a 1800 km e os 350 km de cima; 10 km em x e 5 km em z fora disso; 541 × 241 nós) e uma uniforme de 2,5 km (1121 × 341). A malha refinada deve chegar perto da fina com um quarto dos nós. Com os elementos menores, o CFL limita o passo a cerca de 5,5 mil anos, metade do `dt_max` do caso, quando a pluma sobe mais depressa.
+
+Tabela: Crameri caso 2 em três malhas (Julia): custo e soerguimento, em metros. Diferença para a malha de 2,5 km ao longo dos 21 Myr. {#tab:crameri-malhas}
+| Malha | Nós | Passos | Tempo | 5 Myr | 10 Myr | 15 Myr | 20 Myr | RMS para 2,5 km | Maior diferença para 2,5 km |
+|------------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|------------:|------------:|
+| 10 × 5 km | 47.489 | 2100 | 2136 s | 476 | 703 | 815 | 813 | 19 | 39 |
+| refinada | 130.381 | 2343 | 4211 s | 506 | 708 | 804 | 823 | 6 | 14 |
+| 2,5 km | 382.261 | 2339 | 6882 s | 505 | 723 | 809 | 824 | – | – |
+
+![Crameri caso 2 em três malhas (Julia). (a) Soerguimento. (b) Diferença para a malha de 2,5 km.](figures/v3/crameri_malhas_v3.png){#fig:crameri-malhas}
+
+O CFL limitou o passo em menos tempo que o previsto: as rodadas refinada e fina fizeram só 11% mais passos que a do exemplo. A malha refinada, com 34% dos nós da fina, levou 61% do tempo e ficou a 6 m (RMS) dela; a malha do exemplo fica a 19 m. A malha fina é a mais perto das referências (RMS de 14 m para o I2VES e 12 m para o StagYY). O ganho de tempo da malha refinada é menor que a razão do número de nós pelo mesmo motivo da malha refinada do rift: o passo é o mesmo nas duas, e o custo das partículas por elemento não muda.
 
 ## Malha refinada
 
@@ -254,24 +477,32 @@ Os números desta seção são os da versão 1. Eles **não** medem o desempenho
 
 # O que falta
 
-- **Os resultados da campanha v3** (Tabela @tab:jobs), que substituem as seções marcadas como pendentes.
-- **O bug 36 nos outros testes.** Nos rifts 2D os elementos são quadrados (1 × 1 e 2 × 2 km), e o bug não muda nada. No `model2` 3D (8 × 7,5 × 7,5 km), ele muda o passo quando o CFL o limita antes de `dt_max`: conferir nos `FD.out` dos testes 3D se isso aconteceu.
+- **Os dois resultados que ainda rodam**: o `rft_sed_melt` completo do Julia com a *weak seed* (job 342297; tempo, soluções de Stokes, comparação com o C++ e se o episódio de não convergência aparece) e o van Keken 3D completo do Julia (job 342298).
+- **A causa do episódio de não convergência do Julia.** Nos rifts de 1 km, os episódios longos (até 700 iterações) apareceram só no Julia, embora o C++ também tenha episódios menores. Comparar, no passo em que as trajetórias ainda estão próximas, o critério de convergência e a atualização da viscosidade entre as iterações dos dois códigos; ou reiniciar os dois códigos a partir do mesmo estado, antes do episódio.
+- **O custo das partículas no Julia.** No Crameri e no van Keken, o Julia é de 1,1 a 2,1 vezes mais lento e escala pior. Medir onde vai o tempo de um passo (avecção, troca entre processos, busca do elemento, adição e remoção) com poucos e com muitos processos.
+- **O bug 36 nos outros testes** não muda nada: nos rifts 2D os elementos são quadrados, e nos testes 3D do `model2` (solvers, RK4 e unidades) o passo ficou em `dt_max` = 10 mil anos em todos os passos, nos dois códigos.
 - **Os tempos do anel com o C++ em `-O2`**, no Mac mini, com o mesmo método da versão 1 (medianas de 3 rodadas alternadas).
 - **O FSSA do C++ em 3D** (bug 29). Hoje a comparação 3D é feita sem FSSA nos dois códigos. Com o termo corrigido também em 3D no C++, seria possível comparar os dois códigos com o FSSA em 3D.
 - **A adição e a remoção de partículas.** É a única fonte de diferença que sobra entre os códigos com o protocolo. Uma regra de sorteio comum, que não dependa do processo, deixaria as soluções iguais por mais tempo.
 - **O Makefile do Mandyoc.** Compilar com as opções do PETSc (`${PCC_FLAGS}` ou `${CXX_FLAGS}`) ou com `-O2` beneficia todos os usuários do Mandyoc, não só esta comparação.
+- **A escalabilidade com 192 processos**, que não rodou (o `mpirun` não achou os 192 *slots*), e os tempos da campanha com o PETSc novo, que agora é o de produção.
 
-# Conclusões provisórias
+# Conclusões
 
-- A versão 1 superestimava a vantagem do mandyocjll. A maior parte do "2,2 vezes mais rápido" vinha do peso do FSSA do C++ (bug 7), e a vantagem por passo (1,3 vez) foi medida contra o C++ sem otimização. Num teste curto no nó de login do Hypatia (rift de 2 km, L3, 4 processos, 2 passos), com o mesmo número de soluções de Stokes, o Julia levou 1,13 vez o tempo do C++ em `-O2` por passo. É uma única medida, num nó compartilhado; a campanha v3 dará o número certo.
-- Com a mesma física (FSSA, strain inicial e partículas iguais), os dois códigos dão a mesma solução a $10^{-7}$ na velocidade, em 2D e em 3D, nos primeiros passos.
-- Em 3D, os tempos da versão 1 comparavam o Julia com FSSA ao C++ sem FSSA (bug 29) e em `-O0`. As conclusões sobre os solvers (GMRES + GAMG é o melhor nos modelos grandes) não dependem disso, porque comparam solvers dentro do mesmo código.
-- As conclusões das Partes III e IV (malha refinada, FastScape, gargalo do Stokes em 3D) e a análise da memória não mudam.
+- **A versão 1 superestimava a vantagem do mandyocjll.** A maior parte do "2,2 vezes mais rápido" vinha do peso do FSSA do C++ (bug 7), e a vantagem por passo (1,3 vez) foi medida contra o C++ sem otimização. Com a mesma conta, o Julia leva de 1,15 a 1,18 vez o tempo do C++ em `-O2` por passo no rift 2D de 2 km (Tabela @tab:escada), e os dois empatam quando o tempo está no MUMPS (rift de 1 km, 3D).
+- **O tempo total depende mais das iterações não lineares que do código.** No `rft_sed_melt` completo, o Julia levou 1,91 vez o tempo do C++ por causa de um episódio de não convergência; por solução, 1,17 vez. Os dois códigos fazem as mesmas iterações até a primeira adição de partículas e depois seguem trajetórias diferentes do mesmo modelo.
+- **Onde o Julia perde é nas partículas**: 1,1 a 2,1 vezes mais lento no Crameri e no van Keken, e com eficiência paralela menor.
+- **O PETSc pesa mais que o código.** Compilar o PETSc com `-O3` e OpenBLAS ganha de 1,8 a 2,8 vezes com o MUMPS, nos dois códigos; a diferença entre eles fica em 15% a 20%.
+- **As soluções coincidem** com a mesma física: a $10^{-7}$ a $10^{-13}$ nos primeiros passos, e depois dentro do que a adição e a remoção de partículas separam (8 m em 815 m no Crameri). O Crameri, o anel e o van Keken concordam com as referências, e o peso antigo do FSSA levanta a superfície 3% a 4% a mais que o nominal.
+- **O Julia adimensional dá a mesma solução que em SI; o C++ adimensional não** (bug 27, 50% no strain do rift 2D).
+- **A *weak seed* fixa o lugar do rift** nos dois códigos e nas três malhas e não muda o custo por solução.
+- Em 3D, as conclusões sobre os solvers (GMRES + GAMG é o melhor nos modelos grandes) não mudam. As conclusões das Partes III e IV (malha refinada, FastScape, gargalo do Stokes em 3D) também não; a memória do Julia, medida de novo, é 1,26 vez a do C++ no máximo da rodada completa.
 
 # Arquivos
 
 - Versão 1: `desempenho_cpp_julia.md` (não foi alterada).
-- Scripts da v3: `scripts/v3/` (`resample_rft.py`, `compare_runs.py`, `analyze_v3.py`, `build_v2.py`) e os jobs em `scripts/v3/jobs/`.
+- Scripts da v3: `scripts/v3/` (`resample_rft.py`, `compare_runs.py`, `analyze_v3.py`, `fields_v3.py`, que roda no Hypatia, `fig_v3.py`, `annulus_video.py`, `build_v2.py`) e os jobs em `scripts/v3/jobs/`. Dados em `data/v3/` e figuras em `figures/v3/`.
+- PETSc novo no Hypatia: arch `opt-O3-openblas-v3.24.1-openmpi`; binários da comparação em `~/opt/mandyoc_bench_O3` e `~/opt/mandyocjll_bench_O3`.
 - C++: `~/opt/mandyoc_jpm_bench` (worktree do branch `benchmark_dez2026`, no Mac mini) e `~/opt/mandyoc_bench` no Hypatia.
 - Julia: `~/opt/mandyocjll_bench` (worktree do branch `benchmark_dez2026`) nos dois computadores.
 - Rodadas: `/scratch/jpmacedo/mandyocjll_tests/v3/` no Hypatia.
