@@ -1,6 +1,7 @@
 """Builds desempenho_cpp_julia.pdf from desempenho_cpp_julia.md with xelatex:  python3 docs/desempenho/scripts/build_pdf.py
 Another document: python3 docs/desempenho/scripts/build_pdf.py path/to/file.md  (writes path/to/file.pdf; figures are
-relative to its folder). The Markdown converter that docs/apostila/build_apostila.py used before the handbook was
+relative to its folder). The LaTeX goes to path/to/file.tex too, which xelatex builds by itself in that folder; the
+Markdown stays the source: edit it and run this again. The Markdown converter that docs/apostila/build_apostila.py used before the handbook was
 written in LaTeX.
 
 Markdown accepted: front matter (title, subtitle, author, date), # ## ### headings (numbered), paragraphs, **bold**,
@@ -32,6 +33,20 @@ def code(s):
     return r"\texttt{" + re.sub(r"(\\_|/|:|\(|,|\.)", r"\1\\allowbreak{}", esc(s)) + "}"
 
 
+def quotes(s, before):
+    """The straight double quotes of the Markdown as LaTeX quotes: ``word'' (opening after a space, a bracket or the start
+    of the text, closing otherwise)."""
+    prev = "".join(before)[-1:] or " "
+    res = []
+    for c in s:
+        if c == '"':
+            res.append("``" if prev in " ([{\u2014-/" else "''")
+        else:
+            res.append(c)
+        prev = c
+    return "".join(res)
+
+
 def inline(s):
     out = []
     for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*.+?\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
@@ -49,7 +64,7 @@ def inline(s):
             text, url = re.match(r"\[([^\]]+)\]\(([^)]+)\)", p).groups()
             out.append(r"\href{" + url.replace("%", r"\%").replace("#", r"\#") + "}{" + inline(text) + "}")
         else:
-            out.append(esc(p).replace('"', "''"))
+            out.append(quotes(esc(p), out))
     return "".join(out)
 
 
@@ -101,7 +116,7 @@ while i < len(L):
         o.append(r"\chapter{" + inline(l[2:]) + "}")
     elif l.startswith("!["):
         cap, path, label = re.match(r"!\[(.*)\]\(([^)]+)\)(?:\{#([\w:-]+)\})?\s*$", l).groups()
-        o += [r"\begin{figure}[htbp]\centering", r"\includegraphics[width=\linewidth]{" + str((HERE / path).resolve()) + "}",
+        o += [r"\begin{figure}[htbp]\centering", r"\includegraphics[width=\linewidth]{" + path + "}",
               r"\caption{" + inline(cap) + "}" + (r"\label{" + label + "}" if label else ""), r"\end{figure}"]
     elif l.startswith("Tabela: ") and i + 1 < len(L) and L[i + 1].startswith("|"):
         m = re.match(r"Tabela: (.*?)\s*(?:\{#([\w:-]+)\})?\s*$", l)
@@ -157,16 +172,16 @@ tex = r"""\documentclass[10pt,a4paper,oneside]{report}
 for key, val in (("@TITLE@", esc(meta["title"])), ("@SUB@", esc(meta["subtitle"])), ("@AUTHOR@", esc(meta.get("author", ""))),
                  ("@DATE@", esc(meta["date"])), ("@BODY@", "\n".join(o))):
     tex = tex.replace(key, val)
+src.with_suffix(".tex").write_text(tex)
 with tempfile.TemporaryDirectory() as d:
     Path(d, "a.tex").write_text(tex)
+    env = dict(__import__("os").environ, TEXINPUTS=f"{HERE}//:")
     for _ in range(3):
-        r = subprocess.run(["xelatex", "-interaction=nonstopmode", "a.tex"], cwd=d, capture_output=True, text=True)
+        r = subprocess.run(["xelatex", "-interaction=nonstopmode", "a.tex"], cwd=d, capture_output=True, text=True, env=env)
     if not Path(d, "a.pdf").exists():
         raise SystemExit(r.stdout[-3000:])
     for line in r.stdout.splitlines():
         if line.startswith("!") or "Missing character" in line:
             print(line)
     shutil.copy(Path(d, "a.pdf"), src.with_suffix(".pdf"))
-    if "-tex" in __import__("sys").argv:
-        shutil.copy(Path(d, "a.tex"), src.with_suffix(".tex"))
 print("ok")

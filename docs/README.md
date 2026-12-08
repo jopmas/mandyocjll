@@ -33,6 +33,8 @@ python3 docs/apostila/build_apostila.py                       # apostila/apostil
 (cd docs/apostila && xelatex apostila_julia.tex && xelatex apostila_julia.tex)   # apostila/apostila_julia.pdf
 python3 docs/bugs_mandyoc_cpp/build_pdf.py                    # bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf
 python3 docs/desempenho/scripts/build_pdf.py                  # desempenho/desempenho_cpp_julia.pdf
+python3 docs/desempenho/scripts/build_pdf.py docs/desempenho/desempenho_cpp_julia_v2.md   # desempenho_cpp_julia_v2.tex and .pdf
+(cd docs/desempenho && xelatex desempenho_cpp_julia_v2.tex && xelatex desempenho_cpp_julia_v2.tex)   # the same PDF from the .tex
 python3 docs/relatorio_zarr/scripts/make_report.py docs/relatorio_zarr   # relatorio_zarr/comparacao_zarr_ascii.pdf
 ```
 
