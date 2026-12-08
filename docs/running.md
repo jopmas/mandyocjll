@@ -36,6 +36,33 @@ code where it has no effect, is ignored. A layer with `weakening_seed` in `inter
 `-strain_seed`. A layer of `-seed` that does not exist stops the run (the C++ code writes out of the array, see the
 bugs document).
 
+## On a GPU (3D)
+
+With a PETSc built with CUDA, the 3D velocity solve runs on one GPU through PETSc options; the assembly, the
+particles and the temperature stay on the CPU, with Julia threads:
+
+```bash
+JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
+  -mat_type aijcusparse -dm_vec_type cuda -use_gpu_aware_mpi 0 \
+  -veloc_ksp_type gmres -veloc_pc_type gamg -veloc_pc_gamg_threshold 0.02 \
+  -matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu -mat_product_algorithm_backend_cpu
+```
+
+- Use 1 rank: several ranks sharing one GPU make the solve several times slower.
+- `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (without magmatism) and of the assembly.
+  `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
+  the threads.
+- The `*_backend_cpu` options keep the matrix products of the GAMG setup on the CPU: on the GPU they are about 8 times
+  faster, but the first setup needs much more GPU memory (16 GB for 0.5 million velocity unknowns). Without
+  `-matptap_backend_cpu -mat_product_algorithm_backend_cpu`, only the Galerkin product, repeated at every
+  assembly, runs on the GPU.
+- `-veloc_pc_gamg_threshold 0.02` reduced the GMRES iterations in the 3D rifts of tapIOca; 0.05, a larger GMRES
+  restart, other Chebyshev degrees and the rigid body modes as near null space were slower.
+- `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
+  COO assembly (for comparisons).
+
+Times and checks for the model2 rift: `docs/desempenho/gpu_model2.md`.
+
 ## What is printed
 
 ```
