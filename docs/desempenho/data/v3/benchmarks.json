@@ -143,6 +143,12 @@
    "steps": 0,
    "solves": 0,
    "ranks": 48
+  },
+  "jll": {
+   "seconds": 22323.2,
+   "steps": 1000,
+   "solves": 1000,
+   "ranks": 48
   }
  },
  "b2_malhas_crameri": {

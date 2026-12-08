@@ -2863,5 +2863,35 @@
   "solves_max": 0,
   "per_step_h1": 2.0049992094039917,
   "solves_h1": 0
+ },
+ {
+  "label": "seed_completa",
+  "folder": "seed/completa/jll",
+  "code": "jll",
+  "ranks": 48,
+  "rc": 0,
+  "seconds": 8598.2,
+  "steps": 800000,
+  "step0": 55.279423236846924,
+  "per_step": 0.010656486179232597,
+  "solves": 3333,
+  "solves_max": 9,
+  "per_step_h1": 0.0009372267037630081,
+  "solves_h1": 3333
+ },
+ {
+  "label": "b2_vk3d",
+  "folder": "b2/vk3d/jll",
+  "code": "jll",
+  "ranks": 48,
+  "rc": 0,
+  "seconds": 22323.2,
+  "steps": 1000,
+  "step0": 28.254493236541748,
+  "per_step": 22.294451348543166,
+  "solves": 1000,
+  "solves_max": 1,
+  "per_step_h1": 2.070407193183899,
+  "solves_h1": 500
  }
 ]

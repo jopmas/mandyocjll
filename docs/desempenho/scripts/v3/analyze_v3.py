@@ -199,8 +199,11 @@ scaling("seed_", "_seed")
 
 
 # ---- E2: the whole rft_sed_melt ----------------------------------------------------------------------------------
-full = [r for r in rows if r["label"] == "completa"]
-if full:
+def full_run(label, tag):
+    """The whole rft_sed_melt of the runs labelled label: completa{tag}.json/png (and the fields, if there)."""
+    full = [r for r in rows if r["label"] == label]
+    if not full:
+        return
     fig, (a, b) = plt.subplots(1, 2, figsize=(7.4, 2.8))
     res = {}
     for r in full:
@@ -227,14 +230,18 @@ if full:
                color=CPP if r["code"] == "cpp" else JL, label="C++ (-O2)" if r["code"] == "cpp" else "Julia")
     a.set_xlabel("passo"); a.set_ylabel("soluções de Stokes por passo"); a.set_title("média de 25 passos", loc="left"); a.legend()
     b.set_xlabel("passo"); b.set_ylabel("tempo desde o início (h)"); b.set_title("tempo acumulado", loc="left"); b.legend()
-    fig.savefig(FIG / "completa.png"); plt.close(fig)
-    json.dump(res, open(DATA / "completa.json", "w"), indent=1)
-    print("completa:", json.dumps(res, indent=1))
+    fig.savefig(FIG / f"completa{tag}.png"); plt.close(fig)
+    json.dump(res, open(DATA / f"completa{tag}.json", "w"), indent=1)
+    print(f"{label}:", json.dumps(res, indent=1))
     if all((RUNS / r["folder"] / "temperature.zarr").exists() for r in full):
         from compare_runs import compare
-        d = compare(RUNS / "completa/cpp", RUNS / "completa/jll")
-        json.dump(d, open(DATA / "completa_campos.json", "w"), indent=1)
-        print("completa, C++ x Julia:", {v: {k: f"{x:.1e}" for k, x in list(s.items())[::8]} for v, s in d.items()})
+        d = compare(*(RUNS / r["folder"] for r in sorted(full, key=lambda r: r["code"])))
+        json.dump(d, open(DATA / f"completa{tag}_campos.json", "w"), indent=1)
+        print(f"{label}, C++ x Julia:", {v: {k: f"{x:.1e}" for k, x in list(s.items())[::8]} for v, s in d.items()})
+
+
+full_run("completa", "")
+full_run("seed_completa", "_seed")
 
 # ---- E3: 3D solvers, RK4, units ------------------------------------------------------------------------------------
 sol = [r for r in rows if r["label"].startswith("solvers")]
