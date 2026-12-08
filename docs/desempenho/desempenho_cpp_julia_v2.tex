@@ -1,6 +1,7 @@
 \documentclass[10pt,a4paper,oneside]{report}
 \usepackage[a4paper,margin=2.3cm]{geometry}
 \usepackage{fontspec,longtable,booktabs,array,fancyvrb,needspace,graphicx,amsmath,xcolor,caption}
+\usepackage{colortbl}\newcommand{\thinrule}{\arrayrulecolor{black!22}\specialrule{0.3pt}{1.2pt}{1.2pt}\arrayrulecolor{black}}
 \usepackage[portuguese]{babel}
 \usepackage{tikz}\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
 \usepackage[hidelinks]{hyperref}
@@ -54,48 +55,48 @@ A Tabela \ref{tab:cenarios} lista todos os cenários desta apostila, com a parte
 
 \needspace{12\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.025\linewidth}>{\raggedright\arraybackslash}p{0.141\linewidth}>{\raggedright\arraybackslash}p{0.058\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.083\linewidth}>{\raggedright\arraybackslash}p{0.158\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.100\linewidth}}
-\caption{Os cenários. ``v1'' são as rodadas da versão 1, ``v3'' as desta versão. Todos em unidades SI (\texttt{nondimensionalization = False}), exceto onde indicado.}\label{tab:cenarios}\\\toprule
-\textbf{\#} & \textbf{Cenário} & \textbf{Parte} & \textbf{Dim., malha} & \textbf{Duração} & \textbf{Física} & \textbf{Códigos} & \textbf{Mesma física}\\\midrule\endhead\bottomrule\endlastfoot
-1 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, escada (v3) & I & 2D, 1200 × 400 km; 2 e 1 km & 100 e 50 passos & L1 viscoplástico; L2 + magmatismo; L3 + sedimentação & C++, Julia & sim\\
-2 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, escalabilidade (v3) & I & 2D, 1 km & 30 passos & L3 & C++, Julia & sim\\
-3 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (v3) & I & 2D, 1 km & 20 Myr & L3 & C++, Julia & sim\\
-4 & \texttt{model2}, solvers (v3) & I & 3D, 1600 × 60 × 300 km; malhas S, M e L & 5 passos & viscoplástico, sem FSSA & C++, Julia & sim\\
-5 & \texttt{model2}, RK4 (v3) & I & 3D, malha S & 30 passos & idem, RK4 & C++, Julia & sim\\
-6 & Unidades, \texttt{continental\_\allowbreak{}rift\_\allowbreak{}with\_\allowbreak{}magmatism} (v3) & I & 2D, 351 × 76 & 451 passos & magmatismo, RK4; SI e adimensional & C++, Julia & sim\\
-7 & Unidades, \texttt{model2} (v3) & I & 3D, malha S & 30 passos & RK4; SI e adimensional & C++, Julia & sim\\
-8 & Crameri et al. (2012), caso 2 (v3) & II & 2D, 2800 × 850 km; 281 × 169 & 21 Myr & viscoso, superfície livre & C++ e Julia, com os dois pesos do FSSA & sim, nos pares com o mesmo peso\\
-9 & Anel: viscosidade constante, setor e anel completo (v1) & II & 2D, anel & 10 a 51 passos & Ra = 1e5; reologia 19 com magmatismo e difusão & C++, Julia & na solução sim (\texttt{fssa\_\allowbreak{}legacy}); tempos com o C++ em \texttt{-O0}\\
-10 & Hernlund e Tackley (2008) (v1) & II & 2D, anel & estacionário & convecção, adimensional & C++, Julia & sim\\
-11 & \texttt{model2} longo (v1) & III & 3D, malha S & 50 Myr & viscoplástico & Julia & –\\
-12 & Malha refinada (v1) & III & 2D, 5 km, refinada e 1 km & 30 Myr & viscoplástico & Julia & –\\
-13 & FastScape 3D e 2D (v1) & III & 3D malha S; 2D 2 km & 30 Myr & FastScape, sedimentação & Julia & –\\
-14 & \texttt{rft3d\_\allowbreak{}D\_\allowbreak{}test50}, passo 0 (v1) & IV & 3D, 201 × 31 × 61 & 1 h & reologia 19, GAMG & C++, Julia & sim (passo 0, sem FSSA)\\
-15 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, primeira rodada e FSSA (v1) & histórico & 2D, 1 km & 20 Myr & L3 & C++, Julia & não\\
-16 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} com \textit{weak seed}: escada, escalabilidade e completo (v3) & I & idem 1 a 3 & idem 1 a 3 & L1 a L3, com \textit{weak seed} & C++, Julia & sim\\
-17 & Crameri caso 2, desempenho (v3) & I & 2D, 281 × 169 & 200 passos e 21 Myr & viscoso, superfície livre & C++, Julia & sim\\
-18 & Crameri caso 2 no anel (v3) & I e II & anel, setor de 25,2°, 281 × 169 & 21 Myr & idem, gravidade radial & C++, Julia & sim\\
-19 & van Keken et al. (1997), caso 1a (v3) & I e II & 2D 81 × 81; 3D 81 × 2 × 81 e 41 × 41 × 41 & 4000 e 1000 passos & Rayleigh-Taylor isoviscoso & C++, Julia & sim (com \texttt{dt\_\allowbreak{}legacy})\\
-20 & Crameri caso 2, malhas fina e refinada (v3) & III & 2D, 1121 × 341 e 541 × 241 & 21 Myr & viscoso, superfície livre & Julia & –\\
+\caption{Os cenários. ``v1'' são as rodadas da versão 1, ``v3'' as desta versão. Todos em unidades SI (\texttt{nondimensionalization = False}), exceto onde indicado.}\label{tab:cenarios}\\\toprule\textbf{\#} & \textbf{Cenário} & \textbf{Parte} & \textbf{Dim., malha} & \textbf{Duração} & \textbf{Física} & \textbf{Códigos} & \textbf{Mesma física}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{\#} & \textbf{Cenário} & \textbf{Parte} & \textbf{Dim., malha} & \textbf{Duração} & \textbf{Física} & \textbf{Códigos} & \textbf{Mesma física}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+1 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, escada (v3) & I & 2D, 1200 × 400 km; 2 e 1 km & 100 e 50 passos & L1 viscoplástico; L2 + magmatismo; L3 + sedimentação & C++, Julia & sim\\\thinrule
+2 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, escalabilidade (v3) & I & 2D, 1 km & 30 passos & L3 & C++, Julia & sim\\\thinrule
+3 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (v3) & I & 2D, 1 km & 20 Myr & L3 & C++, Julia & sim\\\thinrule
+4 & \texttt{model2}, solvers (v3) & I & 3D, 1600 × 60 × 300 km; malhas S, M e L & 5 passos & viscoplástico, sem FSSA & C++, Julia & sim\\\thinrule
+5 & \texttt{model2}, RK4 (v3) & I & 3D, malha S & 30 passos & idem, RK4 & C++, Julia & sim\\\thinrule
+6 & Unidades, \texttt{continental\_\allowbreak{}rift\_\allowbreak{}with\_\allowbreak{}magmatism} (v3) & I & 2D, 351 × 76 & 451 passos & magmatismo, RK4; SI e adimensional & C++, Julia & sim\\\thinrule
+7 & Unidades, \texttt{model2} (v3) & I & 3D, malha S & 30 passos & RK4; SI e adimensional & C++, Julia & sim\\\thinrule
+8 & Crameri et al. (2012), caso 2 (v3) & II & 2D, 2800 × 850 km; 281 × 169 & 21 Myr & viscoso, superfície livre & C++ e Julia, com os dois pesos do FSSA & sim, nos pares com o mesmo peso\\\thinrule
+9 & Anel: viscosidade constante, setor e anel completo (v1) & II & 2D, anel & 10 a 51 passos & Ra = 1e5; reologia 19 com magmatismo e difusão & C++, Julia & na solução sim (\texttt{fssa\_\allowbreak{}legacy}); tempos com o C++ em \texttt{-O0}\\\thinrule
+10 & Hernlund e Tackley (2008) (v1) & II & 2D, anel & estacionário & convecção, adimensional & C++, Julia & sim\\\thinrule
+11 & \texttt{model2} longo (v1) & III & 3D, malha S & 50 Myr & viscoplástico & Julia & –\\\thinrule
+12 & Malha refinada (v1) & III & 2D, 5 km, refinada e 1 km & 30 Myr & viscoplástico & Julia & –\\\thinrule
+13 & FastScape 3D e 2D (v1) & III & 3D malha S; 2D 2 km & 30 Myr & FastScape, sedimentação & Julia & –\\\thinrule
+14 & \texttt{rft3d\_\allowbreak{}D\_\allowbreak{}test50}, passo 0 (v1) & IV & 3D, 201 × 31 × 61 & 1 h & reologia 19, GAMG & C++, Julia & sim (passo 0, sem FSSA)\\\thinrule
+15 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}, primeira rodada e FSSA (v1) & histórico & 2D, 1 km & 20 Myr & L3 & C++, Julia & não\\\thinrule
+16 & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} com \textit{weak seed}: escada, escalabilidade e completo (v3) & I & idem 1 a 3 & idem 1 a 3 & L1 a L3, com \textit{weak seed} & C++, Julia & sim\\\thinrule
+17 & Crameri caso 2, desempenho (v3) & I & 2D, 281 × 169 & 200 passos e 21 Myr & viscoso, superfície livre & C++, Julia & sim\\\thinrule
+18 & Crameri caso 2 no anel (v3) & I e II & anel, setor de 25,2°, 281 × 169 & 21 Myr & idem, gravidade radial & C++, Julia & sim\\\thinrule
+19 & van Keken et al. (1997), caso 1a (v3) & I e II & 2D 81 × 81; 3D 81 × 2 × 81 e 41 × 41 × 41 & 4000 e 1000 passos & Rayleigh-Taylor isoviscoso & C++, Julia & sim (com \texttt{dt\_\allowbreak{}legacy})\\\thinrule
+20 & Crameri caso 2, malhas fina e refinada (v3) & III & 2D, 1121 × 341 e 541 × 241 & 21 Myr & viscoso, superfície livre & Julia & –\\\thinrule
 21 & Malha refinada e FastScape 2D com \textit{weak seed} (v3) & III & idem 12 e 13 (2D) & 30 Myr & idem, com \textit{weak seed} & Julia & –\\
 \end{longtable}}
 
-Os rifts 2D (cenários 1 a 3, 12, 13 e 15) rodaram \textbf{sem *weak seed}\textit{. O rift nasce no centro porque a crosta engrossa suavemente para o centro do modelo (o Moho desce de 72,5 para 77,5 km em x = 600 km) e por causa do strain inicial aleatório. Nos rifts do tapIOca, o costume é uma }weak seed\textit{: um bloco de 6 × 6 km no centro, logo acima do Moho, com a reologia da crosta inferior, C = 0,1 e \texttt{weakening\_\allowbreak{}seed} = 1 (as partículas começam com strain 1). Os cenários 16 e 21 repetem os rifts com essa }weak seed* (\texttt{scripts/\allowbreak{}v3/\allowbreak{}add\_\allowbreak{}weak\_\allowbreak{}seed.\allowbreak{}py}), e a seção ``Com e sem \textit{weak seed}'' compara as duas versões. O \texttt{model2} 3D (cenários 4, 5, 7 e 11) tem a sua \textit{seed} (camada 2 com C = 0,1 e strain 1, pelas opções \texttt{-seed 0,\allowbreak{}2 -strain\_\allowbreak{}seed 0.\allowbreak{}0,\allowbreak{}1.\allowbreak{}0}).
+Os rifts 2D (cenários 1 a 3, 12, 13 e 15) rodaram \textbf{sem \textit{weak seed}}. O rift nasce no centro porque a crosta engrossa suavemente para o centro do modelo (o Moho desce de 72,5 para 77,5 km em x = 600 km) e por causa do strain inicial aleatório. Nos rifts do tapIOca, o costume é uma \textit{weak seed}: um bloco de 6 × 6 km no centro, logo acima do Moho, com a reologia da crosta inferior, C = 0,1 e \texttt{weakening\_\allowbreak{}seed} = 1 (as partículas começam com strain 1). Os cenários 16 e 21 repetem os rifts com essa \textit{weak seed} (\texttt{scripts/\allowbreak{}v3/\allowbreak{}add\_\allowbreak{}weak\_\allowbreak{}seed.\allowbreak{}py}), e a seção ``Com e sem \textit{weak seed}'' compara as duas versões. O \texttt{model2} 3D (cenários 4, 5, 7 e 11) tem a sua \textit{seed} (camada 2 com C = 0,1 e strain 1, pelas opções \texttt{-seed 0,\allowbreak{}2 -strain\_\allowbreak{}seed 0.\allowbreak{}0,\allowbreak{}1.\allowbreak{}0}).
 
 \chapter{O que mudou em relação à versão 1}
 
 \needspace{12\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.302\linewidth}>{\raggedright\arraybackslash}p{0.302\linewidth}>{\raggedright\arraybackslash}p{0.302\linewidth}}
-\caption{Problemas da versão 1 e o que foi feito na versão 2.}\label{tab:mudancas}\\\toprule
-\textbf{Problema na versão 1} & \textbf{Efeito} & \textbf{Na versão 2}\\\midrule\endhead\bottomrule\endlastfoot
-Peso do FSSA do C++ 5 vezes o nominal em 2D (bug 7) & iterações não lineares diferentes; C++ chega a 700 iterações sem convergir & C++ com o FSSA corrigido (commit \texttt{76780fc}), que é o mesmo termo do Julia nominal\\
-FSSA sem efeito no C++ em 3D (bug 29), com FSSA no Julia & física diferente em todos os testes 3D & Julia com \texttt{fssa\_\allowbreak{}legacy = True} em 3D: sem o termo, como no C++\\
-C++ compilado sem otimização (\texttt{-O0}) & tempo do C++ inflado em tudo o que não é PETSc (montagem, partículas, superfície) & C++ com \texttt{-O2 -mavx2 -mfma}; o \texttt{-O0} roda uma vez, para medir a diferença\\
-Strain inicial aleatório e posição das partículas sorteados de forma diferente & soluções diferentes (rift em outro lugar) & \texttt{random\_\allowbreak{}strain\_\allowbreak{}legacy = True} no Julia (a regra do C++) e \texttt{particles\_\allowbreak{}perturb\_\allowbreak{}factor = 0} nos dois\\
-Três versões do C++ & resultados de seções diferentes não se comparam & uma só: branch \texttt{benchmark\_\allowbreak{}dez2026} do \texttt{mandyoc\_\allowbreak{}jpm}\\
-Nós compartilhados, uma rodada por caso & variação de tempo desconhecida (e nós disputando memória) & nó exclusivo, C++ e Julia alternados no mesmo nó, 3 repetições\\
-Física subindo sem controle entre os testes & não se sabe que parte do código custa mais & escada L1, L2 e L3 no mesmo cenário, em duas resoluções\\
-Sem escalabilidade & – & 12 a 192 processos no mesmo cenário\\
-Crameri só no C++ & sem comparação C++ × Julia nem com o FSSA antigo & os dois códigos, com os dois pesos do FSSA\\
+\caption{Problemas da versão 1 e o que foi feito na versão 2.}\label{tab:mudancas}\\\toprule\textbf{Problema na versão 1} & \textbf{Efeito} & \textbf{Na versão 2}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Problema na versão 1} & \textbf{Efeito} & \textbf{Na versão 2}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Peso do FSSA do C++ 5 vezes o nominal em 2D (bug 7) & iterações não lineares diferentes; C++ chega a 700 iterações sem convergir & C++ com o FSSA corrigido (commit \texttt{76780fc}), que é o mesmo termo do Julia nominal\\\thinrule
+FSSA sem efeito no C++ em 3D (bug 29), com FSSA no Julia & física diferente em todos os testes 3D & Julia com \texttt{fssa\_\allowbreak{}legacy = True} em 3D: sem o termo, como no C++\\\thinrule
+C++ compilado sem otimização (\texttt{-O0}) & tempo do C++ inflado em tudo o que não é PETSc (montagem, partículas, superfície) & C++ com \texttt{-O2 -mavx2 -mfma}; o \texttt{-O0} roda uma vez, para medir a diferença\\\thinrule
+Strain inicial aleatório e posição das partículas sorteados de forma diferente & soluções diferentes (rift em outro lugar) & \texttt{random\_\allowbreak{}strain\_\allowbreak{}legacy = True} no Julia (a regra do C++) e \texttt{particles\_\allowbreak{}perturb\_\allowbreak{}factor = 0} nos dois\\\thinrule
+Três versões do C++ & resultados de seções diferentes não se comparam & uma só: branch \texttt{benchmark\_\allowbreak{}dez2026} do \texttt{mandyoc\_\allowbreak{}jpm}\\\thinrule
+Nós compartilhados, uma rodada por caso & variação de tempo desconhecida (e nós disputando memória) & nó exclusivo, C++ e Julia alternados no mesmo nó, 3 repetições\\\thinrule
+Física subindo sem controle entre os testes & não se sabe que parte do código custa mais & escada L1, L2 e L3 no mesmo cenário, em duas resoluções\\\thinrule
+Sem escalabilidade & – & 12 a 192 processos no mesmo cenário\\\thinrule
+Crameri só no C++ & sem comparação C++ × Julia nem com o FSSA antigo & os dois códigos, com os dois pesos do FSSA\\\thinrule
 Testes só do Julia misturados com as comparações & leitura confusa & Parte III separada\\
 \end{longtable}}
 
@@ -127,11 +128,11 @@ Antes das rodadas longas, os dois códigos rodaram os mesmos casos curtos, e os 
 
 \needspace{8\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.208\linewidth}>{\raggedright\arraybackslash}p{0.042\linewidth}>{\raggedright\arraybackslash}p{0.076\linewidth}>{\raggedright\arraybackslash}p{0.076\linewidth}>{\raggedright\arraybackslash}p{0.208\linewidth}>{\raggedright\arraybackslash}p{0.125\linewidth}>{\raggedright\arraybackslash}p{0.069\linewidth}}
-\caption{C++ × Julia com o protocolo, em casos curtos. 2D: \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} reamostrado (FSSA, magmatismo com extração, \texttt{theunissen\_\allowbreak{}sedimentation}, strain aleatório 0,3), 4 processos. 3D: \texttt{model2} na malha S, MUMPS.}\label{tab:validacao}\\\toprule
-\textbf{Caso} & \textbf{Passos} & \textbf{Velocidade} & \textbf{Temperatura} & \textbf{Strain} & \textbf{log da viscosidade} & \textbf{Superfície}\\\midrule\endhead\bottomrule\endlastfoot
-2D, 241 × 81, Mac, perturbação 0,7 (sem o protocolo) & 5 & 1e-2 a 4e-2 & 2e-5 & 5e-3 & 2e-3 & 6 m\\
-2D, 241 × 81, Mac, com o protocolo & 5 & 4e-8 a 9e-8 & 8e-10 & 5e-10 (passo 0) e 3e-4 (passo 5) & 1e-9 & 0,7 m\\
-2D, 601 × 201, Hypatia (binários finais), com o protocolo & 2 & 3e-8 a 1e-7 & 2e-10 & 5e-10 e 8e-5 & 3e-9 & 0,16 m\\
+\caption{C++ × Julia com o protocolo, em casos curtos. 2D: \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} reamostrado (FSSA, magmatismo com extração, \texttt{theunissen\_\allowbreak{}sedimentation}, strain aleatório 0,3), 4 processos. 3D: \texttt{model2} na malha S, MUMPS.}\label{tab:validacao}\\\toprule\textbf{Caso} & \textbf{Passos} & \textbf{Velocidade} & \textbf{Temperatura} & \textbf{Strain} & \textbf{log da viscosidade} & \textbf{Superfície}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Passos} & \textbf{Velocidade} & \textbf{Temperatura} & \textbf{Strain} & \textbf{log da viscosidade} & \textbf{Superfície}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+2D, 241 × 81, Mac, perturbação 0,7 (sem o protocolo) & 5 & 1e-2 a 4e-2 & 2e-5 & 5e-3 & 2e-3 & 6 m\\\thinrule
+2D, 241 × 81, Mac, com o protocolo & 5 & 4e-8 a 9e-8 & 8e-10 & 5e-10 (passo 0) e 3e-4 (passo 5) & 1e-9 & 0,7 m\\\thinrule
+2D, 601 × 201, Hypatia (binários finais), com o protocolo & 2 & 3e-8 a 1e-7 & 2e-10 & 5e-10 e 8e-5 & 3e-9 & 0,16 m\\\thinrule
 3D, 201 × 9 × 41, Mac, com o protocolo & 2 & 4e-8 a 7e-7 & 1e-8 & 5e-10 a 1e-9 & – & –\\
 \end{longtable}}
 
@@ -154,19 +155,19 @@ Os jobs da Parte I pedem um nó inteiro (\texttt{--exclusive}, 192 núcleos e 38
 
 \needspace{12\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.309\linewidth}>{\raggedright\arraybackslash}p{0.309\linewidth}>{\raggedright\arraybackslash}p{0.288\linewidth}}
-\caption{Jobs da campanha v3 no Hypatia.}\label{tab:jobs}\\\toprule
-\textbf{Job} & \textbf{Conteúdo} & \textbf{Nó}\\\midrule\endhead\bottomrule\endlastfoot
-342285 \texttt{v3-escada} & escada L1–L3 (2 e 1 km, 3 repetições), C++ \texttt{-O0}, escalabilidade (12 a 192 processos) & exclusivo\\
-342286 \texttt{v3-completa} & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (20 Myr), C++ e depois Julia, com a memória & exclusivo\\
-342287 \texttt{v3-3d} & solvers 3D (S, M, L), RK4 3D, unidades 2D e 3D & exclusivo\\
-342288 \texttt{v3-crameri} & Crameri caso 2: C++ corrigido, C++ antigo, Julia nominal e Julia \texttt{fssa\_\allowbreak{}legacy} & compartilhado (40 processos)\\
-342290 \texttt{v3-escada-L12}, 342291 \texttt{v3-crameri} & os níveis L1 e L2 da escada e o Crameri, de novo (os primeiros falharam na configuração) & exclusivo; compartilhado\\
-342292 \texttt{v3s-valid} & validação da \textit{weak seed}: C++ × Julia, 20 passos, 2 km & compartilhado (24 processos)\\
-342296 \texttt{v3s-escada}, 342297 \texttt{v3s-completa} & escada, escalabilidade e \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo com a \textit{weak seed} & exclusivo\\
-342293 a 342295 \texttt{v3s-ref}, \texttt{v3s-fine}, \texttt{v3s-fs2d} & malha refinada e FastScape 2D com a \textit{weak seed}, só Julia & compartilhado (40 processos)\\
-342298 \texttt{v3b-codigos} & Crameri (200 passos × 3, escalabilidade, 21 Myr), Crameri no anel, van Keken 2D e 3D, nos dois códigos & exclusivo\\
-342299 \texttt{v3b-malhas} & Crameri nas malhas de 10 × 5 km, refinada e de 2,5 km, só Julia & exclusivo\\
-342315 \texttt{v3d-diag} & diagnóstico do episódio de não convergência: \texttt{-log\_\allowbreak{}view} em 30 passos; C++ com 40 e 32 processos por 400 passos & compartilhado (40 processos)\\
+\caption{Jobs da campanha v3 no Hypatia.}\label{tab:jobs}\\\toprule\textbf{Job} & \textbf{Conteúdo} & \textbf{Nó}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Job} & \textbf{Conteúdo} & \textbf{Nó}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+342285 \texttt{v3-escada} & escada L1–L3 (2 e 1 km, 3 repetições), C++ \texttt{-O0}, escalabilidade (12 a 192 processos) & exclusivo\\\thinrule
+342286 \texttt{v3-completa} & \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (20 Myr), C++ e depois Julia, com a memória & exclusivo\\\thinrule
+342287 \texttt{v3-3d} & solvers 3D (S, M, L), RK4 3D, unidades 2D e 3D & exclusivo\\\thinrule
+342288 \texttt{v3-crameri} & Crameri caso 2: C++ corrigido, C++ antigo, Julia nominal e Julia \texttt{fssa\_\allowbreak{}legacy} & compartilhado (40 processos)\\\thinrule
+342290 \texttt{v3-escada-L12}, 342291 \texttt{v3-crameri} & os níveis L1 e L2 da escada e o Crameri, de novo (os primeiros falharam na configuração) & exclusivo; compartilhado\\\thinrule
+342292 \texttt{v3s-valid} & validação da \textit{weak seed}: C++ × Julia, 20 passos, 2 km & compartilhado (24 processos)\\\thinrule
+342296 \texttt{v3s-escada}, 342297 \texttt{v3s-completa} & escada, escalabilidade e \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo com a \textit{weak seed} & exclusivo\\\thinrule
+342293 a 342295 \texttt{v3s-ref}, \texttt{v3s-fine}, \texttt{v3s-fs2d} & malha refinada e FastScape 2D com a \textit{weak seed}, só Julia & compartilhado (40 processos)\\\thinrule
+342298 \texttt{v3b-codigos} & Crameri (200 passos × 3, escalabilidade, 21 Myr), Crameri no anel, van Keken 2D e 3D, nos dois códigos & exclusivo\\\thinrule
+342299 \texttt{v3b-malhas} & Crameri nas malhas de 10 × 5 km, refinada e de 2,5 km, só Julia & exclusivo\\\thinrule
+342315 \texttt{v3d-diag} & diagnóstico do episódio de não convergência: \texttt{-log\_\allowbreak{}view} em 30 passos; C++ com 40 e 32 processos por 400 passos & compartilhado (40 processos)\\\thinrule
 342319 \texttt{v3p-petsc} & o PETSc da campanha contra o PETSc compilado com \texttt{-O3} e OpenBLAS, nos dois códigos & compartilhado (40 processos)\\
 \end{longtable}}
 
@@ -193,13 +194,13 @@ Os níveis L1 e L2 rodaram no job 342290 (a primeira rodada, no 342285, falhou n
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.085\linewidth}>{\raggedright\arraybackslash}p{0.122\linewidth}>{\raggedright\arraybackslash}p{0.085\linewidth}>{\raggedright\arraybackslash}p{0.085\linewidth}>{\raggedright\arraybackslash}p{0.085\linewidth}>{\raggedright\arraybackslash}p{0.122\linewidth}>{\raggedright\arraybackslash}p{0.085\linewidth}}
-\caption{Escada de física, sem \textit{weak seed}, 48 processos, nó exclusivo (medianas de 3 repetições; C++ \texttt{-O0}, uma rodada).}\label{tab:escada}\\\toprule
-\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)} & \textbf{C++ \texttt{-O0} / \texttt{-O2}}\\\midrule\endhead\bottomrule\endlastfoot
-2 km, L1 & 16 / 19 & 240 / 234 & 2,77 & 3,24 & 1,17 & 1,25 & –\\
-2 km, L2 & 17 / 19 & 240 / 234 & 2,83 & 3,25 & 1,15 & 1,24 & –\\
-2 km, L3 & 16 / 19 & 233 / 235 & 2,71 & 3,18 & 1,18 & 1,21 & 1,14\\
-1 km, L1 & 57 / 63 & 131 / 140 & 11,72 & 13,66 & 1,17 & 0,86 & –\\
-1 km, L2 & 57 / 61 & 131 / 140 & 11,83 & 13,15 & 1,11 & 0,81 & –\\
+\caption{Escada de física, sem \textit{weak seed}, 48 processos, nó exclusivo (medianas de 3 repetições; C++ \texttt{-O0}, uma rodada).}\label{tab:escada}\\\toprule\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)} & \textbf{C++ \texttt{-O0} / \texttt{-O2}}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)} & \textbf{C++ \texttt{-O0} / \texttt{-O2}}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+2 km, L1 & 16 / 19 & 240 / 234 & 2,77 & 3,24 & 1,17 & 1,25 & –\\\thinrule
+2 km, L2 & 17 / 19 & 240 / 234 & 2,83 & 3,25 & 1,15 & 1,24 & –\\\thinrule
+2 km, L3 & 16 / 19 & 233 / 235 & 2,71 & 3,18 & 1,18 & 1,21 & 1,14\\\thinrule
+1 km, L1 & 57 / 63 & 131 / 140 & 11,72 & 13,66 & 1,17 & 0,86 & –\\\thinrule
+1 km, L2 & 57 / 61 & 131 / 140 & 11,83 & 13,15 & 1,11 & 0,81 & –\\\thinrule
 1 km, L3 & 63 / 58 & 134 / 137 & 13,42 & 12,51 & 0,93 & 0,95 & 1,09\\
 \end{longtable}}
 
@@ -225,12 +226,12 @@ O L3 em 1 km rodou 30 passos com 12, 24, 48, 96 e 192 processos, nos dois códig
 A rodada com 192 processos não rodou: o OpenMPI não achou 192 \textit{slots} no nó (o job pediu 192 tarefas, mas o \texttt{mpirun} não as viu). A Tabela \ref{tab:escala} e a Figura \ref{fig:escala} mostram as outras.
 
 \needspace{8\baselineskip}
-{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.117\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}}
-\caption{Escalabilidade forte, L3 em 1 km, sem \textit{weak seed}, 30 passos, tempos da primeira metade (passos 1 a 15), uma rodada por caso.}\label{tab:escala}\\\toprule
-\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\bottomrule\endlastfoot
-12 & 132 & 154 & 83 / 83 & 31,66 & 36,01 & 1,14 & 100\% & 100\%\\
-24 & 77 & 74 & 83 / 83 & 18,04 & 17,31 & 0,96 & 88\% & 104\%\\
-48 & 60 & 65 & 83 / 83 & 13,43 & 14,71 & 1,10 & 59\% & 61\%\\
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}}
+\caption{Escalabilidade forte, L3 em 1 km, sem \textit{weak seed}, 30 passos, tempos da primeira metade (passos 1 a 15), uma rodada por caso.}\label{tab:escala}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+12 & 132 & 154 & 83 / 83 & 31,66 & 36,01 & 1,14 & 100\% & 100\%\\\thinrule
+24 & 77 & 74 & 83 / 83 & 18,04 & 17,31 & 0,96 & 88\% & 104\%\\\thinrule
+48 & 60 & 65 & 83 / 83 & 13,43 & 14,71 & 1,10 & 59\% & 61\%\\\thinrule
 96 & 62 & 73 & 83 / 83 & 13,24 & 15,66 & 1,18 & 30\% & 29\%\\
 \end{longtable}}
 
@@ -247,9 +248,9 @@ O L3 em 1 km por 20 Myr, com 48 processos: o C++ e depois o Julia, no mesmo nó 
 
 \needspace{6\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.087\linewidth}>{\raggedright\arraybackslash}p{0.123\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}}
-\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (L3, 1 km, 20 Myr, 2002 passos), sem \textit{weak seed}, 48 processos, nó exclusivo. Memória: o máximo da soma dos 48 processos, em GB.}\label{tab:completa}\\\toprule
-\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endhead\bottomrule\endlastfoot
-C++ (\texttt{-O2}) & 10.017 s (2,8 h) & 4125 & 2,43 s & 19 & 0 & 27,8 & 19,2 & 19,0\\
+\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (L3, 1 km, 20 Myr, 2002 passos), sem \textit{weak seed}, 48 processos, nó exclusivo. Memória: o máximo da soma dos 48 processos, em GB.}\label{tab:completa}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+C++ (\texttt{-O2}) & 10.017 s (2,8 h) & 4125 & 2,43 s & 19 & 0 & 27,8 & 19,2 & 19,0\\\thinrule
 Julia & 19.091 s (5,3 h) & 6717 & 2,84 s & 700 & 1 & 40,2 & 24,2 & 23,8\\
 \end{longtable}}
 
@@ -308,11 +309,11 @@ Dois dos jobs dividiram um nó, e o script também contou os processos do outro 
 
 \needspace{8\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.311\linewidth}>{\raggedright\arraybackslash}p{0.062\linewidth}>{\raggedright\arraybackslash}p{0.062\linewidth}>{\raggedright\arraybackslash}p{0.073\linewidth}>{\raggedright\arraybackslash}p{0.239\linewidth}>{\raggedright\arraybackslash}p{0.083\linewidth}}
-\caption{Memória do \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} com 48 processos, média depois do passo 50 (no C++, das amostras da última hora), em GB, e tempo dos 400 passos.}\label{tab:memoria}\\\toprule
-\textbf{Caso} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima} & \textbf{Anônima, maior processo} & \textbf{Tempo}\\\midrule\endhead\bottomrule\endlastfoot
-Julia & 41,8 & 24,3 & 23,9 & 0,62 & 4333 s\\
-Julia, \texttt{--heap-size-hint=1G} & 41,6 & 24,3 & 23,9 & 0,63 & 5121 s\\
-Julia, \texttt{--heap-size-hint=300M} & 41,7 & 24,2 & 23,7 & 0,63 & 4527 s\\
+\caption{Memória do \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} com 48 processos, média depois do passo 50 (no C++, das amostras da última hora), em GB, e tempo dos 400 passos.}\label{tab:memoria}\\\toprule\textbf{Caso} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima} & \textbf{Anônima, maior processo} & \textbf{Tempo}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima} & \textbf{Anônima, maior processo} & \textbf{Tempo}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Julia & 41,8 & 24,3 & 23,9 & 0,62 & 4333 s\\\thinrule
+Julia, \texttt{--heap-size-hint=1G} & 41,6 & 24,3 & 23,9 & 0,63 & 5121 s\\\thinrule
+Julia, \texttt{--heap-size-hint=300M} & 41,7 & 24,2 & 23,7 & 0,63 & 4527 s\\\thinrule
 C++ & 18,1 & 11,7 & 11,6 & 0,37 & 21.596 s\\
 \end{longtable}}
 
@@ -360,13 +361,13 @@ Os mesmos 5 passos do \texttt{model2} (SI, \texttt{denok} = $10^{-14} \Delta z^2
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.055\linewidth}>{\raggedright\arraybackslash}p{0.221\linewidth}>{\raggedright\arraybackslash}p{0.124\linewidth}>{\raggedright\arraybackslash}p{0.124\linewidth}>{\raggedright\arraybackslash}p{0.124\linewidth}>{\raggedright\arraybackslash}p{0.180\linewidth}}
-\caption{Solvers 3D na v3: tempo total de 5 passos (medianas de 3 repetições na malha S; uma rodada nas malhas M e L) e soluções de Stokes.}\label{tab:solvers-v3}\\\toprule
-\textbf{Malha} & \textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia}\\\midrule\endhead\bottomrule\endlastfoot
-S & MUMPS & 236 & 231 & 0,98 & 18 / 17\\
-S & GMRES + GAMG & 94 & 114 & 1,22 & 18 / 18\\
-S & GMRES + bjacobi & 980 & 1010 & 1,03 & 18 / 18\\
-M & MUMPS & 2650 & 2464 & 0,93 & 18 / 17\\
-M & GMRES + GAMG & 676 & 688 & 1,02 & 18 / 18\\
+\caption{Solvers 3D na v3: tempo total de 5 passos (medianas de 3 repetições na malha S; uma rodada nas malhas M e L) e soluções de Stokes.}\label{tab:solvers-v3}\\\toprule\textbf{Malha} & \textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Malha} & \textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+S & MUMPS & 236 & 231 & 0,98 & 18 / 17\\\thinrule
+S & GMRES + GAMG & 94 & 114 & 1,22 & 18 / 18\\\thinrule
+S & GMRES + bjacobi & 980 & 1010 & 1,03 & 18 / 18\\\thinrule
+M & MUMPS & 2650 & 2464 & 0,93 & 18 / 17\\\thinrule
+M & GMRES + GAMG & 676 & 688 & 1,02 & 18 / 18\\\thinrule
 L & GMRES + GAMG & 6533 & 6543 & 1,00 & 23 / 23\\
 \end{longtable}}
 
@@ -374,10 +375,10 @@ Com a mesma física, os dois códigos empatam em 3D: a razão fica entre 0,93 e 
 
 \needspace{7\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.064\linewidth}>{\raggedright\arraybackslash}p{0.140\linewidth}>{\raggedright\arraybackslash}p{0.118\linewidth}>{\raggedright\arraybackslash}p{0.107\linewidth}>{\raggedright\arraybackslash}p{0.140\linewidth}>{\raggedright\arraybackslash}p{0.097\linewidth}>{\raggedright\arraybackslash}p{0.140\linewidth}}
-\caption{Tempo de 5 passos do \texttt{model2} 3D com cada solver de Stokes, em três malhas.}\label{tab:solvers}\\\toprule
-\textbf{Malha} & \textbf{Nós} & \textbf{Julia MUMPS} & \textbf{Julia GAMG} & \textbf{Julia bjacobi} & \textbf{C++ MUMPS} & \textbf{C++ iterativo}\\\midrule\endhead\bottomrule\endlastfoot
-S & 201 × 9 × 41 & 579 s & 221 s & 1425 s & 757 s & 2074 s\\
-M & 201 × 21 × 41 & 5989 s & 1265 s & 8002 s & 6545 s & 10.605 s\\
+\caption{Tempo de 5 passos do \texttt{model2} 3D com cada solver de Stokes, em três malhas.}\label{tab:solvers}\\\toprule\textbf{Malha} & \textbf{Nós} & \textbf{Julia MUMPS} & \textbf{Julia GAMG} & \textbf{Julia bjacobi} & \textbf{C++ MUMPS} & \textbf{C++ iterativo}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Malha} & \textbf{Nós} & \textbf{Julia MUMPS} & \textbf{Julia GAMG} & \textbf{Julia bjacobi} & \textbf{C++ MUMPS} & \textbf{C++ iterativo}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+S & 201 × 9 × 41 & 579 s & 221 s & 1425 s & 757 s & 2074 s\\\thinrule
+M & 201 × 21 × 41 & 5989 s & 1265 s & 8002 s & 6545 s & 10.605 s\\\thinrule
 L & 401 × 41 × 81 & sem memória & 9938 s & não convergiu &  & \\
 \end{longtable}}
 
@@ -401,9 +402,9 @@ O \texttt{model2} com RK4 rodou 30 passos, com MUMPS e com GMRES + bjacobi (job 
 
 \needspace{6\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.192\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.156\linewidth}>{\raggedright\arraybackslash}p{0.156\linewidth}}
-\caption{RK4 em 3D, \texttt{model2} na malha S, 30 passos, 48 processos.}\label{tab:rk4}\\\toprule
-\textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia} & \textbf{Por solução, Julia / C++}\\\midrule\endhead\bottomrule\endlastfoot
-MUMPS & 461 & 554 & 1,20 & 62 / 70 & 1,06\\
+\caption{RK4 em 3D, \texttt{model2} na malha S, 30 passos, 48 processos.}\label{tab:rk4}\\\toprule\textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia} & \textbf{Por solução, Julia / C++}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Solver} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++} & \textbf{Soluções, C++ / Julia} & \textbf{Por solução, Julia / C++}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+MUMPS & 461 & 554 & 1,20 & 62 / 70 & 1,06\\\thinrule
 GMRES + bjacobi & 2388 & 2582 & 1,08 & 63 / 69 & 0,99\\
 \end{longtable}}
 
@@ -415,13 +416,13 @@ As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, \texttt
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.289\linewidth}>{\raggedright\arraybackslash}p{0.205\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.108\linewidth}>{\raggedright\arraybackslash}p{0.145\linewidth}}
-\caption{Unidades: diferença (norma L2 relativa) entre pares de rodadas, na última saída (passo 450 em 2D e 30 em 3D), e tempos.}\label{tab:unidades}\\\toprule
-\textbf{Par} & \textbf{Velocidade ($v_z$)} & \textbf{Temperatura} & \textbf{Strain} & \textbf{Tempos (s)}\\\midrule\endhead\bottomrule\endlastfoot
-2D, C++ × Julia, SI & 6e-2 (3e-3 a 1e-2 até o passo 20) & 2e-3 & 3e-2 & 162 e 199\\
-2D, Julia adimensional × SI & 2e-6 & 6e-8 & 2e-6 & 202 e 199\\
-2D, C++ adimensional × SI & – & 6e-2 & 0,50 & 151 e 162\\
-3D, C++ × Julia, SI & 3e-2 & 1e-5 & 4e-3 & 821 e 912\\
-3D, Julia adimensional × SI & 2e-3 & 3e-6 & 1e-3 & 899 e 912\\
+\caption{Unidades: diferença (norma L2 relativa) entre pares de rodadas, na última saída (passo 450 em 2D e 30 em 3D), e tempos.}\label{tab:unidades}\\\toprule\textbf{Par} & \textbf{Velocidade ($v_z$)} & \textbf{Temperatura} & \textbf{Strain} & \textbf{Tempos (s)}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Par} & \textbf{Velocidade ($v_z$)} & \textbf{Temperatura} & \textbf{Strain} & \textbf{Tempos (s)}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+2D, C++ × Julia, SI & 6e-2 (3e-3 a 1e-2 até o passo 20) & 2e-3 & 3e-2 & 162 e 199\\\thinrule
+2D, Julia adimensional × SI & 2e-6 & 6e-8 & 2e-6 & 202 e 199\\\thinrule
+2D, C++ adimensional × SI & – & 6e-2 & 0,50 & 151 e 162\\\thinrule
+3D, C++ × Julia, SI & 3e-2 & 1e-5 & 4e-3 & 821 e 912\\\thinrule
+3D, Julia adimensional × SI & 2e-3 & 3e-6 & 1e-3 & 899 e 912\\\thinrule
 3D, C++ adimensional × SI & – & 2e-3 & 7e-2 & 875 e 821\\
 \end{longtable}}
 
@@ -439,23 +440,23 @@ As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, \texttt
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.131\linewidth}>{\raggedright\arraybackslash}p{0.098\linewidth}>{\raggedright\arraybackslash}p{0.141\linewidth}>{\raggedright\arraybackslash}p{0.098\linewidth}>{\raggedright\arraybackslash}p{0.098\linewidth}>{\raggedright\arraybackslash}p{0.098\linewidth}>{\raggedright\arraybackslash}p{0.141\linewidth}}
-\caption{Escada de física com a \textit{weak seed}, 48 processos, nó exclusivo (medianas de 3 repetições).}\label{tab:escada-seed}\\\toprule
-\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)}\\\midrule\endhead\bottomrule\endlastfoot
-2 km, L1 & 15 / 18 & 206 / 201 & 2,42 & 2,78 & 1,15 & 1,23\\
-2 km, L2 & 15 / 18 & 206 / 201 & 2,44 & 2,82 & 1,16 & 1,22\\
-2 km, L3 & 15 / 18 & 177 / 203 & 2,16 & 2,83 & 1,31 & 1,21\\
-1 km, L1 & 54 / 59 & 136 / 130 & 12,04 & 12,58 & 1,04 & 1,09\\
-1 km, L2 & 59 / 57 & 136 / 130 & 13,24 & 12,17 & 0,92 & 0,96\\
+\caption{Escada de física com a \textit{weak seed}, 48 processos, nó exclusivo (medianas de 3 repetições).}\label{tab:escada-seed}\\\toprule\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Passo 0, C++ / Julia (s)} & \textbf{Soluções de Stokes, 1ª metade, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++, por passo} & \textbf{Julia / C++, por solução (rodada inteira)}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+2 km, L1 & 15 / 18 & 206 / 201 & 2,42 & 2,78 & 1,15 & 1,23\\\thinrule
+2 km, L2 & 15 / 18 & 206 / 201 & 2,44 & 2,82 & 1,16 & 1,22\\\thinrule
+2 km, L3 & 15 / 18 & 177 / 203 & 2,16 & 2,83 & 1,31 & 1,21\\\thinrule
+1 km, L1 & 54 / 59 & 136 / 130 & 12,04 & 12,58 & 1,04 & 1,09\\\thinrule
+1 km, L2 & 59 / 57 & 136 / 130 & 13,24 & 12,17 & 0,92 & 0,96\\\thinrule
 1 km, L3 & 52 / 60 & 136 / 130 & 11,62 & 12,66 & 1,09 & 1,13\\
 \end{longtable}}
 
 \needspace{8\baselineskip}
-{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.117\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}>{\raggedright\arraybackslash}p{0.081\linewidth}}
-\caption{Escalabilidade forte com a \textit{weak seed}, L3 em 1 km, 30 passos, tempos da primeira metade.}\label{tab:escala-seed}\\\toprule
-\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\bottomrule\endlastfoot
-12 & 130 & 149 & 85 / 85 & 33,31 & 36,86 & 1,11 & 100\% & 100\%\\
-24 & 82 & 83 & 85 / 85 & 20,45 & 20,53 & 1,00 & 81\% & 90\%\\
-48 & 53 & 59 & 85 / 85 & 12,72 & 13,81 & 1,09 & 65\% & 67\%\\
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}>{\raggedright\arraybackslash}p{0.078\linewidth}}
+\caption{Escalabilidade forte com a \textit{weak seed}, L3 em 1 km, 30 passos, tempos da primeira metade.}\label{tab:escala-seed}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Soluções, passos 1 a 15, C++ / Julia} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+12 & 130 & 149 & 85 / 85 & 33,31 & 36,86 & 1,11 & 100\% & 100\%\\\thinrule
+24 & 82 & 83 & 85 / 85 & 20,45 & 20,53 & 1,00 & 81\% & 90\%\\\thinrule
+48 & 53 & 59 & 85 / 85 & 12,72 & 13,81 & 1,09 & 65\% & 67\%\\\thinrule
 96 & 62 & 79 & 91 / 85 & 15,15 & 18,21 & 1,20 & 27\% & 25\%\\
 \end{longtable}}
 
@@ -470,9 +471,9 @@ A \textit{seed} não muda o custo de uma solução de Stokes: a razão Julia / C
 
 \needspace{6\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.087\linewidth}>{\raggedright\arraybackslash}p{0.123\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}}
-\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (L3, 1 km, 20 Myr, 2002 passos), com a \textit{weak seed}, 48 processos, nó exclusivo. Memória: o máximo da soma dos 48 processos, em GB.}\label{tab:completa-seed}\\\toprule
-\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endhead\bottomrule\endlastfoot
-C++ (\texttt{-O2}) & 8377 s (2,3 h) & 3325 & 2,52 s & 8 & 0 & 27,6 & 18,9 & 18,6\\
+\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} completo (L3, 1 km, 20 Myr, 2002 passos), com a \textit{weak seed}, 48 processos, nó exclusivo. Memória: o máximo da soma dos 48 processos, em GB.}\label{tab:completa-seed}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Soluções de Stokes (passos ≥ 1)} & \textbf{Por solução} & \textbf{Maior número de iterações num passo} & \textbf{Passos com 700 iterações} & \textbf{RSS} & \textbf{PSS} & \textbf{Anônima}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+C++ (\texttt{-O2}) & 8377 s (2,3 h) & 3325 & 2,52 s & 8 & 0 & 27,6 & 18,9 & 18,6\\\thinrule
 Julia & 8598 s (2,4 h) & 3333 & 2,58 s & 9 & 0 & 40,0 & 23,9 & 23,5\\
 \end{longtable}}
 
@@ -496,13 +497,13 @@ As soluções dos dois códigos ficam mais próximas que sem a \textit{seed}: no
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.224\linewidth}>{\raggedright\arraybackslash}p{0.121\linewidth}>{\raggedright\arraybackslash}p{0.121\linewidth}>{\raggedright\arraybackslash}p{0.121\linewidth}>{\raggedright\arraybackslash}p{0.121\linewidth}>{\raggedright\arraybackslash}p{0.121\linewidth}}
-\caption{Malha refinada e FastScape 2D com e sem a \textit{weak seed}: tempo e centro da bacia aos 30 Myr. Sem a \textit{seed}, os números da versão 1.}\label{tab:seed-rs}\\\toprule
-\textbf{Rodada} & \textbf{Tempo sem \textit{seed} (v1)} & \textbf{Tempo com \textit{seed}} & \textbf{Centro sem \textit{seed} (v1)} & \textbf{Centro com \textit{seed}} & \textbf{Maior profundidade com \textit{seed}}\\\midrule\endhead\bottomrule\endlastfoot
-uniforme 5 km & 2236 s & 1892 s & 595 km & 600 km & 4,4 km\\
-refinada & 14.660 s & 10.607 s & 580 km & 608 km & 5,7 km\\
-uniforme 1 km & 30.444 s & 31.675 s & 550 km & 602 km & 6,7 km\\
-2 km, sem processos de superfície & 9648 s & 9023 s & – & 596 km & 5,6 km\\
-2 km, \texttt{theunissen\_\allowbreak{}sedimentation} & 9559 s & 9360 s & – & 605 km & 4,0 km\\
+\caption{Malha refinada e FastScape 2D com e sem a \textit{weak seed}: tempo e centro da bacia aos 30 Myr. Sem a \textit{seed}, os números da versão 1.}\label{tab:seed-rs}\\\toprule\textbf{Rodada} & \textbf{Tempo sem \textit{seed} (v1)} & \textbf{Tempo com \textit{seed}} & \textbf{Centro sem \textit{seed} (v1)} & \textbf{Centro com \textit{seed}} & \textbf{Maior profundidade com \textit{seed}}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Rodada} & \textbf{Tempo sem \textit{seed} (v1)} & \textbf{Tempo com \textit{seed}} & \textbf{Centro sem \textit{seed} (v1)} & \textbf{Centro com \textit{seed}} & \textbf{Maior profundidade com \textit{seed}}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+uniforme 5 km & 2236 s & 1892 s & 595 km & 600 km & 4,4 km\\\thinrule
+refinada & 14.660 s & 10.607 s & 580 km & 608 km & 5,7 km\\\thinrule
+uniforme 1 km & 30.444 s & 31.675 s & 550 km & 602 km & 6,7 km\\\thinrule
+2 km, sem processos de superfície & 9648 s & 9023 s & – & 596 km & 5,6 km\\\thinrule
+2 km, \texttt{theunissen\_\allowbreak{}sedimentation} & 9559 s & 9360 s & – & 605 km & 4,0 km\\\thinrule
 2 km, FastScape & 8493 s & 8162 s & – & 602 km & 2,9 km\\
 \end{longtable}}
 
@@ -519,24 +520,24 @@ O rift tem física demais para isolar o custo do Stokes e das partículas. Dois 
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.402\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}>{\raggedright\arraybackslash}p{0.113\linewidth}}
-\caption{Crameri e van Keken: tempo das rodadas, 24 processos (48 no van Keken 3D).}\label{tab:bench-tempo}\\\toprule
-\textbf{Caso} & \textbf{Passos} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++}\\\midrule\endhead\bottomrule\endlastfoot
-Crameri, 200 passos (medianas de 3 repetições) & 200 & 247 & 288 & 1,17\\
-Crameri, 21 Myr & 2100 & 2509 & 3014 & 1,20\\
-Crameri no anel, 21 Myr & 2100 & 2736 & 3026 & 1,11\\
-van Keken 2D, 81 × 81 & 4000 & 1006 & 1454 & 1,44\\
-van Keken 3D quase 2D, 81 × 2 × 81 & 4000 & 2271 & 4713 & 2,08\\
+\caption{Crameri e van Keken: tempo das rodadas, 24 processos (48 no van Keken 3D).}\label{tab:bench-tempo}\\\toprule\textbf{Caso} & \textbf{Passos} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Passos} & \textbf{C++ (s)} & \textbf{Julia (s)} & \textbf{Julia / C++}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Crameri, 200 passos (medianas de 3 repetições) & 200 & 247 & 288 & 1,17\\\thinrule
+Crameri, 21 Myr & 2100 & 2509 & 3014 & 1,20\\\thinrule
+Crameri no anel, 21 Myr & 2100 & 2736 & 3026 & 1,11\\\thinrule
+van Keken 2D, 81 × 81 & 4000 & 1006 & 1454 & 1,44\\\thinrule
+van Keken 3D quase 2D, 81 × 2 × 81 & 4000 & 2271 & 4713 & 2,08\\\thinrule
 van Keken 3D, 41 × 41 × 41 & 1000 & 21.569 & 22.323 & 1,03\\
 \end{longtable}}
 
 \needspace{9\baselineskip}
-{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.088\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}>{\raggedright\arraybackslash}p{0.099\linewidth}}
-\caption{Crameri, escalabilidade forte: 100 passos, uma rodada por caso.}\label{tab:crameri-escala}\\\toprule
-\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\bottomrule\endlastfoot
-6 & 2,1 & 5,1 & 4,19 & 4,11 & 0,98 & 100\% & 100\%\\
-12 & 1,4 & 4,3 & 2,20 & 2,39 & 1,09 & 95\% & 86\%\\
-24 & 1,1 & 4,1 & 1,23 & 1,43 & 1,17 & 85\% & 72\%\\
-48 & 1,0 & 4,2 & 0,77 & 0,98 & 1,28 & 68\% & 52\%\\
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.116\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.095\linewidth}}
+\caption{Crameri, escalabilidade forte: 100 passos, uma rodada por caso.}\label{tab:crameri-escala}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Processos} & \textbf{Passo 0, C++ (s)} & \textbf{Passo 0, Julia (s)} & \textbf{Por passo, C++ (s)} & \textbf{Por passo, Julia (s)} & \textbf{Julia / C++} & \textbf{Eficiência, C++} & \textbf{Eficiência, Julia}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+6 & 2,1 & 5,1 & 4,19 & 4,11 & 0,98 & 100\% & 100\%\\\thinrule
+12 & 1,4 & 4,3 & 2,20 & 2,39 & 1,09 & 95\% & 86\%\\\thinrule
+24 & 1,1 & 4,1 & 1,23 & 1,43 & 1,17 & 85\% & 72\%\\\thinrule
+48 & 1,0 & 4,2 & 0,77 & 0,98 & 1,28 & 68\% & 52\%\\\thinrule
 96 & 1,2 & 5,5 & 0,65 & 0,93 & 1,43 & 40\% & 28\%\\
 \end{longtable}}
 
@@ -557,13 +558,13 @@ A fatoração do MUMPS é a maior parte do tempo no rift (de 62\% a 70\% no diag
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.191\linewidth}>{\raggedright\arraybackslash}p{0.064\linewidth}>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}}
-\caption{PETSc antigo × PETSc com \texttt{-O3} e OpenBLAS: tempo total (rift: medianas de 2 repetições), tempo da fatoração LU e do \texttt{MatSolve} do \texttt{-log\_\allowbreak{}view}, e soluções de Stokes.}\label{tab:petsc}\\\toprule
-\textbf{Caso} & \textbf{Código} & \textbf{Antigo (s)} & \textbf{Novo (s)} & \textbf{Ganho} & \textbf{Fatoração LU, antigo / novo (s)} & \textbf{\texttt{MatSolve}, antigo / novo (s)} & \textbf{Soluções, antigo / novo}\\\midrule\endhead\bottomrule\endlastfoot
-rift 1 km, 30 passos, MUMPS & C++ & 1076 & 589 & 1,83 & 724 / 242 & 215 / 207 & 161 / 161\\
-rift 1 km, 30 passos, MUMPS & Julia & 1016 & 570 & 1,78 & 656 / 214 & 210 / 200 & 147 / 147\\
-\texttt{model2} S, 5 passos, MUMPS & C++ & 516 & 182 & 2,84 & 422 / 87 & 81 / 82 & 18 / 18\\
-\texttt{model2} S, 5 passos, MUMPS & Julia & 508 & 198 & 2,56 & 400 / 84 & 82 / 89 & 18 / 17\\
-\texttt{model2} S, 5 passos, GMRES + GAMG & C++ & 375 & 362 & 1,04 & – & – & 18 / 18\\
+\caption{PETSc antigo × PETSc com \texttt{-O3} e OpenBLAS: tempo total (rift: medianas de 2 repetições), tempo da fatoração LU e do \texttt{MatSolve} do \texttt{-log\_\allowbreak{}view}, e soluções de Stokes.}\label{tab:petsc}\\\toprule\textbf{Caso} & \textbf{Código} & \textbf{Antigo (s)} & \textbf{Novo (s)} & \textbf{Ganho} & \textbf{Fatoração LU, antigo / novo (s)} & \textbf{\texttt{MatSolve}, antigo / novo (s)} & \textbf{Soluções, antigo / novo}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Código} & \textbf{Antigo (s)} & \textbf{Novo (s)} & \textbf{Ganho} & \textbf{Fatoração LU, antigo / novo (s)} & \textbf{\texttt{MatSolve}, antigo / novo (s)} & \textbf{Soluções, antigo / novo}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+rift 1 km, 30 passos, MUMPS & C++ & 1076 & 589 & 1,83 & 724 / 242 & 215 / 207 & 161 / 161\\\thinrule
+rift 1 km, 30 passos, MUMPS & Julia & 1016 & 570 & 1,78 & 656 / 214 & 210 / 200 & 147 / 147\\\thinrule
+\texttt{model2} S, 5 passos, MUMPS & C++ & 516 & 182 & 2,84 & 422 / 87 & 81 / 82 & 18 / 18\\\thinrule
+\texttt{model2} S, 5 passos, MUMPS & Julia & 508 & 198 & 2,56 & 400 / 84 & 82 / 89 & 18 / 17\\\thinrule
+\texttt{model2} S, 5 passos, GMRES + GAMG & C++ & 375 & 362 & 1,04 & – & – & 18 / 18\\\thinrule
 \texttt{model2} S, 5 passos, GMRES + GAMG & Julia & 391 & 376 & 1,04 & – & – & 18 / 18\\
 \end{longtable}}
 
@@ -595,10 +596,10 @@ Rodou só o C++ (binário do commit \texttt{548dcf6}), com 8 processos num Mac, 
 
 \needspace{7\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.095\linewidth}>{\raggedright\arraybackslash}p{0.257\linewidth}>{\raggedright\arraybackslash}p{0.057\linewidth}>{\raggedright\arraybackslash}p{0.228\linewidth}>{\raggedright\arraybackslash}p{0.218\linewidth}}
-\caption{Diferença entre o soerguimento do C++ e o de cada referência, nas saídas dentro do intervalo de tempo da referência, em metros. A última coluna é a diferença média entre os próprios códigos de referência.}\label{tab:crameri}\\\toprule
-\textbf{Referência} & \textbf{Média de $\vert\Delta\vert$} & \textbf{RMS} & \textbf{Maior $\vert\Delta\vert$} & \textbf{Entre as referências}\\\midrule\endhead\bottomrule\endlastfoot
-I2VES & 17 & 19 & 73 (em 0,02 Myr) & I2VES e StagYY: 21\\
-StagYY & 26 & 29 & 45 (em 4,8 Myr) & I2VES e Underworld: 55\\
+\caption{Diferença entre o soerguimento do C++ e o de cada referência, nas saídas dentro do intervalo de tempo da referência, em metros. A última coluna é a diferença média entre os próprios códigos de referência.}\label{tab:crameri}\\\toprule\textbf{Referência} & \textbf{Média de $\vert\Delta\vert$} & \textbf{RMS} & \textbf{Maior $\vert\Delta\vert$} & \textbf{Entre as referências}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Referência} & \textbf{Média de $\vert\Delta\vert$} & \textbf{RMS} & \textbf{Maior $\vert\Delta\vert$} & \textbf{Entre as referências}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+I2VES & 17 & 19 & 73 (em 0,02 Myr) & I2VES e StagYY: 21\\\thinrule
+StagYY & 26 & 29 & 45 (em 4,8 Myr) & I2VES e Underworld: 55\\\thinrule
 Underworld & 72 & 73 & 91 (em 8,8 Myr) & StagYY e Underworld: 58\\
 \end{longtable}}
 
@@ -622,11 +623,11 @@ O caso rodou de novo no Hypatia (job 342291, 40 processos, nó compartilhado), n
 
 \needspace{8\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.181\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}>{\raggedright\arraybackslash}p{0.098\linewidth}>{\raggedright\arraybackslash}p{0.068\linewidth}}
-\caption{Crameri caso 2 na v3: soerguimento máximo e diferença RMS para cada referência, em metros.}\label{tab:crameri-v3}\\\toprule
-\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY} & \textbf{RMS, Underworld} & \textbf{Tempo}\\\midrule\endhead\bottomrule\endlastfoot
-C++, FSSA corrigido & 476 & 707 & 821 & 815 & 21 & 25 & 75 & 3665 s\\
-Julia, FSSA nominal & 476 & 703 & 814 & 807 & 24 & 24 & 77 & 4707 s\\
-C++ antigo (bug 7) & 490 & 729 & 843 & 845 & 12 & 30 & 62 & 5903 s\\
+\caption{Crameri caso 2 na v3: soerguimento máximo e diferença RMS para cada referência, em metros.}\label{tab:crameri-v3}\\\toprule\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY} & \textbf{RMS, Underworld} & \textbf{Tempo}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY} & \textbf{RMS, Underworld} & \textbf{Tempo}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+C++, FSSA corrigido & 476 & 707 & 821 & 815 & 21 & 25 & 75 & 3665 s\\\thinrule
+Julia, FSSA nominal & 476 & 703 & 814 & 807 & 24 & 24 & 77 & 4707 s\\\thinrule
+C++ antigo (bug 7) & 490 & 729 & 843 & 845 & 12 & 30 & 62 & 5903 s\\\thinrule
 Julia, \texttt{fssa\_\allowbreak{}legacy} & 489 & 726 & 842 & 844 & 12 & 29 & 63 & 4731 s\\
 \end{longtable}}
 
@@ -650,11 +651,11 @@ As rodadas de 21 Myr (job 342298, 24 processos, nó exclusivo) confirmam o teste
 
 \needspace{8\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.184\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.103\linewidth}}
-\caption{Crameri caso 2: soerguimento máximo na caixa e no anel, em metros (job 342298).}\label{tab:crameri-anel}\\\toprule
-\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY}\\\midrule\endhead\bottomrule\endlastfoot
-C++, caixa & 475 & 706 & 817 & 812 & 22 & 25\\
-Julia, caixa & 476 & 703 & 816 & 810 & 24 & 24\\
-C++, anel & 488 & 724 & 832 & 818 & 10 & 23\\
+\caption{Crameri caso 2: soerguimento máximo na caixa e no anel, em metros (job 342298).}\label{tab:crameri-anel}\\\toprule\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Rodada} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{21 Myr} & \textbf{RMS, I2VES} & \textbf{RMS, StagYY}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+C++, caixa & 475 & 706 & 817 & 812 & 22 & 25\\\thinrule
+Julia, caixa & 476 & 703 & 816 & 810 & 24 & 24\\\thinrule
+C++, anel & 488 & 724 & 832 & 818 & 10 & 23\\\thinrule
 Julia, anel & 488 & 727 & 829 & 813 & 11 & 22\\
 \end{longtable}}
 
@@ -681,13 +682,13 @@ Os casos são três (Tabela \ref{tab:anel}):
 
 \needspace{10\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.351\linewidth}>{\raggedright\arraybackslash}p{0.070\linewidth}>{\raggedright\arraybackslash}p{0.082\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.105\linewidth}>{\raggedright\arraybackslash}p{0.129\linewidth}}
-\caption{Tempo de parede no anel, em segundos (medianas de 3 rodadas).}\label{tab:anel}\\\toprule
-\textbf{Caso} & \textbf{Código} & \textbf{1 passo} & \textbf{N passos} & \textbf{Por passo} & \textbf{Julia / C++}\\\midrule\endhead\bottomrule\endlastfoot
-Viscosidade constante (N = 51) & C++ & 2,65 & 16,1 & 0,27 & \\
- & Julia & 3,2 & 14,1 & 0,22 & 0,81\\
-Setor, reologia 19 (N = 20) & C++ & 37,2 & 208,4 & 9,0 & \\
- & Julia & 35,0 & 187,6 & 8,0 & 0,89\\
-Anel completo, reologia 19 (N = 10) & C++ & 129,1 & 306,4 & 19,7 & \\
+\caption{Tempo de parede no anel, em segundos (medianas de 3 rodadas).}\label{tab:anel}\\\toprule\textbf{Caso} & \textbf{Código} & \textbf{1 passo} & \textbf{N passos} & \textbf{Por passo} & \textbf{Julia / C++}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Caso} & \textbf{Código} & \textbf{1 passo} & \textbf{N passos} & \textbf{Por passo} & \textbf{Julia / C++}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Viscosidade constante (N = 51) & C++ & 2,65 & 16,1 & 0,27 & \\\thinrule
+ & Julia & 3,2 & 14,1 & 0,22 & 0,81\\\thinrule
+Setor, reologia 19 (N = 20) & C++ & 37,2 & 208,4 & 9,0 & \\\thinrule
+ & Julia & 35,0 & 187,6 & 8,0 & 0,89\\\thinrule
+Anel completo, reologia 19 (N = 10) & C++ & 129,1 & 306,4 & 19,7 & \\\thinrule
  & Julia & 125,5 & 295,5 & 18,9 & 0,96\\
 \end{longtable}}
 
@@ -777,10 +778,10 @@ O caso 2 de Crameri em três malhas, só no Julia (job 342299, 48 processos, nó
 
 \needspace{7\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.087\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.065\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}>{\raggedright\arraybackslash}p{0.094\linewidth}}
-\caption{Crameri caso 2 em três malhas (Julia): custo e soerguimento, em metros. Diferença para a malha de 2,5 km ao longo dos 21 Myr.}\label{tab:crameri-malhas}\\\toprule
-\textbf{Malha} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{20 Myr} & \textbf{RMS para 2,5 km} & \textbf{Maior diferença para 2,5 km}\\\midrule\endhead\bottomrule\endlastfoot
-10 × 5 km & 47.489 & 2100 & 2136 s & 476 & 703 & 815 & 813 & 19 & 39\\
-refinada & 130.381 & 2343 & 4211 s & 506 & 708 & 804 & 823 & 6 & 14\\
+\caption{Crameri caso 2 em três malhas (Julia): custo e soerguimento, em metros. Diferença para a malha de 2,5 km ao longo dos 21 Myr.}\label{tab:crameri-malhas}\\\toprule\textbf{Malha} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{20 Myr} & \textbf{RMS para 2,5 km} & \textbf{Maior diferença para 2,5 km}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Malha} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{5 Myr} & \textbf{10 Myr} & \textbf{15 Myr} & \textbf{20 Myr} & \textbf{RMS para 2,5 km} & \textbf{Maior diferença para 2,5 km}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+10 × 5 km & 47.489 & 2100 & 2136 s & 476 & 703 & 815 & 813 & 19 & 39\\\thinrule
+refinada & 130.381 & 2343 & 4211 s & 506 & 708 & 804 & 823 & 6 & 14\\\thinrule
 2,5 km & 382.261 & 2339 & 6882 s & 505 & 723 & 809 & 824 & – & –\\
 \end{longtable}}
 
@@ -809,10 +810,10 @@ A Tabela \ref{tab:refinamento} resume o custo das três malhas e a diferença da
 
 \needspace{7\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.103\linewidth}>{\raggedright\arraybackslash}p{0.079\linewidth}>{\raggedright\arraybackslash}p{0.048\linewidth}>{\raggedright\arraybackslash}p{0.064\linewidth}>{\raggedright\arraybackslash}p{0.064\linewidth}>{\raggedright\arraybackslash}p{0.064\linewidth}>{\raggedright\arraybackslash}p{0.072\linewidth}>{\raggedright\arraybackslash}p{0.151\linewidth}>{\raggedright\arraybackslash}p{0.111\linewidth}}
-\caption{Custo das três malhas e diferença para a malha de 1 km aos 29,7 Myr, na zona refinada (valores absolutos das diferenças, média e máximo entre os nós). *Memória do job com a malha grossa e a refinada.}\label{tab:refinamento}\\\toprule
-\textbf{} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{Memória} & \textbf{ΔT médio} & \textbf{ΔT máximo} & \textbf{Litologia diferente} & \textbf{Δ log ε̇ médio}\\\midrule\endhead\bottomrule\endlastfoot
-uniforme 5 km & 241 × 81 & 3001 & 2236 s &  & 59 °C & 367 °C & 21\% & 0,72\\
-refinada & 577 × 209 & 3640 & 14.660 s & 30,4 GB* & 30 °C & 277 °C & 10\% & 0,46\\
+\caption{Custo das três malhas e diferença para a malha de 1 km aos 29,7 Myr, na zona refinada (valores absolutos das diferenças, média e máximo entre os nós). *Memória do job com a malha grossa e a refinada.}\label{tab:refinamento}\\\toprule\textbf{} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{Memória} & \textbf{ΔT médio} & \textbf{ΔT máximo} & \textbf{Litologia diferente} & \textbf{Δ log ε̇ médio}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{Nós} & \textbf{Passos} & \textbf{Tempo} & \textbf{Memória} & \textbf{ΔT médio} & \textbf{ΔT máximo} & \textbf{Litologia diferente} & \textbf{Δ log ε̇ médio}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+uniforme 5 km & 241 × 81 & 3001 & 2236 s &  & 59 °C & 367 °C & 21\% & 0,72\\\thinrule
+refinada & 577 × 209 & 3640 & 14.660 s & 30,4 GB* & 30 °C & 277 °C & 10\% & 0,46\\\thinrule
 uniforme 1 km & 1201 × 401 & 3631 & 30.444 s & 36,0 GB &  &  &  & \\
 \end{longtable}}
 
@@ -902,12 +903,12 @@ Para separar o custo, o \texttt{rft3d\_\allowbreak{}D\_\allowbreak{}test50} foi 
 
 \needspace{9\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.160\linewidth}>{\raggedright\arraybackslash}p{0.133\linewidth}>{\raggedright\arraybackslash}p{0.122\linewidth}>{\raggedright\arraybackslash}p{0.133\linewidth}>{\raggedright\arraybackslash}p{0.160\linewidth}>{\raggedright\arraybackslash}p{0.122\linewidth}}
-\caption{Passo 0 do \texttt{rft3d\_\allowbreak{}D\_\allowbreak{}test50} na primeira hora. Cada linha é uma etapa, e os números separados por vírgula são as suas iterações não lineares. O \texttt{initial\_\allowbreak{}dynamic\_\allowbreak{}range} começa com a viscosidade constante e abre o intervalo uma ordem de grandeza para cada lado a cada etapa, até $10^{18}$–$10^{25}$ Pa s; a cada etapa as iterações não lineares recomeçam.}\label{tab:gargalo-3d}\\\toprule
-\textbf{Etapa (contraste de viscosidade)} & \textbf{Iterações de Uzawa, Julia} & \textbf{Iterações de Uzawa, C++} & \textbf{GMRES por solução (Julia)} & \textbf{Tempo do Uzawa, Julia} & \textbf{Tempo do Uzawa, C++}\\\midrule\endhead\bottomrule\endlastfoot
-1 (1) & 55, 0 & 55, 0 & 32, 2 & 133 s & 138 s\\
-2 (1) & 0 & 0 & 0 & 0 s & 0 s\\
-3 ($10^2$) & 73, 12, 7 & 73, 12, 7 & 66, 60, 56 & 328, 51, 29 s & 355, 55, 30 s\\
-4 ($10^4$) & 76, 32, 27, 24, 18, 14 & 76, 32, 28, 25, 19, 14 & 141 a 126 & 720, 295, 241, 212, 162, 123 s & 696, 290, 245, 209, … s\\
+\caption{Passo 0 do \texttt{rft3d\_\allowbreak{}D\_\allowbreak{}test50} na primeira hora. Cada linha é uma etapa, e os números separados por vírgula são as suas iterações não lineares. O \texttt{initial\_\allowbreak{}dynamic\_\allowbreak{}range} começa com a viscosidade constante e abre o intervalo uma ordem de grandeza para cada lado a cada etapa, até $10^{18}$–$10^{25}$ Pa s; a cada etapa as iterações não lineares recomeçam.}\label{tab:gargalo-3d}\\\toprule\textbf{Etapa (contraste de viscosidade)} & \textbf{Iterações de Uzawa, Julia} & \textbf{Iterações de Uzawa, C++} & \textbf{GMRES por solução (Julia)} & \textbf{Tempo do Uzawa, Julia} & \textbf{Tempo do Uzawa, C++}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Etapa (contraste de viscosidade)} & \textbf{Iterações de Uzawa, Julia} & \textbf{Iterações de Uzawa, C++} & \textbf{GMRES por solução (Julia)} & \textbf{Tempo do Uzawa, Julia} & \textbf{Tempo do Uzawa, C++}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+1 (1) & 55, 0 & 55, 0 & 32, 2 & 133 s & 138 s\\\thinrule
+2 (1) & 0 & 0 & 0 & 0 s & 0 s\\\thinrule
+3 ($10^2$) & 73, 12, 7 & 73, 12, 7 & 66, 60, 56 & 328, 51, 29 s & 355, 55, 30 s\\\thinrule
+4 ($10^4$) & 76, 32, 27, 24, 18, 14 & 76, 32, 28, 25, 19, 14 & 141 a 126 & 720, 295, 241, 212, 162, 123 s & 696, 290, 245, 209, … s\\\thinrule
 5 ($10^6$) e 6 ($10^7$) & não chegou em 1 h & não chegou em 1 h &  &  & \\
 \end{longtable}}
 
@@ -1000,15 +1001,15 @@ O cenário foi gerado pelo tapIOca a partir de um SVG, com as mesmas entradas pa
 
 \needspace{12\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.323\linewidth}>{\raggedright\arraybackslash}p{0.607\linewidth}}
-\caption{O cenário \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} e as duas rodadas.}\label{tab:cenario}\\\toprule
-\textbf{} & \textbf{}\\\midrule\endhead\bottomrule\endlastfoot
-Domínio e malha & 1200 × 400 km, 1201 × 401 nós (1 km)\\
-Partículas & 40 por elemento no \texttt{param.\allowbreak{}txt} (6 × 6 = 36 na prática, nos dois códigos); 17,3 milhões\\
-Tempo & 20 Myr, \texttt{dt\_\allowbreak{}max} = 10 kyr, cerca de 2000 passos\\
-Física & reologia viscoplástica, \texttt{theunissen\_\allowbreak{}sedimentation}, magmatismo com extração, \texttt{random\_\allowbreak{}initial\_\allowbreak{}strain} = 0,3\\
-Solver de Stokes & direto (MUMPS), PETSc 3.24.1 com OpenMPI, compilado no Hypatia (o mesmo nos dois códigos)\\
-Recursos & 48 processos MPI, 1 nó (192 CPUs e 386 GB, nós n018 e n009, iguais)\\
-Mandyoc & \texttt{ggciag/\allowbreak{}mandyoc}, branch \texttt{main}, commit \texttt{956af67}\\
+\caption{O cenário \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} e as duas rodadas.}\label{tab:cenario}\\\toprule\textbf{} & \textbf{}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Domínio e malha & 1200 × 400 km, 1201 × 401 nós (1 km)\\\thinrule
+Partículas & 40 por elemento no \texttt{param.\allowbreak{}txt} (6 × 6 = 36 na prática, nos dois códigos); 17,3 milhões\\\thinrule
+Tempo & 20 Myr, \texttt{dt\_\allowbreak{}max} = 10 kyr, cerca de 2000 passos\\\thinrule
+Física & reologia viscoplástica, \texttt{theunissen\_\allowbreak{}sedimentation}, magmatismo com extração, \texttt{random\_\allowbreak{}initial\_\allowbreak{}strain} = 0,3\\\thinrule
+Solver de Stokes & direto (MUMPS), PETSc 3.24.1 com OpenMPI, compilado no Hypatia (o mesmo nos dois códigos)\\\thinrule
+Recursos & 48 processos MPI, 1 nó (192 CPUs e 386 GB, nós n018 e n009, iguais)\\\thinrule
+Mandyoc & \texttt{ggciag/\allowbreak{}mandyoc}, branch \texttt{main}, commit \texttt{956af67}\\\thinrule
 mandyocjll & versão de 26/11/2026, com a imagem compilada\\
 \end{longtable}}
 
@@ -1018,17 +1019,17 @@ A Tabela \ref{tab:resultados} compara as duas rodadas. A última coluna é a raz
 
 \needspace{12\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.347\linewidth}>{\raggedright\arraybackslash}p{0.197\linewidth}>{\raggedright\arraybackslash}p{0.208\linewidth}>{\raggedright\arraybackslash}p{0.127\linewidth}}
-\caption{Tempo, soluções de Stokes, memória e disco das duas rodadas do \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}.}\label{tab:resultados}\\\toprule
-\textbf{} & \textbf{Mandyoc (C++)} & \textbf{mandyocjll (Julia)} & \textbf{Julia / C++}\\\midrule\endhead\bottomrule\endlastfoot
-Tempo da simulação & 44.798 s (12,4 h) & 20.361 s (5,7 h) & 0,45\\
-Tempo do job, com o pós-processamento & 12:40:25 & 05:42:01 & \\
-Soluções de Stokes & 7121 & 3495 & 0,49\\
-Soluções de Stokes, passos 0 a 499 & 4742 & 994 & 0,21\\
-Soluções de Stokes, passos 500 a 2000 & 2376 & 2497 & 1,05\\
-Tempo por passo, passos 500 a 2000 & 13,0 s & 9,9 s & 0,76\\
-Tempo por solução de Stokes, passos 500 a 2000 & 8,2 s & 5,9 s & 0,72\\
-Escrita das saídas (41 vezes) & 366 s & 137 s & 0,37\\
-Memória máxima do job & 24,3 GB & 42,6 GB & 1,75\\
+\caption{Tempo, soluções de Stokes, memória e disco das duas rodadas do \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt}.}\label{tab:resultados}\\\toprule\textbf{} & \textbf{Mandyoc (C++)} & \textbf{mandyocjll (Julia)} & \textbf{Julia / C++}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{Mandyoc (C++)} & \textbf{mandyocjll (Julia)} & \textbf{Julia / C++}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Tempo da simulação & 44.798 s (12,4 h) & 20.361 s (5,7 h) & 0,45\\\thinrule
+Tempo do job, com o pós-processamento & 12:40:25 & 05:42:01 & \\\thinrule
+Soluções de Stokes & 7121 & 3495 & 0,49\\\thinrule
+Soluções de Stokes, passos 0 a 499 & 4742 & 994 & 0,21\\\thinrule
+Soluções de Stokes, passos 500 a 2000 & 2376 & 2497 & 1,05\\\thinrule
+Tempo por passo, passos 500 a 2000 & 13,0 s & 9,9 s & 0,76\\\thinrule
+Tempo por solução de Stokes, passos 500 a 2000 & 8,2 s & 5,9 s & 0,72\\\thinrule
+Escrita das saídas (41 vezes) & 366 s & 137 s & 0,37\\\thinrule
+Memória máxima do job & 24,3 GB & 42,6 GB & 1,75\\\thinrule
 Disco da pasta & 2,8 GB & 3,4 GB & 1,21\\
 \end{longtable}}
 
@@ -1084,10 +1085,10 @@ O \texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} (o cenário da primeira part
 
 \needspace{7\baselineskip}
 {\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.298\linewidth}>{\raggedright\arraybackslash}p{0.168\linewidth}>{\raggedright\arraybackslash}p{0.104\linewidth}>{\raggedright\arraybackslash}p{0.311\linewidth}}
-\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} sem a deformação inicial aleatória: tempo, tempo simulado e passos que não convergiram.}\label{tab:fssa}\\\toprule
-\textbf{} & \textbf{Tempo} & \textbf{Chegou a} & \textbf{Passos com 700 iterações}\\\midrule\endhead\bottomrule\endlastfoot
-Julia (FSSA nominal) & 47,5 h & 20 Myr & 27 de 2002 (1,3\%)\\
-Julia com \texttt{fssa\_\allowbreak{}legacy} & 62 h (limite) & 1,5 Myr & 69 de 148 (47\%)\\
+\caption{\texttt{rft\_\allowbreak{}sed\_\allowbreak{}melt} sem a deformação inicial aleatória: tempo, tempo simulado e passos que não convergiram.}\label{tab:fssa}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Chegou a} & \textbf{Passos com 700 iterações}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{} & \textbf{Tempo} & \textbf{Chegou a} & \textbf{Passos com 700 iterações}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Julia (FSSA nominal) & 47,5 h & 20 Myr & 27 de 2002 (1,3\%)\\\thinrule
+Julia com \texttt{fssa\_\allowbreak{}legacy} & 62 h (limite) & 1,5 Myr & 69 de 148 (47\%)\\\thinrule
 C++ & 62 h (limite) & 3,8 Myr & 59 de 381 (15\%)\\
 \end{longtable}}
 

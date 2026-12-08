@@ -49,7 +49,7 @@ def quotes(s, before):
 
 def inline(s):
     out = []
-    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*.+?\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
+    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*(?:\*[^*\s][^*]*\*|[^*])+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
         if re.fullmatch(r"@(?:fig|tab):[\w-]+", p):
             out.append(r"\ref{" + p[1:] + "}")
         elif p.startswith("`") and len(p) > 1:
@@ -77,12 +77,17 @@ def table(rows, caption=None):
     w = [x / sum(w) * (0.98 - 0.025 * k) for x in w]
     spec = "".join(r">{\raggedright\arraybackslash}p{%.3f\linewidth}" % x for x in w)
     o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + "}"]
+    head = " & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule"
+    first = cont = ""
     if caption:
         text, label = caption
-        o.append(r"\caption{" + inline(text) + "}" + (r"\label{" + label + "}" if label else "") + r"\\")
-    o[-1] += r"\toprule"
-    o.append(" & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule\endhead\bottomrule\endlastfoot")
-    o += [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]] + [r"\end{longtable}}"]
+        first = r"\caption{" + inline(text) + "}" + (r"\label{" + label + "}" if label else "") + r"\\"
+        cont = r"\caption[]{(continuação)}\\"
+    # the head of the first page with the caption, and that of the next pages with "(continuação)"
+    o.append(first + r"\toprule" + head + r"\endfirsthead")
+    o.append(cont + r"\toprule" + head + r"\endhead\endfoot\bottomrule\endlastfoot")
+    body = [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]]
+    o += [r + r"\thinrule" for r in body[:-1]] + body[-1:] + [r"\end{longtable}}"]
     return o
 
 
@@ -151,6 +156,7 @@ while i < len(L):
 tex = r"""\documentclass[10pt,a4paper,oneside]{report}
 \usepackage[a4paper,margin=2.3cm]{geometry}
 \usepackage{fontspec,longtable,booktabs,array,fancyvrb,needspace,graphicx,amsmath,xcolor,caption}
+\usepackage{colortbl}\newcommand{\thinrule}{\arrayrulecolor{black!22}\specialrule{0.3pt}{1.2pt}{1.2pt}\arrayrulecolor{black}}
 \usepackage[portuguese]{babel}
 \usepackage{tikz}\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
 \usepackage[hidelinks]{hyperref}

@@ -182,7 +182,7 @@ A rodada com 192 processos não rodou: o OpenMPI não achou 192 *slots* no nó (
 
 Tabela: Escalabilidade forte, L3 em 1 km, sem *weak seed*, 30 passos, tempos da primeira metade (passos 1 a 15), uma rodada por caso. {#tab:escala}
 | Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Soluções, passos 1 a 15, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
-|--------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
+|-----------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
 | 12 | 132 | 154 | 83 / 83 | 31,66 | 36,01 | 1,14 | 100% | 100% |
 | 24 | 77 | 74 | 83 / 83 | 18,04 | 17,31 | 0,96 | 88% | 104% |
 | 48 | 60 | 65 | 83 / 83 | 13,43 | 14,71 | 1,10 | 59% | 61% |
@@ -360,7 +360,7 @@ Tabela: Escada de física com a *weak seed*, 48 processos, nó exclusivo (median
 
 Tabela: Escalabilidade forte com a *weak seed*, L3 em 1 km, 30 passos, tempos da primeira metade. {#tab:escala-seed}
 | Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Soluções, passos 1 a 15, C++ / Julia | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
-|--------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
+|-----------|--------:|--------:|------------:|--------:|--------:|--------:|--------:|--------:|
 | 12 | 130 | 149 | 85 / 85 | 33,31 | 36,86 | 1,11 | 100% | 100% |
 | 24 | 82 | 83 | 85 / 85 | 20,45 | 20,53 | 1,00 | 81% | 90% |
 | 48 | 53 | 59 | 85 / 85 | 12,72 | 13,81 | 1,09 | 65% | 67% |
@@ -421,7 +421,7 @@ Tabela: Crameri e van Keken: tempo das rodadas, 24 processos (48 no van Keken 3D
 
 Tabela: Crameri, escalabilidade forte: 100 passos, uma rodada por caso. {#tab:crameri-escala}
 | Processos | Passo 0, C++ (s) | Passo 0, Julia (s) | Por passo, C++ (s) | Por passo, Julia (s) | Julia / C++ | Eficiência, C++ | Eficiência, Julia |
-|--------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
+|-----------|--------:|--------:|--------:|--------:|--------:|--------:|--------:|
 | 6 | 2,1 | 5,1 | 4,19 | 4,11 | 0,98 | 100% | 100% |
 | 12 | 1,4 | 4,3 | 2,20 | 2,39 | 1,09 | 95% | 86% |
 | 24 | 1,1 | 4,1 | 1,23 | 1,43 | 1,17 | 85% | 72% |
