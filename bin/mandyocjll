@@ -110,6 +110,10 @@ MPI.Init()
 LAUNCHED_SIZE > MPI.Comm_size(MPI.COMM_WORLD) &&
     fail("this mpiexec belongs to another MPI ($(MPI.MPIPreferences.abi) is in use): run with -n instead")
 using Mandyocjll
+# vectors on the GPU (-dm_vec_type cuda/kokkos): with_local_array! through host copies, before run_scenario
+let i = findfirst(==("-dm_vec_type"), PETSC_OPTIONS)
+    i !== nothing && i < length(PETSC_OPTIONS) && PETSC_OPTIONS[i+1] != "standard" && Mandyocjll.use_host_arrays!()
+end
 try
     Mandyocjll.run_scenario(FOLDER, OUTPUT; seeds = SEEDS, strain_seeds = STRAIN_SEEDS, h_air = H_AIR, Px = PX, Py = PY, Pz = PZ, petsc_options = PETSC_OPTIONS,
         restart = get(OPTIONS, "-restart", nothing))

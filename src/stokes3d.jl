@@ -201,7 +201,9 @@ end
 "Solves Stokes in 3D: velocity_next and pressure are updated in place (veloc_total, linear case)."
 function stokes_solve!(s::StokesSolver3D, velocity_next, pressure, velocity, viscosity_factor, density_variation, dt;
     max_iterations = 400, fssa_density_variation = density_variation)
-    assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
+    log_stage("MontagemStokes") do
+        assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
+    end
     # 64 = 8^2: G is 8 times larger in Mandyoc (no 1/8 Jacobian), so the tolerance has the same meaning
-    uzawa!(s, velocity_next, pressure, 64.0, max_iterations)
+    log_stage(() -> uzawa!(s, velocity_next, pressure, 64.0, max_iterations), "Uzawa")
 end

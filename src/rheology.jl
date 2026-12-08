@@ -436,11 +436,13 @@ end
 function linear_solve!(s::Model)
     s.first_velocity_computed && LibPETSc.VecCopy(P, s.velocity_next, s.velocity_advection)
     s.first_velocity_computed = true
-    particles!(s, 0.0)
     three = s.m.dimensions == 3
-    (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
-    (three ? air_corrections3! : air_corrections!)(s.m, s.da_Thermal, s.fields, s.temperature)
-    calc_density_variation!(s.m, s.fields.density_variation, s.temperature, s.fields.density_field)
+    log_stage("Particulas") do
+        particles!(s, 0.0)
+        (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+        (three ? air_corrections3! : air_corrections!)(s.m, s.da_Thermal, s.fields, s.temperature)
+        calc_density_variation!(s.m, s.fields.density_variation, s.temperature, s.fields.density_field)
+    end
     stokes_solve!(s.stokes, s.velocity_next, s.pressure, s.velocity, s.fields.viscosity_factor, s.fields.density_variation, s.time_step_seconds)
     (three ? pressure_to_nodes3! : pressure_to_nodes!)(s.m, s.da_Veloc, s.da_Thermal, s.pressure, s.stokes.local_pressure, s.pressure_thermal_mesh)
 end
@@ -547,8 +549,10 @@ from Veloc to Veloc_fut, and strain rate with the velocity at the middle of the 
 """
 function step!(s::Model; substeps = 4, surface = nothing)
     dt = s.time_step_seconds
-    thermal_step!(s.thermal, s.temperature, s.velocity, s.velocity_next, s.fields.radiogenic_heat_field, s.fields.thermal_diffusivity_field, dt;
-        melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
+    log_stage("Temperatura") do
+        thermal_step!(s.thermal, s.temperature, s.velocity, s.velocity_next, s.fields.radiogenic_heat_field, s.fields.thermal_diffusivity_field, dt;
+            melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
+    end
     solve_velocity_total!(s)
     if s.m.use_runge_kutta_4
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
@@ -558,13 +562,15 @@ function step!(s::Model; substeps = 4, surface = nothing)
         surface === nothing || advect_surface_runge_kutta_4!(surface, s, dt)
         substeps = 0
     end
-    for c in 0:substeps-1
-        f = (0.5 + c) / substeps
-        PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
-            a .= f .* v1 .+ (1 - f) .* v0
+    log_stage("Particulas") do
+        for c in 0:substeps-1
+            f = (0.5 + c) / substeps
+            PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
+                a .= f .* v1 .+ (1 - f) .* v0
+            end
+            particles!(s, dt / substeps; move = true)
+            surface === nothing || advect_surface!(surface, s.m, s.da_advection, s.local_velocity_advection, dt / substeps)
         end
-        particles!(s, dt / substeps; move = true)
-        surface === nothing || advect_surface!(surface, s.m, s.da_advection, s.local_velocity_advection, dt / substeps)
     end
     s.time += dt
     s.time_step_seconds = time_step(s)

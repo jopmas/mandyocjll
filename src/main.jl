@@ -80,6 +80,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     restart = nothing)
     UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
     petsc_options = filter(!=("-uzawa_monitor"), petsc_options)
+    ivec = findfirst(==("-dm_vec_type"), petsc_options)               # read by mandyocjll (no DMSetFromOptions)
+    DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
     restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
@@ -184,8 +186,11 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
             replace_velocity!(s, field)
         end
         surface === nothing || update_surface_conditions!(surface, (s.time + dt) / SECONDS_PER_YEAR, say)
+        step_start = MPI.Wtime()
         step!(s; surface)
-        added, removed = three ? add_remove_particles3!(m, s.particle_swarm, step) : add_remove_particles!(m, s.particle_swarm, s.da_Veloc, step; location)
+        added, removed = log_stage("Particulas") do
+            three ? add_remove_particles3!(m, s.particle_swarm, step) : add_remove_particles!(m, s.particle_swarm, s.da_Veloc, step; location)
+        end
         surface === nothing || surface_step!(surface, m, s.layers, s.particle_swarm, dt)
         every = initial_print_step > 0 && s.time < initial_print_max_time ? initial_print_step : step_print
         if step % every == 0
@@ -196,10 +201,10 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
             # the C++ code drops the points of its surface swarm that leave the mesh; here they are kept
             say(@sprintf("warning: the surface is above the top of the model (z = %.4g m)", maximum(surface.z))); warned_above_top = true
         end
-        step % every == 0 && write_output!(w, s, step; surface)
+        step % every == 0 && log_stage(() -> write_output!(w, s, step; surface), "Saida")
         n = MPI.Allreduce(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), +, comm)
-        say(@sprintf("step %d: t = %.4g yr, dt = %.4g yr, %d nonlinear iterations, %d particles (+%d -%d)", step, s.time / SECONDS_PER_YEAR,
-            dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed))
+        say(@sprintf("step %d: t = %.4g yr, dt = %.4g yr, %d nonlinear iterations, %d particles (+%d -%d), %.2f s", step, s.time / SECONDS_PER_YEAR,
+            dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed, MPI.Wtime() - step_start))
         if s.time / SECONDS_PER_YEAR >= state.next_snapshot_time
             state.velocity_changes_left, state.velocity_files_left = length(velocity_changes), length(velocity_files)
             state.velocity_file, state.warned_above_top = velocity_file, warned_above_top
