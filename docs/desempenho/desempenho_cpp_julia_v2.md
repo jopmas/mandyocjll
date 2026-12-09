@@ -501,6 +501,54 @@ Há duas ressalvas:
 - **A altura média da superfície sobe.** Num domínio fechado e incompressível, ela deveria ficar constante, mas sobe cerca de 1,4 m por milhão de anos (29,5 m em 21 Myr, $4 \times 10^{-5}$ da espessura abaixo do ar). Deve vir do rastreamento da superfície ou da conservação de massa aproximada dos elementos Q1-P0, mas não foi investigado. Medido em relação à altura média, o soerguimento final seria 804 m em vez de 834 m, ainda entre o I2VES e o StagYY.
 - **Falta a comparação.** O caso não foi rodado com o FSSA antigo (peso efetivo 2,48), que deveria deixar a superfície mais rígida, nem no Julia. A rodada do Julia, com o mesmo `param.txt`, daria também a comparação C++ × Julia, que ainda não existe para esse exemplo.
 
+### A correção do FSSA no C++ (commit `76780fc`)
+
+A correção do FSSA foi feita no branch `sedimentation_parameters` do `mandyoc` (commit `bbaace4`), seguindo os itens 7 e 8 do relatório de bugs do C++ (`docs/bugs_mandyoc_cpp`), e foi trazida para o branch `winkler` do `mandyoc_jpm` com uma diferença no peso (Tabela @tab:fssa-corr).
+
+Tabela: O termo do FSSA no C++ antes e depois da correção. {#tab:fssa-corr}
+| Ponto | Antes | `bbaace4` | `winkler` (`76780fc`) |
+|---|---|---|---|
+| Gravidade | `dRho*gravity` ($g^2$) | sem o $g$ extra | sem o $g$ extra |
+| Peso por nó | $\Delta x / 2$ | $\Delta x / 4$ | $\Delta x$ |
+| Peso efetivo ($\theta$ = 0,5) | 2,48 | cerca de 0,125 | 0,496 (medido no relatório de bugs) |
+| `dRho` na matriz | o da montagem anterior | o da montagem atual | o da montagem atual |
+
+O valor $\Delta x / 4$ é o físico, mas as matrizes de elemento do Mandyoc (`Ke_veloc`, `VCe` e `VfMe`) multiplicam a quadratura de Gauss por $\Delta x\, \Delta z$, e não por $\Delta x\, \Delta z / 4$ (o jacobiano): como os pesos de Gauss somam 2 em cada direção, as três ficam 4 vezes maiores. A solução não muda, porque o fator é o mesmo em $K$, $G$ e $f$, mas um termo novo precisa da mesma escala, senão pesa um quarto do que deveria. O peso consistente com as matrizes do Mandyoc é, portanto, $\Delta x$ (4 vezes o físico), e dá o peso efetivo de 0,496.
+
+Os testes da correção, no C++:
+
+- **Sem FSSA** (`free_surface_stab = False`), os resultados são iguais aos de antes: o `continental_rift` difere em $1{,}3 \times 10^{-9}$, o mesmo que duas rodadas do código antigo.
+- **Com FSSA**, o passo 0 não muda, e o passo 1 muda: 7% na velocidade máxima do `vanKeken` e 11% no `continental_rift`. O peso mudou de propósito, então as referências desses exemplos precisam ser refeitas.
+- **Suíte de regressão** (PETSc 3.24.5, 2 processos): a linha de base antes do Winkler tem 36 falhas e 77 aprovações, que vêm do ambiente (resultados esperados antigos e outro PETSc). Com a correção, são 44 falhas e 69 aprovações: as 8 a mais são o `vanKeken` e o `continental_rift`, pelo peso novo.
+- **O FSSA em 3D continua sem efeito nenhum** no C++ (bug 29) e não foi mexido.
+
+### Crameri caso 2: o soerguimento em instantes e a forma da superfície
+
+A Tabela @tab:crameri-inst dá o soerguimento do C++ (FSSA corrigido, a rodada da versão 1 do branch `winkler`) em alguns instantes, ao lado das três referências, interpoladas linearmente nas curvas digitalizadas. A Figura @fig:crameri-perfis mostra a forma da superfície: o ponto mais alto fica sempre no centro do modelo, entre $x$ = 1386 e 1400 km.
+
+Tabela: Soerguimento máximo do C++ e das referências do Crameri caso 2 em alguns instantes, em metros. {#tab:crameri-inst}
+| Tempo (Myr) | C++ | I2VES | StagYY | Underworld |
+|---|---:|---:|---:|---:|
+| 0,5 | 243 | 262 | 265 | 303 |
+| 1 | 272 | 292 | 308 | 336 |
+| 2 | 323 | 342 | 363 | 389 |
+| 5 | 477 | 501 | 520 | 543 |
+| 10 | 712 | 735 | 715 | 801 |
+| 14,5 | 823 | 830 | 798 | 898 |
+| 17,5 | 844 | 843 | 809 | – |
+| 20 | 839 | 834 | 804 | – |
+| 21 | 834 | – | – | – |
+
+![Perfis da superfície do Crameri caso 2 em relação à altura inicial, em 1, 3, 6, 10, 15 e 21 Myr, no C++ com o FSSA corrigido. O domo central tem cerca de 230 km de largura a meia altura no fim; longe dele, a superfície afunda de 47 a 62 m.](figures/crameri_perfis.png){#fig:crameri-perfis}
+
+A rodada levou 3 h 51 min com 8 processos MPI e `OMP_NUM_THREADS` = 1, num Mac. O log mostra a versão `v0.1.5.1-97-g402db9f-dirty`, mas a árvore estava limpa: o arquivo com a versão não foi recompilado. As entradas (`param.txt`, `interfaces.txt`, o binário `mandyoc_548dcf6`, para macOS arm64 com o PETSc 3.24.5 do ambiente `tapioca`), o log (`run.log`) e os scripts (`uplift.py`, que calcula a série e as diferenças; `plot_uplift.py` e `figs_report.py`, que desenham as figuras) estão em `examples/Crameri2012_case2/run_new_fssa/` do branch `winkler` do `mandyoc_jpm`; as saídas brutas, de cerca de 1 GB, não vão para o git. Para refazer as figuras, de dentro dessa pasta:
+
+```bash
+python uplift.py .. uplift.json .
+python plot_uplift.py uplift.json uplift.png
+python figs_report.py . figs
+```
+
 ### Os dois códigos e os dois pesos do FSSA (v3)
 
 O caso rodou de novo no Hypatia (job 342291, 40 processos, nó compartilhado), nos dois códigos e com os dois pesos do FSSA: o C++ corrigido (`benchmark_dez2026`) e o Julia nominal, que têm o mesmo termo, e o C++ antigo (ggciag `main`, com o bug 7) e o Julia com `fssa_legacy`, que têm o peso antigo. As partículas estão sem perturbação (`particles_perturb_factor = 0`) nas quatro rodadas. Isso responde às duas ressalvas acima.
@@ -995,4 +1043,5 @@ Sem a deformação aleatória, a convergência fica mais difícil nos três (o J
 - Julia: `~/opt/mandyocjll_bench` (worktree do branch `benchmark_dez2026`) nos dois computadores.
 - Rodadas: `/scratch/jpmacedo/mandyocjll_tests/v3/` no Hypatia.
 - Winkler: `scripts/fig_winkler.py` e `data/winkler/relevo_cpp.csv` (as curvas do C++, copiadas do `winkler_doc/winkler_mandyoc.tex`); código nos branches `winkler` do `mandyoc_jpm` (C++) e do mandyocjll (Julia).
+- Crameri com o FSSA corrigido: `figures/crameri_perfis.png` (rasterizada de `winkler_doc/figs/perfis.pdf` do branch `winkler` do `mandyoc_jpm`); os demais gráficos e scripts estão em `examples/Crameri2012_case2/run_new_fssa/` desse branch.
 - GPU: `scripts/fig_gpu.py`, `data/gpu/` (referência em CPU do Hypatia, jobs 342318 e 342320, de `/scratch/jpmacedo/mandyocjll_tests/gpu_bench/`) e `gpu_model2.md` (os tempos do PC, no `main`).

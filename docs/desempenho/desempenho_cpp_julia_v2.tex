@@ -633,6 +633,63 @@ Há duas ressalvas:
 \item \textbf{Falta a comparação.} O caso não foi rodado com o FSSA antigo (peso efetivo 2,48), que deveria deixar a superfície mais rígida, nem no Julia. A rodada do Julia, com o mesmo \texttt{param.\allowbreak{}txt}, daria também a comparação C++ × Julia, que ainda não existe para esse exemplo.
 \end{itemize}
 
+\subsection{A correção do FSSA no C++ (commit \texttt{76780fc})}
+
+A correção do FSSA foi feita no branch \texttt{sedimentation\_\allowbreak{}parameters} do \texttt{mandyoc} (commit \texttt{bbaace4}), seguindo os itens 7 e 8 do relatório de bugs do C++ (\texttt{docs/\allowbreak{}bugs\_\allowbreak{}mandyoc\_\allowbreak{}cpp}), e foi trazida para o branch \texttt{winkler} do \texttt{mandyoc\_\allowbreak{}jpm} com uma diferença no peso (Tabela \ref{tab:fssa-corr}).
+
+\needspace{8\baselineskip}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.255\linewidth}>{\raggedright\arraybackslash}p{0.194\linewidth}>{\raggedright\arraybackslash}p{0.167\linewidth}>{\raggedright\arraybackslash}p{0.264\linewidth}}
+\caption{O termo do FSSA no C++ antes e depois da correção.}\label{tab:fssa-corr}\\\toprule\textbf{Ponto} & \textbf{Antes} & \textbf{\texttt{bbaace4}} & \textbf{\texttt{winkler} (\texttt{76780fc})}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Ponto} & \textbf{Antes} & \textbf{\texttt{bbaace4}} & \textbf{\texttt{winkler} (\texttt{76780fc})}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+Gravidade & \texttt{dRho*gravity} ($g^2$) & sem o $g$ extra & sem o $g$ extra\\\thinrule
+Peso por nó & $\Delta x / 2$ & $\Delta x / 4$ & $\Delta x$\\\thinrule
+Peso efetivo ($\theta$ = 0,5) & 2,48 & cerca de 0,125 & 0,496 (medido no relatório de bugs)\\\thinrule
+\texttt{dRho} na matriz & o da montagem anterior & o da montagem atual & o da montagem atual\\
+\end{longtable}}
+
+O valor $\Delta x / 4$ é o físico, mas as matrizes de elemento do Mandyoc (\texttt{Ke\_\allowbreak{}veloc}, \texttt{VCe} e \texttt{VfMe}) multiplicam a quadratura de Gauss por $\Delta x\, \Delta z$, e não por $\Delta x\, \Delta z / 4$ (o jacobiano): como os pesos de Gauss somam 2 em cada direção, as três ficam 4 vezes maiores. A solução não muda, porque o fator é o mesmo em $K$, $G$ e $f$, mas um termo novo precisa da mesma escala, senão pesa um quarto do que deveria. O peso consistente com as matrizes do Mandyoc é, portanto, $\Delta x$ (4 vezes o físico), e dá o peso efetivo de 0,496.
+
+Os testes da correção, no C++:
+
+\begin{itemize}
+\item \textbf{Sem FSSA} (\texttt{free\_\allowbreak{}surface\_\allowbreak{}stab = False}), os resultados são iguais aos de antes: o \texttt{continental\_\allowbreak{}rift} difere em $1{,}3 \times 10^{-9}$, o mesmo que duas rodadas do código antigo.
+\item \textbf{Com FSSA}, o passo 0 não muda, e o passo 1 muda: 7\% na velocidade máxima do \texttt{vanKeken} e 11\% no \texttt{continental\_\allowbreak{}rift}. O peso mudou de propósito, então as referências desses exemplos precisam ser refeitas.
+\item \textbf{Suíte de regressão} (PETSc 3.24.5, 2 processos): a linha de base antes do Winkler tem 36 falhas e 77 aprovações, que vêm do ambiente (resultados esperados antigos e outro PETSc). Com a correção, são 44 falhas e 69 aprovações: as 8 a mais são o \texttt{vanKeken} e o \texttt{continental\_\allowbreak{}rift}, pelo peso novo.
+\item \textbf{O FSSA em 3D continua sem efeito nenhum} no C++ (bug 29) e não foi mexido.
+\end{itemize}
+
+\subsection{Crameri caso 2: o soerguimento em instantes e a forma da superfície}
+
+A Tabela \ref{tab:crameri-inst} dá o soerguimento do C++ (FSSA corrigido, a rodada da versão 1 do branch \texttt{winkler}) em alguns instantes, ao lado das três referências, interpoladas linearmente nas curvas digitalizadas. A Figura \ref{fig:crameri-perfis} mostra a forma da superfície: o ponto mais alto fica sempre no centro do modelo, entre $x$ = 1386 e 1400 km.
+
+\needspace{12\baselineskip}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.241\linewidth}>{\raggedright\arraybackslash}p{0.132\linewidth}>{\raggedright\arraybackslash}p{0.132\linewidth}>{\raggedright\arraybackslash}p{0.132\linewidth}>{\raggedright\arraybackslash}p{0.219\linewidth}}
+\caption{Soerguimento máximo do C++ e das referências do Crameri caso 2 em alguns instantes, em metros.}\label{tab:crameri-inst}\\\toprule\textbf{Tempo (Myr)} & \textbf{C++} & \textbf{I2VES} & \textbf{StagYY} & \textbf{Underworld}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{Tempo (Myr)} & \textbf{C++} & \textbf{I2VES} & \textbf{StagYY} & \textbf{Underworld}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+0,5 & 243 & 262 & 265 & 303\\\thinrule
+1 & 272 & 292 & 308 & 336\\\thinrule
+2 & 323 & 342 & 363 & 389\\\thinrule
+5 & 477 & 501 & 520 & 543\\\thinrule
+10 & 712 & 735 & 715 & 801\\\thinrule
+14,5 & 823 & 830 & 798 & 898\\\thinrule
+17,5 & 844 & 843 & 809 & –\\\thinrule
+20 & 839 & 834 & 804 & –\\\thinrule
+21 & 834 & – & – & –\\
+\end{longtable}}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/crameri_perfis.png}
+\caption{Perfis da superfície do Crameri caso 2 em relação à altura inicial, em 1, 3, 6, 10, 15 e 21 Myr, no C++ com o FSSA corrigido. O domo central tem cerca de 230 km de largura a meia altura no fim; longe dele, a superfície afunda de 47 a 62 m.}\label{fig:crameri-perfis}
+\end{figure}
+
+A rodada levou 3 h 51 min com 8 processos MPI e \texttt{OMP\_\allowbreak{}NUM\_\allowbreak{}THREADS} = 1, num Mac. O log mostra a versão \texttt{v0.\allowbreak{}1.\allowbreak{}5.\allowbreak{}1-97-g402db9f-dirty}, mas a árvore estava limpa: o arquivo com a versão não foi recompilado. As entradas (\texttt{param.\allowbreak{}txt}, \texttt{interfaces.\allowbreak{}txt}, o binário \texttt{mandyoc\_\allowbreak{}548dcf6}, para macOS arm64 com o PETSc 3.24.5 do ambiente \texttt{tapioca}), o log (\texttt{run.\allowbreak{}log}) e os scripts (\texttt{uplift.\allowbreak{}py}, que calcula a série e as diferenças; \texttt{plot\_\allowbreak{}uplift.\allowbreak{}py} e \texttt{figs\_\allowbreak{}report.\allowbreak{}py}, que desenham as figuras) estão em \texttt{examples/\allowbreak{}Crameri2012\_\allowbreak{}case2/\allowbreak{}run\_\allowbreak{}new\_\allowbreak{}fssa/\allowbreak{}} do branch \texttt{winkler} do \texttt{mandyoc\_\allowbreak{}jpm}; as saídas brutas, de cerca de 1 GB, não vão para o git. Para refazer as figuras, de dentro dessa pasta:
+
+\begin{Verbatim}[fontsize=\footnotesize,frame=leftline,framesep=3mm]
+python uplift.py .. uplift.json .
+python plot_uplift.py uplift.json uplift.png
+python figs_report.py . figs
+\end{Verbatim}
+
 \subsection{Os dois códigos e os dois pesos do FSSA (v3)}
 
 O caso rodou de novo no Hypatia (job 342291, 40 processos, nó compartilhado), nos dois códigos e com os dois pesos do FSSA: o C++ corrigido (\texttt{benchmark\_\allowbreak{}dez2026}) e o Julia nominal, que têm o mesmo termo, e o C++ antigo (ggciag \texttt{main}, com o bug 7) e o Julia com \texttt{fssa\_\allowbreak{}legacy}, que têm o peso antigo. As partículas estão sem perturbação (\texttt{particles\_\allowbreak{}perturb\_\allowbreak{}factor = 0}) nas quatro rodadas. Isso responde às duas ressalvas acima.
@@ -1274,6 +1331,7 @@ Sem a deformação aleatória, a convergência fica mais difícil nos três (o J
 \item Julia: \texttt{\~{}/\allowbreak{}opt/\allowbreak{}mandyocjll\_\allowbreak{}bench} (worktree do branch \texttt{benchmark\_\allowbreak{}dez2026}) nos dois computadores.
 \item Rodadas: \texttt{/\allowbreak{}scratch/\allowbreak{}jpmacedo/\allowbreak{}mandyocjll\_\allowbreak{}tests/\allowbreak{}v3/\allowbreak{}} no Hypatia.
 \item Winkler: \texttt{scripts/\allowbreak{}fig\_\allowbreak{}winkler.\allowbreak{}py} e \texttt{data/\allowbreak{}winkler/\allowbreak{}relevo\_\allowbreak{}cpp.\allowbreak{}csv} (as curvas do C++, copiadas do \texttt{winkler\_\allowbreak{}doc/\allowbreak{}winkler\_\allowbreak{}mandyoc.\allowbreak{}tex}); código nos branches \texttt{winkler} do \texttt{mandyoc\_\allowbreak{}jpm} (C++) e do mandyocjll (Julia).
+\item Crameri com o FSSA corrigido: \texttt{figures/\allowbreak{}crameri\_\allowbreak{}perfis.\allowbreak{}png} (rasterizada de \texttt{winkler\_\allowbreak{}doc/\allowbreak{}figs/\allowbreak{}perfis.\allowbreak{}pdf} do branch \texttt{winkler} do \texttt{mandyoc\_\allowbreak{}jpm}); os demais gráficos e scripts estão em \texttt{examples/\allowbreak{}Crameri2012\_\allowbreak{}case2/\allowbreak{}run\_\allowbreak{}new\_\allowbreak{}fssa/\allowbreak{}} desse branch.
 \item GPU: \texttt{scripts/\allowbreak{}fig\_\allowbreak{}gpu.\allowbreak{}py}, \texttt{data/\allowbreak{}gpu/\allowbreak{}} (referência em CPU do Hypatia, jobs 342318 e 342320, de \texttt{/\allowbreak{}scratch/\allowbreak{}jpmacedo/\allowbreak{}mandyocjll\_\allowbreak{}tests/\allowbreak{}gpu\_\allowbreak{}bench/\allowbreak{}}) e \texttt{gpu\_\allowbreak{}model2.\allowbreak{}md} (os tempos do PC, no \texttt{main}).
 \end{itemize}
 
