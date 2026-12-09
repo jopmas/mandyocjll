@@ -9,16 +9,17 @@ const SHIM_LIBRARY = joinpath(@__DIR__, "..", "csrc",
     "libmandyoc_shim.$(Sys.isapple() ? "dylib" : "so")")
 
 # ---- velocity mesh (create_veloc) ------------------------------------
-function create_mesh(m::ModelParameters, dof, width)
+function create_mesh(m::ModelParameters, dof, width; vec_type = "standard")
     bx = m.periodic_boundary ? LibPETSc.DM_BOUNDARY_PERIODIC : LibPETSc.DM_BOUNDARY_NONE
     da = LibPETSc.DMDACreate2d(petsclib, MPI.COMM_WORLD, bx, LibPETSc.DM_BOUNDARY_NONE,
         LibPETSc.DMDA_STENCIL_BOX, PInt.((m.Nx, m.Nz, m.Px, m.Pz, dof, width))..., C_NULL, C_NULL)
     LibPETSc.DMSetUp(petsclib, da)
+    vec_type == "standard" || LibPETSc.DMSetVecType(petsclib, da, vec_type)   # -dm_vec_type cuda/kokkos (GPU), as in 3D
     LibPETSc.DMDASetUniformCoordinates(petsclib, da, 0.0, m.Lx, -m.domain_depth, 0.0, 0.0, 0.0)
     return da
 end
-create_velocity_mesh(m) = create_mesh(m, 2, stencil_width(m))       # da_Veloc
-create_thermal_mesh(m) = create_mesh(m, 1, stencil_width(m))        # da_Thermal
+create_velocity_mesh(m) = create_mesh(m, 2, stencil_width(m); vec_type = DM_VEC_TYPE[])   # da_Veloc
+create_thermal_mesh(m) = create_mesh(m, 1, stencil_width(m); vec_type = DM_VEC_TYPE[])    # da_Thermal
 # Same partition as da_Veloc, with ghosts for the RK4 stages in the neighboring element.
 function create_advection_mesh(m, da_Veloc)
     da = create_mesh(m, 2, m.advection_stencil_width)
