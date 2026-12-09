@@ -106,6 +106,19 @@ function runge_kutta_4_velocity3(m, V0, V1, x, y, z, dt)
     return (A .+ 2 .* B .+ 2 .* C .+ D) ./ 6
 end
 
+# ---- threads ------------------------------------------------------------------------------
+"f(p) for each p in `range`: with the Julia threads if `threaded` (f must then write only to the entries of p)."
+function foreach_particle(f, threaded, range)
+    if threaded && Threads.nthreads() > 1
+        Threads.@threads for ch in collect(Iterators.partition(range, cld(length(range), 8Threads.nthreads())))
+            for p in ch; f(p); end
+        end
+    else
+        for p in range; f(p); end
+    end
+    return nothing
+end
+
 # ---- moveSwarm in 3D: T, P, strain, viscosity, melt and (Euler or RK4) position -------
 "Shallower melting particle in 3D: as `shallower` in 2D, ties won by the smallest x, then the smallest y."
 shallower3(x, y, z, x0, y0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && (x < x0 || (x == x0 && y < y0)))
@@ -128,13 +141,15 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
         with_field(swarm, "strain_fac", Float64) do strain
         with_field(swarm, "strain_rate_fac", Float64) do strain_rate
         with_melt_fields(m, swarm) do melt
-            for p in eachindex(layer)
+            # without magmatism each particle is independent: Julia threads (`julia -t N`); with it, `shallowest` is
+            # a reduction over the particles in order, so the loop stays serial
+            foreach_particle(melt === nothing, eachindex(layer)) do p
                 i, j, k, rx, ry, rz, z = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
                 dx, dy, dz = element_dx(m, i), element_dy(m, j), element_dz(m, k)
                 w8 = trilinear_weights(rx, ry, rz); nodes = element_nodes3(i, j, k)
                 Tp = sum(w8[n] * T[nodes[n]...] for n in 1:8); Pp = sum(w8[n] * Pn[nodes[n]...] for n in 1:8)
                 kx, ky, kz = 2rx - 1, 2ry - 1, 2rz - 1
-                e = zeros(6)                                        # strain[0..5]
+                e1 = e2_ = e3 = e4 = e5 = e6 = 0.0                  # strain[0..5]
                 n = 0
                 for ez in (-1, 1), ey in (-1, 1), ex in (-1, 1)
                     n += 1
@@ -142,11 +157,11 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
                     Ny = (1 + ex * kx) * ey * (1 + ez * kz) / 4 / dy
                     Nz = (1 + ex * kx) * (1 + ey * ky) * ez / 4 / dz
                     u, vv, w = V[1, nodes[n]...], V[2, nodes[n]...], V[3, nodes[n]...]
-                    e[1] += Nx * u; e[2] += Ny * vv; e[3] += Nz * w
-                    e[4] += Ny * u + Nx * vv; e[5] += Nz * vv + Ny * w; e[6] += Nx * w + Nz * u
+                    e1 += Nx * u; e2_ += Ny * vv; e3 += Nz * w
+                    e4 += Ny * u + Nx * vv; e5 += Nz * vv + Ny * w; e6 += Nx * w + Nz * u
                 end
-                mean = (e[1] + e[2] + e[3]) / 3
-                e2 = sqrt(((e[1] - mean)^2 + (e[2] - mean)^2 + (e[3] - mean)^2 + (e[4]^2 + e[5]^2 + e[6]^2) / 2) / 2)
+                mean = (e1 + e2_ + e3) / 3
+                e2 = sqrt(((e1 - mean)^2 + (e2_ - mean)^2 + (e3 - mean)^2 + (e4^2 + e5^2 + e6^2) / 2) / 2)
                 if move && stages === nothing
                     xn = coor[3p-2] + dt * sum(w8[q] * V[1, nodes[q]...] for q in 1:8)
                     coor[3p-2] = m.periodic_boundary ? mod(xn, m.Lx) : xn
@@ -186,25 +201,21 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
     L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
-        R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view3(da_Thermal, a), arrays)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
         with_field(swarm, "strain_rate_fac", Float64) do rate
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
-            for p in eachindex(layer)
-                i, j, k, rx, ry, rz, _ = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
-                n = layer[p] + 1
-                h = layers.layer_radiogenic_heat[n]
-                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
-                for (w, node) in zip(trilinear_weights(rx, ry, rz), element_nodes3(i, j, k))
-                    R[node...] += w * layers.layer_density[n]; H[node...] += w * h; S[node...] += w * rate[p]
-                    E[node...] += w * strain[p]; W[node...] += w
-                    melt === nothing || (XD[node...] += w * melt[1][p]; PH[node...] += w * melt[2][p]; DP[node...] += w * melt[3][p])
-                end
-                kap = layers.layer_thermal_conductivity[n]
-                Vi[i, j, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, j, k] += harmonic ? 1 / kap : kap; N[i, j, k] += 1
+            # Julia threads: each one sums its particles in its own copy of the 11 arrays, added at the end
+            nt = min(Threads.nthreads(), 16)
+            ranges = collect(Iterators.partition(eachindex(layer), max(cld(length(layer), nt), 1)))
+            sums = nt == 1 ? [arrays] : [map(a -> zeros(length(a)), arrays) for _ in ranges]
+            Threads.@threads for c in eachindex(ranges)
+                scatter_particles3!(m, layers, da_Thermal, sums[c], ranges[c], coor, layer, visc, rate, strain, melt, harmonic)
+            end
+            if nt > 1
+                for b in sums, (a, s) in zip(arrays, b); a .+= s; end
             end
         end end end end end end
     end
@@ -225,6 +236,24 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
         end
     end
     foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
+end
+
+"Sums of the particles in `range` on the nodes and elements of `arrays` (the 11 local arrays of particles_to_mesh3!)."
+function scatter_particles3!(m, layers, da_Thermal, arrays, range, coor, layer, visc, rate, strain, melt, harmonic)
+    R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view3(da_Thermal, a), arrays)
+    for p in range
+        i, j, k, rx, ry, rz, _ = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
+        n = layer[p] + 1
+        h = layers.layer_radiogenic_heat[n]
+        m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
+        for (w, node) in zip(trilinear_weights(rx, ry, rz), element_nodes3(i, j, k))
+            R[node...] += w * layers.layer_density[n]; H[node...] += w * h; S[node...] += w * rate[p]
+            E[node...] += w * strain[p]; W[node...] += w
+            melt === nothing || (XD[node...] += w * melt[1][p]; PH[node...] += w * melt[2][p]; DP[node...] += w * melt[3][p])
+        end
+        kap = layers.layer_thermal_conductivity[n]
+        Vi[i, j, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, j, k] += harmonic ? 1 / kap : kap; N[i, j, k] += 1
+    end
 end
 
 """

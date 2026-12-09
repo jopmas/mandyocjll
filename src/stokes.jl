@@ -201,6 +201,41 @@ end
 # -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
 const UZAWA_MONITOR = Ref(false)
 
+# -dm_vec_type (set in run_scenario): vector type of da_Veloc and da_Thermal in 3D, e.g. cuda or kokkos (GPU)
+const DM_VEC_TYPE = Ref("standard")
+
+"""
+With vectors on the GPU, PETSc.jl gives the device memory to `with_local_array!` and needs CUDA.jl. The assembly
+here runs on the CPU, so this makes `with_local_array!` use VecGetArray* (PETSc copies to and from the GPU when
+needed). Call it at the top level before run_scenario (bin/mandyocjll does), so that the new methods are seen.
+"""
+function use_host_arrays!()
+    @eval PETSc function acquire_local_array(vec::AbstractPetscVec{PLib}; read::Bool, write::Bool) where {PLib}
+        pv = as_petsc_vec(vec)
+        arr = write && read ? LibPETSc.VecGetArray(PLib, pv) : write ? LibPETSc.VecGetArrayWrite(PLib, pv) :
+            LibPETSc.VecGetArrayRead(PLib, pv)
+        return arr, arr, nothing
+    end
+    @eval PETSc function release_local_array(arr, ::Nothing, vec::AbstractPetscVec{PLib}; read::Bool, write::Bool) where {PLib}
+        pv = as_petsc_vec(vec)
+        write && read ? LibPETSc.VecRestoreArray(PLib, pv, arr) : write ? LibPETSc.VecRestoreArrayWrite(PLib, pv, arr) :
+            LibPETSc.VecRestoreArrayRead(PLib, pv, arr)
+        return nothing
+    end
+end
+
+# PETSc log stages of the parts of a time step, for -log_view (registered on first use, the same order on all ranks)
+const LOG_STAGES = Dict{String, Any}()
+function log_stage(f, name)
+    st = get!(() -> LibPETSc.PetscLogStageRegister(P, name), LOG_STAGES, name)
+    LibPETSc.PetscLogStagePush(P, st)
+    try
+        return f()
+    finally
+        LibPETSc.PetscLogStagePop(P)
+    end
+end
+
 "Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc."
 function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L, K, G = LibPETSc, s.velocity_stiffness_matrix, s.pressure_gradient_matrix
@@ -209,6 +244,7 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L.KSPSetFromOptions(P, s.velocity_ksp)
     L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, L.PETSC_TRUE)
     L.KSPSetTolerances(P, s.velocity_ksp, s.m.solver_relative_tolerance, 1e-50, 1e5, PInt(10000))
+    log_stage(() -> L.KSPSetUp(P, s.velocity_ksp), "SetupPC")             # GAMG setup in its own stage
     solve_velocity!(s, s.velocity_rhs_pressure, velocity_next)             # K V0 = F
     L.VecPointwiseMult(P, velocity_next, velocity_next, mask)
     L.VecAXPY(P, velocity_next, 1.0, s.velocity_bc_values)

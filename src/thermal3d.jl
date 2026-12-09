@@ -4,18 +4,19 @@
 # interfaces.txt and high_kappa_in_asthenosphere).
 
 # ---- meshes (create_veloc and create_thermal in 3D) ---------------------------------
-function create_mesh3d(m::ModelParameters, dof, width)
+function create_mesh3d(m::ModelParameters, dof, width; vec_type = "standard")
     none = LibPETSc.DM_BOUNDARY_NONE
     # periodic_boundary (not in the 3D C++ code): periodic in x as in 2D, nodes 0 and Nx-1 are the same point
     bx = m.periodic_boundary ? LibPETSc.DM_BOUNDARY_PERIODIC : none
     da = LibPETSc.DMDACreate3d(P, MPI.COMM_WORLD, bx, none, none, LibPETSc.DMDA_STENCIL_BOX,
         PInt.((m.Nx, m.Ny, m.Nz, m.Px, m.Py, m.Pz, dof, width))..., C_NULL, C_NULL, C_NULL)
     LibPETSc.DMSetUp(P, da)
+    vec_type == "standard" || LibPETSc.DMSetVecType(P, da, vec_type)   # -dm_vec_type cuda/kokkos (GPU)
     LibPETSc.DMDASetUniformCoordinates(P, da, 0.0, m.Lx, 0.0, m.Ly, -m.domain_depth, 0.0)
     return da
 end
-create_velocity_mesh3d(m) = create_mesh3d(m, 3, stencil_width(m))  # da_Veloc (stencil 2 if periodic, as in 2D)
-create_thermal_mesh3d(m) = create_mesh3d(m, 1, stencil_width(m))   # da_Thermal
+create_velocity_mesh3d(m) = create_mesh3d(m, 3, stencil_width(m); vec_type = DM_VEC_TYPE[])  # da_Veloc (stencil 2 if periodic, as in 2D)
+create_thermal_mesh3d(m) = create_mesh3d(m, 1, stencil_width(m); vec_type = DM_VEC_TYPE[])   # da_Thermal
 # Same partition as da_Veloc, with ghosts for the RK4 stages in the neighbor element (as create_advection_mesh).
 function create_advection_mesh3d(m, da_Veloc)
     da = create_mesh3d(m, 3, m.advection_stencil_width)

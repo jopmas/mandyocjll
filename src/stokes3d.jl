@@ -53,6 +53,7 @@ mutable struct StokesSolver3D{D, V, M, K}
     local_viscosity_factor::V
     local_density_variation::V
     local_fssa_density_variation::V
+    coo_values::Vector{Float64}          # values of the COO assembly (empty: pattern not set yet)
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
 end
@@ -93,7 +94,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], 0, 0.0)
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     assemble_gradient3!(s)
     return s
@@ -127,7 +128,130 @@ function fssa_term3(m, d, dt, dx, dy)
     return m.fssa_theta * dt * jump * dx * dy / 8
 end
 
+"""
+COO pattern of the velocity matrix (once): first the diagonal of each owned equation (and the -1 of the periodic
+copy), then the 24 x 24 block of each element, row by row, in the order of `element_list3`. The values follow the
+same order in `s.coo_values`; MatSetValuesCOO adds the repeated entries.
+"""
+function set_coo_pattern3!(s)
+    m, A, row = s.m, s.velocity_stiffness_matrix, local_row3v(s.da_Veloc)
+    sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Veloc))
+    I, J = PInt[], PInt[]
+    for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 0:2
+        r = row(i, j, k, n)
+        push!(I, r); push!(J, r)
+        periodic_copy(m, i) && (push!(I, r); push!(J, row(m.Nx, j, k, n)))
+    end
+    ndiag, elements = length(I), element_list3(s)
+    resize!(I, ndiag + 576length(elements)); resize!(J, length(I))
+    rows = zeros(PInt, 24)
+    for (q, (ei, ej, ek)) in enumerate(elements)
+        for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3; rows[3(n-1)+c] = row(i, j, k, c - 1); end
+        o = ndiag + 576(q - 1)
+        for a in 1:24, b in 1:24; I[o+24(a-1)+b] = rows[a]; J[o+24(a-1)+b] = rows[b]; end
+    end
+    LibPETSc.MatSetPreallocationCOOLocal(P, A, Int64(length(I)), I, J)
+    s.coo_values = zeros(length(I))
+    return s
+end
+element_list3(s) = vec(collect(Iterators.product(element_ranges3(s.m, s.da_Veloc)...)))   # x fastest, then y, z
+
+"Element matrices of every element size in use, made before the threads read the table."
+function element_table3!(s)
+    xs, ys, zs = element_ranges3(s.m, s.da_Veloc)
+    for k in zs, j in ys, i in xs; element_at(s.element, element_dx(s.m, i), element_dy(s.m, j), element_dz(s.m, k)); end
+end
+
+"Values of the element blocks in s.coo_values, in parallel with the Julia threads (`julia -t N`)."
+function coo_element_values3!(s, C, visc, D0, dt, ndiag)
+    m, vals, elements = s.m, s.coo_values, element_list3(s)
+    element_table3!(s)
+    chunks = collect(Iterators.partition(eachindex(elements), cld(length(elements), 4Threads.nthreads())))
+    Threads.@threads for ch in chunks
+        free = zeros(Bool, 24)
+        for q in ch
+            ei, ej, ek = elements[q]
+            dx, dy = element_dx(m, ei), element_dy(m, ej)
+            el = s.element.table[(dx, dy, element_dz(m, ek))]
+            v = visc[ei, ej, ek]
+            x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, dx, dy) : 0.0
+            for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3; free[3(n-1)+c] = C[c, i, j, k] != 0; end
+            o = ndiag + 576(q - 1)
+            for a in 1:24
+                if free[a]
+                    for b in 1:24; vals[o+24(a-1)+b] = v * el.Ke_veloc[a, b]; end
+                    a % 3 == 0 && (vals[o+25a-24] += x)                     # Ke[3n, 3n] += fssa
+                else
+                    for b in 1:24; vals[o+24(a-1)+b] = 0.0; end
+                end
+            end
+        end
+    end
+end
+
+# -assembly_setvalues (set in run_scenario): 3D velocity matrix by MatSetValuesLocal, element by element (as before the
+# COO assembly); for comparisons
+const ASSEMBLY_SETVALUES = Ref(false)
+
 function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)
+    ASSEMBLY_SETVALUES[] && return assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
+    m, A = s.m, s.velocity_stiffness_matrix
+    isempty(s.coo_values) && set_coo_pattern3!(s)
+    global_to_local(s.da_Veloc, velocity, s.local_velocity)
+    global_to_local(s.da_Veloc, pressure, s.local_pressure)
+    global_to_local(s.da_Thermal, viscosity_factor, s.local_viscosity_factor)
+    global_to_local(s.da_Thermal, density_variation, s.local_density_variation)
+    global_to_local(s.da_Thermal, fssa_density_variation, s.local_fssa_density_variation)
+    LibPETSc.VecZeroEntries(P, s.local_pressure_rhs); LibPETSc.VecZeroEntries(P, s.local_uzawa_preconditioner)
+    vals = s.coo_values
+    PETSc.with_local_array!(s.local_pressure_rhs, s.local_uzawa_preconditioner, s.local_velocity, s.local_pressure,
+        s.local_velocity_bc_mask, s.local_viscosity_factor, s.local_density_variation, s.local_fssa_density_variation;
+        write = (true, true, false, false, false, false, false, false)) do f, pc, v, p, c, q, d, d0
+        l3(a) = local_view3(s.da_Veloc, a, 3); l1(a) = local_view3(s.da_Thermal, a)
+        F, PC, V, Pr, C, visc, D, D0 = l3(f), l3(pc), l3(v), l3(p), l3(c), l1(q), l1(d), l1(d0)
+        sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Veloc))
+        t = 0
+        for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 0:2   # same order as set_coo_pattern3!
+            if periodic_copy(m, i)                                  # V[Nx-1] = V[0]
+                vals[t+1] = 1.0; vals[t+2] = -1.0; t += 2
+            else
+                vals[t+1] = 1.0 - C[n+1, i, j, k]; t += 1
+            end
+        end
+        coo_element_values3!(s, C, visc, D0, dt, t)
+        fe, de = zeros(24), zeros(8)
+        xs, ys, zs = element_ranges3(m, s.da_Veloc)
+        for ek in zs, ej in ys, ei in xs
+            nodes = element_nodes3(ei, ej, ek); eqs = equation_nodes3(m, ei, ej, ek)
+            dx, dy = element_dx(m, ei), element_dy(m, ej); el = element_at(s.element, dx, dy, element_dz(m, ek))
+            x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy) : 0.0
+            for n in 1:8; de[n] = D[nodes[n]...]; end
+            for a in 1:24
+                PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] + (a % 3 == 0 ? x : 0.0))
+                fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
+                for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+            end
+            for n in 1:8, c in 1:3
+                C[c, eqs[n]...] != 0 && (F[c, eqs[n]...] += fe[3(n-1)+c])
+            end
+        end
+        for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 1:3
+            if periodic_copy(m, i)
+                F[n, i, j, k] = 0.0
+            elseif C[n, i, j, k] == 0
+                F[n, i, j, k] = V[n, i, j, k]
+            end
+        end
+    end
+    LibPETSc.MatSetValuesCOO(P, A, vals, LibPETSc.INSERT_VALUES)
+    for (l, g) in ((s.local_pressure_rhs, s.velocity_rhs_pressure), (s.local_uzawa_preconditioner, s.uzawa_preconditioner))
+        LibPETSc.VecZeroEntries(P, g)
+        LibPETSc.DMLocalToGlobal(P, s.da_Veloc, l, LibPETSc.ADD_VALUES, g)
+    end
+    LibPETSc.VecReciprocal(P, s.uzawa_preconditioner)
+end
+
+function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)
     m, A = s.m, s.velocity_stiffness_matrix
     LibPETSc.MatZeroEntries(P, A)
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
@@ -201,7 +325,9 @@ end
 "Solves Stokes in 3D: velocity_next and pressure are updated in place (veloc_total, linear case)."
 function stokes_solve!(s::StokesSolver3D, velocity_next, pressure, velocity, viscosity_factor, density_variation, dt;
     max_iterations = 400, fssa_density_variation = density_variation)
-    assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
+    log_stage("MontagemStokes") do
+        assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
+    end
     # 64 = 8^2: G is 8 times larger in Mandyoc (no 1/8 Jacobian), so the tolerance has the same meaning
-    uzawa!(s, velocity_next, pressure, 64.0, max_iterations)
+    log_stage(() -> uzawa!(s, velocity_next, pressure, 64.0, max_iterations), "Uzawa")
 end
