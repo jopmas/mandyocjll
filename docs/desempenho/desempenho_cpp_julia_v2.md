@@ -18,8 +18,8 @@ A versão 1 desta apostila (`desempenho_cpp_julia.md`, de 5/12/2026) juntava, se
 Esta versão separa os testes em três partes e refaz as comparações de desempenho num protocolo único (campanha v3, de 6/12/2026):
 
 - **Parte I, desempenho com a mesma física:** uma só versão do C++, compilada com `-O2` (e também com `-O0`, para medir o efeito); FSSA igual nos dois códigos; o mesmo strain inicial e as mesmas posições iniciais das partículas; um nó exclusivo; C++ e Julia alternados no mesmo nó; 3 repetições. Inclui uma escada de física em duas resoluções e um teste de escalabilidade.
-- **Parte II, validação das soluções:** Crameri et al. (2012) nos dois códigos e com os dois pesos do FSSA, o anel e o benchmark de Hernlund e Tackley (2008).
-- **Parte III, recursos só do mandyocjll:** malha refinada, FastScape e a validação longa em 3D. Não são comparações.
+- **Parte II, validação das soluções:** Crameri et al. (2012) nos dois códigos e com os dois pesos do FSSA, o anel, o benchmark de Hernlund e Tackley (2008) e a fundação de Winkler (a mesma condição de base nos dois códigos).
+- **Parte III, recursos só do mandyocjll:** malha refinada, FastScape, a validação longa em 3D e o solve em GPU (resultados parciais). Não são comparações.
 
 O protocolo foi validado antes das rodadas (seção "Validação do protocolo"): com a mesma física e as mesmas partículas, os dois códigos dão a mesma solução a $10^{-7}$ na velocidade, em 2D (com FSSA, magmatismo e sedimentação) e em 3D. Os resultados da campanha v3 estão nas seções seguintes. Em resumo:
 
@@ -58,6 +58,8 @@ Tabela: Os cenários. "v1" são as rodadas da versão 1, "v3" as desta versão. 
 | 19 | van Keken et al. (1997), caso 1a (v3) | I e II | 2D 81 × 81; 3D 81 × 2 × 81 e 41 × 41 × 41 | 4000 e 1000 passos | Rayleigh-Taylor isoviscoso | C++, Julia | sim (com `dt_legacy`) |
 | 20 | Crameri caso 2, malhas fina e refinada (v3) | III | 2D, 1121 × 341 e 541 × 241 | 21 Myr | viscoso, superfície livre | Julia | – |
 | 21 | Malha refinada e FastScape 2D com *weak seed* (v3) | III | idem 12 e 13 (2D) | 30 Myr | idem, com *weak seed* | Julia | – |
+| 22 | Fundação de Winkler: raiz crustal e Airy (parcial) | II | 2D, 101 × 61; 3D, 51 × 3 × 31 | 0,1 a 1 Myr | viscoso, base aberta com tração | C++, Julia | sim (picos a 0,003 km) |
+| 23 | `model2` 3D em GPU e referência em CPU (parcial) | III | 3D, 201 × 21 × 41; sintético de 0,2 a 4 M incógnitas | 20 passos; 1 Stokes | reologia 9, GMRES + GAMG | Julia | – |
 
 Os rifts 2D (cenários 1 a 3, 12, 13 e 15) rodaram **sem *weak seed***. O rift nasce no centro porque a crosta engrossa suavemente para o centro do modelo (o Moho desce de 72,5 para 77,5 km em x = 600 km) e por causa do strain inicial aleatório. Nos rifts do tapIOca, o costume é uma *weak seed*: um bloco de 6 × 6 km no centro, logo acima do Moho, com a reologia da crosta inferior, C = 0,1 e `weakening_seed` = 1 (as partículas começam com strain 1). Os cenários 16 e 21 repetem os rifts com essa *weak seed* (`scripts/v3/add_weak_seed.py`), e a seção "Com e sem *weak seed*" compara as duas versões. O `model2` 3D (cenários 4, 5, 7 e 11) tem a sua *seed* (camada 2 com C = 0,1 e strain 1, pelas opções `-seed 0,2 -strain_seed 0.0,1.0`).
 
@@ -592,6 +594,47 @@ Uma comparação de tempo só faz sentido se os dois códigos resolvem o mesmo p
 
 ![Hernlund e Tackley (2008): médias de Nu ou $\langle T \rangle$ (a) e de $v_\mathrm{rms}$ (b) dos dois códigos divididas pelas do cilindro reescalado do artigo (barras: metade da variação pico a pico), e Nu no topo ao longo do tempo no caso B6 (c).](figures/anel_ht.png){#fig:anel-ht}
 
+## A fundação de Winkler
+
+Os dois códigos têm a fundação de Winkler na base do domínio, e as duas implementações foram comparadas. Com `winkler_foundation = True`, a base fica aberta na direção normal e sente a pressão de um fluido invíscido abaixo dela (Popov e Sobolev, 2008; Gerya, 2019): em cada nó da base, a tração vertical é $p_0 - \Delta\rho\, g\,(h + \theta\, \Delta t\, w)$. Aqui $h$ é o deslocamento vertical acumulado pela base, $w$ é a velocidade vertical dela, $p_0$ é o peso total dividido pela área da base (calculado uma vez) e o termo implícito vai na matriz do Stokes. O material entra e sai pela base como o Stokes pede, de modo que a base compensa as cargas (isostasia) em vez de segurá-las. Isso substitui a correção cinemática que o `winkler_kin` do `geojobueno/mandyoc` somava à velocidade da base, que dependia de $1/\Delta t$.
+
+A mola usa o contraste `winkler_delta_rho` ($\Delta\rho$ = `rho_externo - rho_base`, 10 kg/m³ por padrão), e não a densidade cheia do fluido externo: a malha é euleriana, então o material que cruza a base já leva o seu peso dentro da caixa, e a densidade cheia o contaria duas vezes. As chaves são `winkler_foundation`, `winkler_delta_rho` e `winkler_theta` (1 por padrão, a linearização de Popov e Sobolev). As implementações estão em branches que ainda não entraram no `main` nem no `spherical_shell`: o branch `winkler` do `mandyoc_jpm` (C++, commit `c90f164`, com o documento `winkler_doc/winkler_mandyoc.pdf`) e o branch `winkler` do mandyocjll (commits `ae99a03` em 2D e `966a332` em 3D e com `periodic_boundary`). Os dois têm a fundação em 2D e em 3D; o Julia também com a condição periódica em 3D, que o C++ não tem, e com a adimensionalização (o C++ ignora o `dt_max` nas rodadas adimensionais, bug 27).
+
+**O teste.** Uma caixa de 1000 × 150 km, com 30 km de ar, crosta de 35 km (2800 kg/m³, $10^{22}$ Pa s) com uma raiz de 30 km de profundidade a mais e 400 km de largura, sobre o manto (3300 kg/m³, $10^{20}$ Pa s), com malha de 101 × 61 nós e 1 Myr. Sob a raiz há só 55 km de manto, então a base pesa. O relevo é a altura média da superfície sobre a raiz menos a altura longe dela, e a previsão de Airy é de 4,545 km. Os testes do C++ (Tabela @tab:winkler-testes) mostram o comportamento esperado: com a base aberta a raiz chega ao relevo de Airy em cerca de 40 mil anos, e com o fundo fixo só chega a 85% dele, em 350 mil anos (Figura @fig:winkler-relevo).
+
+Tabela: Testes da fundação de Winkler no C++ (branch `winkler` do `mandyoc_jpm`, 2 processos). {#tab:winkler-testes}
+| Teste | Montagem e critério | Resultado |
+|---|---|---|
+| Repouso | camadas horizontais, fundo livre, $\Delta\rho$ = 10, 0,5 Myr; relevo e pressão do topo quase nulos | passou: $\vert h\vert$ < 10 nm; na base, 8,4 GPa = $p_0$ |
+| Airy | raiz crustal, $\Delta\rho$ = 10; deve chegar a Airy sem oscilar | passou: pico de 4,86 km (107%) em 38 mil anos; com o fundo fixo, 3,86 km (85%) em 350 mil anos |
+| $\Delta t$ | o teste de Airy com `dt_max` 4 vezes maior | passou: 3,861 km contra 3,855 km em 1 Myr (0,15%) |
+| $\Delta\rho$ = 0 | base aberta, pressão constante; quase igual a $\Delta\rho$ = 10 | passou: 3,878 km contra 3,855 km em 1 Myr |
+| Contagem dupla | `winkler_delta_rho` = 3300; compensa menos que a base aberta | confirmado: pico de 81% e a base quase rígida |
+
+![Relevo sobre a raiz crustal ao longo do tempo, no C++ (branch `winkler`): a fundação de Winkler com $\Delta\rho$ = 10, com `dt_max` 4 vezes maior, o fundo fixo e a mola com a densidade cheia (3300). A linha pontilhada é a previsão de Airy. A queda depois do pico vem do espalhamento lateral da raiz e aparece em todos os casos.](figures/winkler_relevo.png){#fig:winkler-relevo}
+
+O pico de 107% fica acima de Airy. É uma ultrapassagem passageira, que também aparece com $\Delta\rho$ = 0 e com $\Delta t$ 4 vezes maior, e portanto não vem da mola. Com o teto fixo, a área de ar se conserva, e a região longe da raiz afunda enquanto a raiz sobe, o que também pesa na métrica. A suíte de regressão do C++ com a fundação desligada dá 44 falhas e 69 aprovações, a mesma lista do commit `76780fc` (correção do FSSA): as falhas vêm das referências antigas e do PETSc do ambiente, e não da fundação.
+
+**C++ × Julia.** O mesmo `param.txt` rodou nos dois códigos (2 processos, 1 Myr). A Tabela @tab:winkler-cj mostra o pico e o valor em 1 Myr do relevo. Os dois códigos concordam em 0,003 km ou menos nos picos e em até 0,022 km em 1 Myr, e $p_0$ é o mesmo (3,7238 GPa).
+
+Tabela: Relevo sobre a raiz no teste da fundação de Winkler: pico e valor em 1 Myr, em km. {#tab:winkler-cj}
+| Caso | mandyocjll | C++ |
+|---|---|---|
+| fundo fixo | 3,858 e 3,578 | 3,855 e 3,599 |
+| Winkler, $\Delta\rho$ = 10 | 4,858 e 3,850 | 4,857 e 3,855 |
+| o mesmo com `dt_max` 4 vezes maior | 4,921 e 3,839 | 4,920 e 3,861 |
+| base aberta, $\Delta\rho$ = 0 | 4,873 e 3,874 | 4,871 e 3,878 |
+| densidade cheia na mola (3300) | 3,699 e 3,545 | 3,699 e 3,553 |
+
+Outros testes do Julia, contra o C++ ou contra si mesmo:
+
+- **Condição periódica.** Com `periodic_boundary = True` (0,3 Myr), o relevo do Julia fica a 0,9 m da caixa fechada (no C++, 6,7 m), com pico de 4,858 km (C++: 4,855 km).
+- **Adimensionalização.** Com `nondimensionalization = True`, o Julia dá as mesmas saídas, porque resolve sempre em SI. O C++ dá o mesmo $h$ que o modo dimensional (6e-6) até o `dt_max` agir, que ele ignora nas rodadas adimensionais (bug 27).
+- **3D** (51 × 3 × 31, a seção 2D extrudada em y, 0,1 Myr). O deslocamento $h$ da base do Julia em 3D difere da sua rodada 2D em 3,5e-3 (idêntico no primeiro passo), e o do C++ em 1,3e-2 com o FSSA, porque o FSSA do C++ em 3D não tem efeito (bug 29); sem o FSSA, o C++ é idêntico nos primeiros passos e difere 6e-4 depois. A pressão $p_0$ é de 3,7223 GPa nas quatro rodadas.
+- **Reinício.** Um checkpoint em 100 mil anos reproduz o relevo em todas as saídas seguintes (o $h$ e o $p_0$ estão no checkpoint).
+
+O que ainda não foi feito com a fundação: os tempos (as rodadas foram pequenas, num Mac, fora do protocolo desta apostila, então não há conclusão de desempenho), a comparação num rift completo e o artigo com o "Crameri da base" (fundo fixo, fundo livre, Winkler cinemático e Winkler na matriz). A pergunta de qual $\Delta\rho$ usar, entre 0 e cerca de 50 kg/m³, e o $\Delta t$ máximo que cada valor tolera ficam em aberto.
+
 # Parte III: recursos só do mandyocjll
 
 Os testes desta parte rodaram só no mandyocjll (versão 1). Eles mostram que os recursos funcionam e quanto custam, mas não comparam os dois códigos.
@@ -685,6 +728,67 @@ O rift `rifting_sedimentation.svg` (2 km, 30 Myr) rodou sem processos de superf�
 Sem processos de superfície a bacia chega a 5,9 km abaixo do nível do mar, e o relevo entre os ombros do rift e o fundo da bacia é de 8,8 km. A `theunissen_sedimentation` preenche parte da bacia (até 9,6 km de sedimentos, 790 km² na seção) e mantém os ombros: o relevo cai para 7,1 km. A FastScape erode os ombros e o planalto até perto do nível de base (a superfície fora do rift fica entre −0,3 e 0 km) e deposita o material na bacia: até 13,2 km de sedimentos, 1000 km² na seção, e o relevo cai para 2,8 km (Figuras @fig:fs2d-lit e @fig:fs2d-sup). As três rodadas tiveram o mesmo número de passos (cerca de 3030); com a FastScape foram 4631 iterações não lineares, contra 5091 sem processos de superfície e 5475 com a `theunissen_sedimentation`, e por isso ela foi a mais rápida.
 
 A primeira rodada com a FastScape explodiu aos 10 Myr, quando a bacia passou abaixo do nível do mar e a deposição marinha começou. A causa foi a estabilidade da difusão marinha da FastScape: no 2D a grade da FastScape era a dos pontos de superfície (50 por elemento, 40 m), e com subpassos de 5000 anos a razão $\kappa \Delta t / \Delta x^2$ chegava a 1500. Numa versão grossa do mesmo cenário a razão 62 também explodiu, enquanto 0,6 e 0,1 ficaram estáveis por 14 Myr. A correção: no 2D a grade da FastScape passa a ter o tamanho do elemento (`fastscape_dx`), com a altura interpolada entre ela e os pontos de superfície, e com a deposição marinha o subpasso fica limitado a $0{,}25\,\Delta x^2 / \max(\kappa_{silte}, \kappa_{areia})$. Com ela a rodada das figuras acima chegou aos 30 Myr sem nenhuma partícula acima do topo do domínio.
+
+## O mandyocjll em GPU (resultados parciais)
+
+O solve de velocidade do Stokes 3D é o gargalo dos rifts do tapIOca (Parte IV), e o PETSc roda em GPU. O mandyocjll passou a rodar o solve de velocidade numa GPU só com opções do PETSc (`-mat_type aijcusparse`, `-dm_vec_type cuda` e as de GMRES + GAMG, descritas em `docs/running.md`, seção "On a GPU"), sem mudar o código dos solvers; o PR 2 (branch `gpu/fora-do-solver`) já está no `main`. Os resultados abaixo são parciais: a GPU rodou num PC, e o Hypatia entrou só com a referência em CPU.
+
+**Num PC com GPU.** O caso é o `model2` 3D (`continental_rift_non_dimensional`) em SI, com malha de 201 × 21 × 41 (519.183 incógnitas de velocidade), `denok` = 5,6e-7, `rtol` = 1e-6, reologia 9, 40 partículas por elemento (2,56 milhões) e 20 passos de 10 mil anos. O PC tem uma RTX 4070 Ti SUPER (16 GB) e um i7-14700K (20 núcleos), com WSL2, e o PETSc 3.24.5 com CUDA 13.3. A GPU roda com 1 processo e `JULIA_NUM_THREADS` = 16; a CPU, com 20 processos e GMRES + GAMG. A Tabela @tab:gpu-versoes mostra o tempo em cada versão, e a Figura @fig:gpu (b), o mesmo em barras.
+
+Tabela: `model2` 3D, 20 passos, num PC com GPU: tempo e ganho sobre a CPU com 20 processos. {#tab:gpu-versoes}
+| Versão | Tempo (s) | Ganho sobre a CPU |
+|---|---:|---:|
+| CPU, 20 processos | 3676 | 1 |
+| GPU, só o solve na GPU (commit `64bbe09`) | 765 | 4,8 |
+| + montagem COO e partículas com *threads* (commit `823da37`) | 655 | 5,6 |
+| + `-veloc_pc_gamg_threshold 0.02` | 590 | 6,2 |
+| + `rtol` = 1e-5 (padrão do Mandyoc) | 478 | 7,7 |
+
+Na versão de 590 s, os solves de velocidade (Uzawa) levam 450 s, o *setup* do GAMG 75 s, as partículas 27 s, a montagem do Stokes 19 s e a temperatura 12 s. Na versão de 765 s eram 521, 74, 97, 52 e 14 s: a montagem COO e as *threads* cortam as partículas e a montagem, e o solve fica como o grosso do tempo (cerca de 75%).
+
+![Resultados parciais em GPU. a) Tempo de um Stokes do problema 3D sintético (o modelo de 1600 × 60 × 300 km, contraste de viscosidade 1e4) em CPU, no Hypatia, com GMRES + GAMG e 10, 20 e 40 processos; os números ao lado dos pontos são o ganho de 10 para 40 processos. b) Tempo dos 20 passos do `model2` num PC com GPU, em cada versão.](figures/gpu_parcial.png){#fig:gpu}
+
+A concordância com a CPU no passo 20 é boa nas versões com `rtol` = 1e-6 (Tabela @tab:gpu-campos). A montagem COO e as *threads* só mudam a ordem das somas: contra a GPU de 765 s, a diferença fica entre 3e-10 e 2e-6. O limiar do GAMG muda as iterações, mas não a precisão. Com `rtol` = 1e-5, as diferenças de velocidade e de *strain* crescem de 5 a 10 vezes, porque cada solve de velocidade fica menos preciso; é uma escolha do modelo, e não da GPU.
+
+Tabela: Erro relativo L2 da GPU contra a CPU no passo 20 do `model2`. {#tab:gpu-campos}
+| Campo | GPU, 765 s | GPU, 590 s | GPU, 478 s (`rtol` = 1e-5) |
+|---|---:|---:|---:|
+| Temperatura | 5,5e-6 | 5,5e-6 | 6,8e-6 |
+| Pressão | 5,1e-6 | 3,9e-6 | 7,1e-6 |
+| Velocidade ($v_x$, $v_z$) | 2,2e-4, 1,2e-3 | 4,2e-4, 1,4e-3 | 3,6e-3, 1,0e-2 |
+| *Strain* | 9,4e-5 | 9,2e-5 | 5,2e-4 |
+| Viscosidade | 1,6e-3 | 1,7e-3 | 2,2e-3 |
+
+**O que não funcionou:**
+
+- vários processos na mesma GPU: com 4 processos, 2 passos levaram 1719 s, contra 368 s com 1;
+- o GAMG sem *coarsening* agressivo, para o *setup* caber na GPU: o GMRES de velocidade não converge;
+- refazer o precondicionador só a cada 2 ou 4 montagens: o GMRES diverge no passo 0 (a rampa de viscosidade);
+- os modos de corpo rígido como espaço quase nulo do GAMG: quase as mesmas iterações, com o *setup* mais caro (2 passos em 331 s contra 261 s);
+- reinício 100 do GMRES e grau 1 ou 3 do Chebyshev: mais lentos que o padrão.
+
+**Onde está o tempo.** O solve de velocidade é cerca de 75% do tempo e está limitado pela banda de memória da GPU: o `MatMult` é 62% do Uzawa, a cerca de 93 GFlop/s. O *setup* do GAMG (75 s) cai para cerca de 9 s com os produtos de matrizes na GPU, mas o primeiro *setup* usa os 16 GB da placa.
+
+**Quando a GPU compensa.** O ganho vem do solve de velocidade. Com um `denok` folgado, o Uzawa quase não itera, e a GPU fica só cerca de 1,4 vez mais rápida que 20 processos de CPU no `model2`. Em 2D, `-dm_vec_type cuda` também funciona, mas a malha de 1601 × 301 do rift é pequena para a GPU: cerca de 1,25 vez mais rápida por iteração não linear.
+
+**A referência em CPU, no Hypatia.** Para ter o mesmo problema em CPU, o problema sintético do teste de GPU (o Stokes 3D de 1600 × 60 × 300 km, litosfera de 100 km com contraste de viscosidade $10^4$, `denok` = $10^{-14}\,\Delta z^2$) rodou no Hypatia em quatro malhas, com 40 processos num nó compartilhado (jobs 342318 e 342320, PETSc otimizado 3.24.1; scripts em `gpu_bench` da pasta `mandyocjll_tests`). A Tabela @tab:gpu-cpu mostra o tempo de um Stokes completo (Uzawa).
+
+Tabela: O Stokes 3D sintético em CPU no Hypatia, 40 processos: tempo de um Stokes completo e iterações de Uzawa. {#tab:gpu-cpu}
+| Malha | Incógnitas de velocidade | GMRES + GAMG (s) | Iterações de Uzawa | MUMPS (s) |
+|---|---:|---:|---:|---:|
+| 201 × 9 × 41 | 222.507 | 3,0 | 16 | 11,7 |
+| 201 × 21 × 41 | 519.183 | 28,0 | 12 | 131,3 |
+| 301 × 31 × 61 | 1.707.573 | 69,8 | 11 | 1499,6 |
+| 401 × 41 × 81 | 3.995.163 | 141,8 | 10 | sem memória com 90 GB; com 350 GB (MaxRSS de 348 GB), sem terminar em 6 h |
+
+O GMRES + GAMG fica de 4 a 21 vezes mais rápido que o MUMPS e é o único que cabe na malha maior. Com 10, 20 e 40 processos (Figura @fig:gpu a), o tempo cai 3,6 vezes na malha maior (de 515 para 142 s) e só de 1,6 a 3,1 vezes nas outras: as malhas pequenas não escalam bem em CPU. Os nós eram compartilhados, então os tempos não são os de um nó exclusivo.
+
+**O que falta nos resultados de GPU:**
+
+- a GPU rodou num PC e a CPU no Hypatia: o tempo dos mesmos casos nas duas máquinas ainda não existe (as quatro malhas sintéticas na GPU, com o `bench_stokes3d_gpu.jl`, não estão registradas);
+- o `model2` em CPU com 20 processos foi medido no PC, e não no Hypatia;
+- os rifts 3D do tapIOca na malha D (Parte IV) não rodaram em GPU: seria o teste que diz se a GPU resolve o gargalo deles;
+- a GPU roda com 1 processo, e a escalabilidade em várias GPUs não foi estudada.
 
 # Parte IV: o gargalo do Stokes nos rifts 3D do tapIOca
 
@@ -865,6 +969,8 @@ Sem a deformação aleatória, a convergência fica mais difícil nos três (o J
 - **O FSSA do C++ em 3D** (bug 29). Hoje a comparação 3D é feita sem FSSA nos dois códigos. Com o termo corrigido também em 3D no C++, seria possível comparar os dois códigos com o FSSA em 3D.
 - **A adição e a remoção de partículas.** É a única fonte de diferença que sobra entre os códigos com o protocolo. Uma regra de sorteio comum, que não dependa do processo, deixaria as soluções iguais por mais tempo.
 - **O Makefile do Mandyoc.** Compilar com as opções do PETSc (`${PCC_FLAGS}` ou `${CXX_FLAGS}`) ou com `-O2` beneficia todos os usuários do Mandyoc, não só esta comparação.
+- **A fundação de Winkler, as medidas que faltam.** Os tempos nos dois códigos no protocolo desta apostila, um rift completo com a base livre, a escolha de $\Delta\rho$ (entre 0 e cerca de 50 kg/m³) e o $\Delta t$ máximo que cada valor tolera, e a comparação com o fundo fixo e o Winkler cinemático (o "Crameri da base").
+- **O solve em GPU, as medidas que faltam.** Os casos sintéticos do Hypatia na mesma GPU (para comparar com a Tabela @tab:gpu-cpu), o `model2` em CPU com 20 processos no Hypatia, os rifts 3D do tapIOca da malha D (Parte IV) em GPU e a escalabilidade em várias GPUs.
 - **A escalabilidade com 192 processos**, que não rodou (o `mpirun` não achou os 192 *slots*), e os tempos da campanha com o PETSc novo, que agora é o de produção.
 
 # Conclusões
@@ -876,6 +982,8 @@ Sem a deformação aleatória, a convergência fica mais difícil nos três (o J
 - **As soluções coincidem** com a mesma física: a $10^{-7}$ a $10^{-13}$ nos primeiros passos, e depois dentro do que a adição e a remoção de partículas separam (8 m em 815 m no Crameri). O Crameri, o anel e o van Keken concordam com as referências, e o peso antigo do FSSA levanta a superfície 3% a 4% a mais que o nominal.
 - **O Julia adimensional dá a mesma solução que em SI; o C++ adimensional não** (bug 27, 50% no strain do rift 2D).
 - **A *weak seed* fixa o lugar do rift** nos dois códigos e nas três malhas e não muda o custo por solução.
+- **A fundação de Winkler dá o mesmo relevo nos dois códigos** (picos a 0,003 km, $p_0$ igual) e compensa a raiz crustal como Airy prevê (107% em 38 mil anos, contra 85% em 350 mil anos com o fundo fixo). Os tempos e um rift completo ainda não foram medidos.
+- **Em GPU, o `model2` 3D ficou de 4,8 a 7,7 vezes mais rápido** que a CPU com 20 processos, num PC; o ganho depende do `denok` (1,4 vez com o `denok` folgado) e em 2D é pequeno. Os resultados são parciais: faltam os mesmos casos nas duas máquinas e o rift 3D do tapIOca.
 - Em 3D, as conclusões sobre os solvers (GMRES + GAMG é o melhor nos modelos grandes) não mudam. As conclusões das Partes III e IV (malha refinada, FastScape, gargalo do Stokes em 3D) também não; a memória do Julia, medida de novo, é 1,26 vez a do C++ no máximo da rodada completa.
 
 # Arquivos
@@ -886,3 +994,5 @@ Sem a deformação aleatória, a convergência fica mais difícil nos três (o J
 - C++: `~/opt/mandyoc_jpm_bench` (worktree do branch `benchmark_dez2026`, no Mac mini) e `~/opt/mandyoc_bench` no Hypatia.
 - Julia: `~/opt/mandyocjll_bench` (worktree do branch `benchmark_dez2026`) nos dois computadores.
 - Rodadas: `/scratch/jpmacedo/mandyocjll_tests/v3/` no Hypatia.
+- Winkler: `scripts/fig_winkler.py` e `data/winkler/relevo_cpp.csv` (as curvas do C++, copiadas do `winkler_doc/winkler_mandyoc.tex`); código nos branches `winkler` do `mandyoc_jpm` (C++) e do mandyocjll (Julia).
+- GPU: `scripts/fig_gpu.py`, `data/gpu/` (referência em CPU do Hypatia, jobs 342318 e 342320, de `/scratch/jpmacedo/mandyocjll_tests/gpu_bench/`) e `gpu_model2.md` (os tempos do PC, no `main`).

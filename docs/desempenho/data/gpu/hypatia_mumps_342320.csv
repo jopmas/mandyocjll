@@ -1,0 +1,2 @@
+malha,nx,ny,nz,gdl,contraste,np,vec_type,montagem_s,setup_pc_primeiro_s,setup_pc_s,solve_veloc_s,its_veloc,stokes_s,its_uzawa,opcoes
+301x31x61,301,31,61,1707573,10000,40,standard,0.6373,1461.4121,1456.4333,1.8002,1,1499.607,11,"-veloc_pc_type lu -veloc_pc_factor_mat_solver_type mumps -log_view :/scratch/jpmacedo/mandyocjll_tests/gpu_bench/out_342320/mumps_np40_301x31x61_c1e4.log.log_view"

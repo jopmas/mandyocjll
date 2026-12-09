@@ -1,0 +1,93 @@
+caso,tempo_myr,relevo_km
+"Winkler, Δρ = 10",0.0,0.0
+"Winkler, Δρ = 10",0.002,2.135
+"Winkler, Δρ = 10",0.007,4.047
+"Winkler, Δρ = 10",0.038,4.857
+"Winkler, Δρ = 10",0.088,4.711
+"Winkler, Δρ = 10",0.138,4.622
+"Winkler, Δρ = 10",0.188,4.553
+"Winkler, Δρ = 10",0.238,4.488
+"Winkler, Δρ = 10",0.288,4.426
+"Winkler, Δρ = 10",0.338,4.372
+"Winkler, Δρ = 10",0.388,4.324
+"Winkler, Δρ = 10",0.438,4.281
+"Winkler, Δρ = 10",0.488,4.238
+"Winkler, Δρ = 10",0.538,4.193
+"Winkler, Δρ = 10",0.588,4.155
+"Winkler, Δρ = 10",0.638,4.119
+"Winkler, Δρ = 10",0.688,4.072
+"Winkler, Δρ = 10",0.738,4.034
+"Winkler, Δρ = 10",0.788,3.997
+"Winkler, Δρ = 10",0.838,3.957
+"Winkler, Δρ = 10",0.888,3.917
+"Winkler, Δρ = 10",0.938,3.882
+"Winkler, Δρ = 10",0.988,3.855
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.0,0.0
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.001,0.653
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.001,1.295
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.002,1.931
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.003,2.537
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.004,3.123
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.006,3.688
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.008,4.217
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.012,4.671
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.025,4.92
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.084,4.71
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.144,4.599
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.204,4.519
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.264,4.451
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.324,4.373
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.384,4.326
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.444,4.269
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.504,4.22
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.564,4.166
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.624,4.124
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.684,4.068
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.744,4.03
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.804,3.986
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.864,3.935
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.924,3.899
+"Winkler, Δρ = 10, Δt 4 vezes maior",0.984,3.861
+fundo fixo,0.0,0.0
+fundo fixo,0.043,1.643
+fundo fixo,0.093,2.749
+fundo fixo,0.143,3.33
+fundo fixo,0.194,3.627
+fundo fixo,0.243,3.772
+fundo fixo,0.293,3.835
+fundo fixo,0.344,3.855
+fundo fixo,0.394,3.855
+fundo fixo,0.444,3.843
+fundo fixo,0.493,3.824
+fundo fixo,0.543,3.802
+fundo fixo,0.594,3.779
+fundo fixo,0.643,3.755
+fundo fixo,0.694,3.73
+fundo fixo,0.744,3.704
+fundo fixo,0.793,3.68
+fundo fixo,0.844,3.659
+fundo fixo,0.893,3.638
+fundo fixo,0.944,3.618
+fundo fixo,0.994,3.599
+mola com ρ cheio (3300),0.0,0.0
+mola com ρ cheio (3300),0.003,2.023
+mola com ρ cheio (3300),0.036,2.913
+mola com ρ cheio (3300),0.086,3.133
+mola com ρ cheio (3300),0.136,3.311
+mola com ρ cheio (3300),0.186,3.445
+mola com ρ cheio (3300),0.236,3.545
+mola com ρ cheio (3300),0.286,3.613
+mola com ρ cheio (3300),0.336,3.658
+mola com ρ cheio (3300),0.386,3.685
+mola com ρ cheio (3300),0.436,3.698
+mola com ρ cheio (3300),0.486,3.699
+mola com ρ cheio (3300),0.536,3.697
+mola com ρ cheio (3300),0.586,3.689
+mola com ρ cheio (3300),0.636,3.676
+mola com ρ cheio (3300),0.686,3.66
+mola com ρ cheio (3300),0.736,3.645
+mola com ρ cheio (3300),0.786,3.625
+mola com ρ cheio (3300),0.836,3.61
+mola com ρ cheio (3300),0.886,3.592
+mola com ρ cheio (3300),0.936,3.573
+mola com ρ cheio (3300),0.986,3.553
