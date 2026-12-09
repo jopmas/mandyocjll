@@ -60,6 +60,9 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   restart, other Chebyshev degrees and the rigid body modes as near null space were slower.
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
+- The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only
+  about 1.4 times faster than 20 CPU ranks in model2. In 2D, `-dm_vec_type cuda` works too, but a 1601 x 301 mesh
+  is too small for the GPU: about 1.25 times faster per nonlinear iteration in the continental rift.
 
 Times and checks for the model2 rift: `docs/desempenho/gpu_model2.md`.
 
