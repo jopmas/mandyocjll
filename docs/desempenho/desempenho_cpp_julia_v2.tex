@@ -432,6 +432,20 @@ As rodadas da versão 1 foram repetidas com o C++ corrigido (FSSA em 2D, \texttt
 \item \textbf{C++ e Julia em SI} ficam iguais no passo 0 ($4 \times 10^{-10}$ em 2D) e se separam aos poucos, pela adição e remoção de partículas: $3 \times 10^{-3}$ na velocidade no passo 10 e 6\% no fim. Na versão 1, sem o protocolo, a diferença era de 6\%.
 \end{itemize}
 
+\section{A tolerância do Uzawa em 2D}
+
+O \texttt{rft\_\allowbreak{}jll\_\allowbreak{}Clc100\_\allowbreak{}Uc20Lc15} (rift de 1600 × 300 km, malha de 1 km por 0,5 km com 1601 × 601 nós, 38 milhões de partículas, magmatismo sem extração, MUMPS, 60 Myr, 48 processos, só Julia) rodou duas vezes com o \texttt{denok} do tapIOca (1e-14, job 339521) e com um valor 10 vezes menor (1e-15, job 342183). A Tabela \ref{tab:denok-2d} compara as duas.
+
+\needspace{6\baselineskip}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{0.077\linewidth}>{\raggedright\arraybackslash}p{0.066\linewidth}>{\raggedright\arraybackslash}p{0.199\linewidth}>{\raggedright\arraybackslash}p{0.332\linewidth}>{\raggedright\arraybackslash}p{0.077\linewidth}>{\raggedright\arraybackslash}p{0.077\linewidth}}
+\caption{\texttt{rft\_\allowbreak{}jll\_\allowbreak{}Clc100\_\allowbreak{}Uc20Lc15} com \texttt{denok} = 1e-14 e 1e-15. As duas rodadas também diferem em \texttt{surface\_\allowbreak{}particles\_\allowbreak{}per\_\allowbreak{}element} (40 na primeira, 6 na segunda).}\label{tab:denok-2d}\\\toprule\textbf{\texttt{denok}} & \textbf{Passos} & \textbf{Tempo} & \textbf{Iterações não lineares por passo} & \textbf{Passo 0} & \textbf{Memória}\\\midrule\endfirsthead
+\caption[]{(continuação)}\\\toprule\textbf{\texttt{denok}} & \textbf{Passos} & \textbf{Tempo} & \textbf{Iterações não lineares por passo} & \textbf{Passo 0} & \textbf{Memória}\\\midrule\endhead\endfoot\bottomrule\endlastfoot
+1e-14 & 9703 & 47,4 h (170.497 s) & 1,13 & 303 s & 58,8 GB\\\thinrule
+1e-15 & 9686 & 63,1 h (227.017 s) & 1,20 & 441 s & \\
+\end{longtable}}
+
+Nenhuma das duas teve o aviso de que o Uzawa parou antes da tolerância. Com o MUMPS, uma tolerância 10 vezes menor custou 33\% a mais de tempo na rodada completa. A comparação não isola o \texttt{denok}: o número de partículas de superfície também mudou, e as duas rodaram em datas diferentes. Os campos das duas rodadas não foram comparados, então esta tabela não diz se o \texttt{denok} muda a solução. Em 2D, o \texttt{denok} de 1e-14 é suficiente para o Uzawa convergir; o problema do 3D (seção ``A tolerância do Uzawa em 3D'') vem de a tolerância ser $\Delta z^2$ vezes mais rígida nessa geometria.
+
 \section{Com e sem \textit{weak seed}}
 
 \textbf{Validação (job 342292).} C++ e Julia rodaram 20 passos do L3 em 2 km com a \textit{weak seed} (24 processos). No passo 0, as soluções coincidem a $10^{-8}$ na velocidade e $5 \times 10^{-10}$ no strain: os dois leem a \textit{seed} da mesma forma. No passo 10 a velocidade difere $2 \times 10^{-3}$, e no passo 20, $10^{-1}$ (a adição e a remoção de partículas, como sem a \textit{seed}).

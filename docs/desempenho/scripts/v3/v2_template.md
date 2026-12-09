@@ -277,6 +277,18 @@ Tabela: Unidades: diferença (norma L2 relativa) entre pares de rodadas, na últ
 - **O C++ adimensional continua dando outra solução**, também com o FSSA corrigido: o strain difere 50% em 2D aos 451 passos e 7% em 3D aos 30 passos, e a temperatura 6% e 0,2%. É o bug 27 sozinho. A velocidade, a pressão e a viscosidade não se comparam: o C++ adimensional escreve esses campos nas unidades adimensionais (diferença relativa de $3 \times 10^9$ na velocidade).
 - **C++ e Julia em SI** ficam iguais no passo 0 ($4 \times 10^{-10}$ em 2D) e se separam aos poucos, pela adição e remoção de partículas: $3 \times 10^{-3}$ na velocidade no passo 10 e 6% no fim. Na versão 1, sem o protocolo, a diferença era de 6%.
 
+## A tolerância do Uzawa em 2D
+
+O `rft_jll_Clc100_Uc20Lc15` (rift de 1600 × 300 km, malha de 1 km por 0,5 km com 1601 × 601 nós, 38 milhões de partículas, magmatismo sem extração, MUMPS, 60 Myr, 48 processos, só Julia) rodou duas vezes com o `denok` do tapIOca (1e-14, job 339521) e com um valor 10 vezes menor (1e-15, job 342183). A Tabela @tab:denok-2d compara as duas.
+
+Tabela: `rft_jll_Clc100_Uc20Lc15` com `denok` = 1e-14 e 1e-15. As duas rodadas também diferem em `surface_particles_per_element` (40 na primeira, 6 na segunda). {#tab:denok-2d}
+| `denok` | Passos | Tempo | Iterações não lineares por passo | Passo 0 | Memória |
+|---|---:|---:|---:|---:|---:|
+| 1e-14 | 9703 | 47,4 h (170.497 s) | 1,13 | 303 s | 58,8 GB |
+| 1e-15 | 9686 | 63,1 h (227.017 s) | 1,20 | 441 s | |
+
+Nenhuma das duas teve o aviso de que o Uzawa parou antes da tolerância. Com o MUMPS, uma tolerância 10 vezes menor custou 33% a mais de tempo na rodada completa. A comparação não isola o `denok`: o número de partículas de superfície também mudou, e as duas rodaram em datas diferentes. Os campos das duas rodadas não foram comparados, então esta tabela não diz se o `denok` muda a solução. Em 2D, o `denok` de 1e-14 é suficiente para o Uzawa convergir; o problema do 3D (seção "A tolerância do Uzawa em 3D") vem de a tolerância ser $\Delta z^2$ vezes mais rígida nessa geometria.
+
 ## Com e sem *weak seed*
 
 **Validação (job 342292).** C++ e Julia rodaram 20 passos do L3 em 2 km com a *weak seed* (24 processos). No passo 0, as soluções coincidem a $10^{-8}$ na velocidade e $5 \times 10^{-10}$ no strain: os dois leem a *seed* da mesma forma. No passo 10 a velocidade difere $2 \times 10^{-3}$, e no passo 20, $10^{-1}$ (a adição e a remoção de partículas, como sem a *seed*).
