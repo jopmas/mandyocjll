@@ -45,17 +45,22 @@ particles and the temperature stay on the CPU, with Julia threads:
 JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   -mat_type aijcusparse -dm_vec_type cuda -use_gpu_aware_mpi 0 \
   -veloc_ksp_type gmres -veloc_pc_type gamg -veloc_pc_gamg_threshold 0.02 \
-  -matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu -mat_product_algorithm_backend_cpu
+  -mat_cusparse_spgemm_lowmem
 ```
 
 - Use 1 rank: several ranks sharing one GPU make the solve several times slower.
 - `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (without magmatism) and of the assembly.
   `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
   the threads.
-- The `*_backend_cpu` options keep the matrix products of the GAMG setup on the CPU: on the GPU they are about 8 times
-  faster, but the first setup needs much more GPU memory (16 GB for 0.5 million velocity unknowns). Without
-  `-matptap_backend_cpu -mat_product_algorithm_backend_cpu`, only the Galerkin product, repeated at every
-  assembly, runs on the GPU.
+- The matrix products of the GAMG setup (the Galerkin product is repeated at every assembly) run on the GPU. The
+  `cusparseSpGEMMreuse` that PETSc uses keeps buffers that grow with all the intermediate products: 8.5 GB kept and a
+  16 GB peak for 0.5 million velocity unknowns. `-mat_cusparse_spgemm_lowmem` comes from the PETSc patch
+  `tools/petsc_spgemm_lowmem.patch` (PETSc 3.24): `cusparseSpGEMM` with `CUSPARSE_SPGEMM_ALG3`, by chunks of
+  `-mat_cusparse_spgemm_chunk_fraction` (0.2) of the products, keeping no buffers (peak 7.4 GB, setup 2 times slower
+  than with the reuse buffers, 5 times faster than on the CPU). Apply it in `PETSC_DIR` with `git apply` and run
+  `make` again. Without the patch, PETSc warns that the option was not used; add
+  `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu -mat_product_algorithm_backend_cpu`
+  to keep the products on the CPU (3.7 GB) instead of the 16 GB peak.
 - `-veloc_pc_gamg_threshold 0.02` reduced the GMRES iterations in the 3D rifts of tapIOca; 0.05, a larger GMRES
   restart, other Chebyshev degrees and the rigid body modes as near null space were slower.
 - When `make` finds `nvcc` and the PETSc has CUDA, it also builds `csrc/libmandyoc_gpu.so`. Then, with
@@ -64,7 +69,7 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
 - The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only
-  about 1.4 times faster than 20 CPU ranks in model2. In 2D, `-dm_vec_type cuda` works too, but a 1601 x 301 mesh
+  about 2.3 times faster than 20 CPU ranks in model2 (the GAMG setup is then a third of the time). In 2D, `-dm_vec_type cuda` works too, but a 1601 x 301 mesh
   is too small for the GPU: about 1.25 times faster per nonlinear iteration in the continental rift.
 
 Times and checks for the model2 rift: `docs/desempenho/gpu_model2.md`.

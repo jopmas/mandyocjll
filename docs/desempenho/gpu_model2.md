@@ -14,9 +14,17 @@ GPU: 1 rank, opções da seção "On a GPU" de `docs/running.md`, `JULIA_NUM_THR
 | + montagem COO e partículas com threads | 655 s | 5,6 |
 | + `-veloc_pc_gamg_threshold 0.02` | **590 s** | **6,2** |
 | + `rtol = 1e-5` (padrão do Mandyoc) no `param.txt` | 478 s | 7,7 |
+| `rtol = 1e-6` + blocos dos elementos num kernel CUDA e partículas revistas | 568 s | 6,5 |
+| + produtos do GAMG na GPU (`-mat_cusparse_spgemm_lowmem`, patch do PETSc) | **532 s** | **6,9** |
 
 Por partes, na versão de 590 s: solves de velocidade (Uzawa) 450 s, setup do GAMG 75 s, partículas 27 s, montagem do
-Stokes 19 s, temperatura 12 s. Na versão de 765 s eram 521, 74, 97, 52 e 14 s.
+Stokes 19 s, temperatura 12 s. Na versão de 765 s eram 521, 74, 97, 52 e 14 s. Na de 532 s: 451, 36, 17, 7 e 12 s,
+com pico de 7,4 GB na GPU (3,7 GB com os produtos do GAMG na CPU; 16 GB com o `cusparseSpGEMMreuse` do PETSc sem o
+patch).
+
+Com `denok = 5.6e-3` (o mesmo 1e-10 em unidades adimensionais), o Uzawa quase não itera e o resto pesa mais: a CPU
+com 20 ranks leva 276 s; a GPU levava 195 s, 166 s depois do kernel e das partículas, e **120 s** com o patch (2,3x).
+O erro contra a referência apertada (vx 11%, vz 5%) vem do denok e é o mesmo na CPU.
 
 ## Concordância com a CPU no passo 20 (erro relativo L2)
 

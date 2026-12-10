@@ -1,0 +1,141 @@
+--- a/src/mat/impls/aij/seq/seqcusparse/aijcusparse.cu
++++ b/src/mat/impls/aij/seq/seqcusparse/aijcusparse.cu
+@@ -12,7 +12,6 @@
+ #include <petsc/private/vecimpl.h>
+ #undef VecType
+ #include <../src/mat/impls/aij/seq/seqcusparse/cusparsematimpl.h>
+-#include <thrust/adjacent_difference.h>
+ #if PETSC_CPP_VERSION >= 14
+   #define PETSC_HAVE_THRUST_ASYNC 1
+ // thrust::for_each(thrust::cuda::par.on()) requires C++14
+@@ -20,6 +19,7 @@
+ #include <thrust/iterator/constant_iterator.h>
+ #include <thrust/remove.h>
+ #include <thrust/sort.h>
++#include <thrust/adjacent_difference.h>
+ #include <thrust/unique.h>
+ #if PETSC_PKG_CUDA_VERSION_GE(12, 9, 0) && !PetscDefined(HAVE_THRUST)
+   #include <cuda/std/functional>
+@@ -2616,6 +2616,8 @@
+   void                 *mmBuffer;
+   void                 *mmBuffer2; /* SpGEMM WorkEstimation buffer */
+   cusparseSpGEMMDescr_t spgemmDesc;
++  PetscBool             lowmem;        /* -mat_cusparse_spgemm_lowmem: cusparseSpGEMM ALG3, no buffers kept */
++  float                 chunkfraction; /* -mat_cusparse_spgemm_chunk_fraction */
+ #endif
+ };
+ 
+@@ -2901,6 +2903,73 @@
+   PetscFunctionReturn(PETSC_SUCCESS);
+ }
+ 
++#include <thrust/binary_search.h>
++#include <thrust/for_each.h>
++#include <thrust/sort.h>
++#include <thrust/iterator/counting_iterator.h>
++#include <thrust/iterator/zip_iterator.h>
++/* key (row, column) of entry i, from k[i] = 1 + row (upper_bound of i in the row offsets) */
++struct SpGEMMRowColumnKey {
++  int64_t   *k;
++  const int *col;
++  int64_t    ncol;
++  __device__ void operator()(int64_t i) const { k[i] = (k[i] - 1) * ncol + col[i]; }
++};
++#if PETSC_PKG_CUDA_VERSION_GE(11, 4, 0)
++/* C = op(A) op(B) with cusparseSpGEMM and CUSPARSE_SPGEMM_ALG3 (-mat_cusparse_spgemm_lowmem): the memory is bounded by
++   the chunk fraction of the intermediate products and nothing is kept. Without the arrays of C (symbolic phase) they
++   are allocated; otherwise the algorithm, deterministic, writes the same structure and the new values in them. */
++static PetscErrorCode MatSeqAIJCUSPARSESpGEMMLowMem(cusparseHandle_t handle, cusparseOperation_t opA, cusparseOperation_t opB, Mat_SeqAIJCUSPARSEMultStruct *Amat, cusparseSpMatDescr_t BmatSpDescr, Mat_SeqAIJCUSPARSEMultStruct *Cmat, CsrMatrix *Ccsr, float chunk, PetscInt *nz)
++{
++  cusparseSpGEMMDescr_t desc;
++  cusparseSpMatDescr_t  Cd;
++  void                 *b1 = NULL, *b2 = NULL, *b3 = NULL;
++  size_t                s1 = 0, s2 = 0, s3 = 0;
++  int64_t               r, c, nnz;
++  const cusparseSpGEMMAlg_t alg = CUSPARSE_SPGEMM_ALG3;
++
++  PetscFunctionBegin;
++  PetscCallCUSPARSE(cusparseSpGEMM_createDescr(&desc));
++  PetscCallCUSPARSE(cusparseCreateCsr(&Cd, Ccsr->num_rows, Ccsr->num_cols, 0, Ccsr->row_offsets->data().get(), NULL, NULL, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, cusparse_scalartype));
++  PetscCallCUSPARSE(cusparseSpGEMM_workEstimation(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc, &s1, NULL));
++  PetscCallCUDA(cudaMalloc(&b1, s1));
++  PetscCallCUSPARSE(cusparseSpGEMM_workEstimation(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc, &s1, b1));
++  PetscCallCUSPARSE(cusparseSpGEMM_estimateMemory(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc, chunk, &s3, NULL, NULL));
++  PetscCallCUDA(cudaMalloc(&b3, s3));
++  PetscCallCUSPARSE(cusparseSpGEMM_estimateMemory(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc, chunk, &s3, b3, &s2));
++  PetscCallCUDA(cudaFree(b3));
++  PetscCallCUDA(cudaMalloc(&b2, s2));
++  PetscCallCUSPARSE(cusparseSpGEMM_compute(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc, &s2, b2));
++  PetscCallCUSPARSE(cusparseSpMatGetSize(Cd, &r, &c, &nnz));
++  if (!Ccsr->column_indices) {
++    Ccsr->column_indices = new THRUSTINTARRAY32(nnz);
++    PetscCallCUDA(cudaPeekAtLastError()); /* catch out of memory errors */
++    Ccsr->values = new THRUSTARRAY(nnz);
++    PetscCallCUDA(cudaPeekAtLastError());
++  } else PetscCheck((int64_t)Ccsr->column_indices->size() == nnz, PETSC_COMM_SELF, PETSC_ERR_PLIB, "SpGEMM ALG3: %" PetscInt64_FMT " entries instead of %" PetscInt64_FMT, (PetscInt64)nnz, (PetscInt64)Ccsr->column_indices->size());
++  PetscCallCUSPARSE(cusparseCsrSetPointers(Cd, Ccsr->row_offsets->data().get(), Ccsr->column_indices->data().get(), Ccsr->values->data().get()));
++  PetscCallCUSPARSE(cusparseSpGEMM_copy(handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cd, cusparse_scalartype, alg, desc));
++  PetscCallCUDA(cudaFree(b1));
++  b1 = NULL;
++  if (nnz > 0) { /* ALG3 does not sort the columns of each row (PETSc needs them sorted): sort by (row, column) */
++    thrust::device_vector<int64_t> key(nnz);
++    const int                     *ro   = Ccsr->row_offsets->data().get();
++    const int                     *col  = Ccsr->column_indices->data().get();
++    const int64_t                  ncol = Ccsr->num_cols, nrow = Ccsr->num_rows;
++    int64_t                       *k    = key.data().get();
++    PetscCallThrust(thrust::upper_bound(thrust::device, ro, ro + nrow + 1, thrust::counting_iterator<int>(0), thrust::counting_iterator<int>((int)nnz), key.begin()));
++    PetscCallThrust(thrust::for_each_n(thrust::device, thrust::counting_iterator<int64_t>(0), nnz, SpGEMMRowColumnKey{k, col, ncol}));
++    PetscCallThrust(thrust::sort_by_key(thrust::device, key.begin(), key.end(), thrust::make_zip_iterator(thrust::make_tuple(Ccsr->column_indices->begin(), Ccsr->values->begin()))));
++  }
++  PetscCallCUDA(cudaFree(b2));
++  PetscCallCUSPARSE(cusparseSpGEMM_destroyDescr(desc));
++  PetscCallCUSPARSE(cusparseDestroySpMat(Cd));
++  PetscCall(PetscInfo(NULL, "SpGEMM ALG3 (chunk fraction %g): buffers %zuKB %zuKB, nnz %" PetscInt64_FMT "\n", (double)chunk, s1 / 1024, s2 / 1024, (PetscInt64)nnz));
++  *nz = (PetscInt)nnz;
++  PetscFunctionReturn(PETSC_SUCCESS);
++}
++#endif
++
+ static PetscErrorCode MatProductNumeric_SeqAIJCUSPARSE_SeqAIJCUSPARSE(Mat C)
+ {
+   Mat_Product                  *product = C->product;
+@@ -2992,8 +3061,13 @@
+   BmatSpDescr = mmdata->Bcsr ? mmdata->matSpBDescr : Bmat->matDescr; /* B may be in compressed row storage */
+   PetscCallCUSPARSE(cusparseSetPointerMode(Ccusp->handle, CUSPARSE_POINTER_MODE_DEVICE));
+   #if PETSC_PKG_CUDA_VERSION_GE(11, 4, 0)
+-  stat = cusparseSpGEMMreuse_compute(Ccusp->handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cmat->matDescr, cusparse_scalartype, CUSPARSE_SPGEMM_DEFAULT, mmdata->spgemmDesc);
+-  PetscCallCUSPARSE(stat);
++  if (mmdata->lowmem) {
++    PetscInt nz;
++    PetscCall(MatSeqAIJCUSPARSESpGEMMLowMem(Ccusp->handle, opA, opB, Amat, BmatSpDescr, Cmat, Ccsr, mmdata->chunkfraction, &nz));
++  } else {
++    stat = cusparseSpGEMMreuse_compute(Ccusp->handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cmat->matDescr, cusparse_scalartype, CUSPARSE_SPGEMM_DEFAULT, mmdata->spgemmDesc);
++    PetscCallCUSPARSE(stat);
++  }
+   #else
+   stat = cusparseSpGEMM_compute(Ccusp->handle, opA, opB, Cmat->alpha_one, Amat->matDescr, BmatSpDescr, Cmat->beta_zero, Cmat->matDescr, cusparse_scalartype, CUSPARSE_SPGEMM_DEFAULT, mmdata->spgemmDesc, &mmdata->mmBufferSize, mmdata->mmBuffer);
+   PetscCallCUSPARSE(stat);
+@@ -3220,7 +3294,23 @@
+   PetscCallCUSPARSE(stat);
+   PetscCallCUSPARSE(cusparseSpGEMM_createDescr(&mmdata->spgemmDesc));
+   #if PETSC_PKG_CUDA_VERSION_GE(11, 4, 0)
++  mmdata->lowmem        = PETSC_FALSE;
++  mmdata->chunkfraction = 0.2f;
++  PetscCall(PetscOptionsGetBool(NULL, NULL, "-mat_cusparse_spgemm_lowmem", &mmdata->lowmem, NULL));
+   {
++    PetscReal chunk = mmdata->chunkfraction;
++    PetscCall(PetscOptionsGetReal(NULL, NULL, "-mat_cusparse_spgemm_chunk_fraction", &chunk, NULL));
++    mmdata->chunkfraction = (float)chunk;
++  }
++  if (mmdata->lowmem) {
++    Ccsr->column_indices = NULL; /* new CsrMatrix: not initialized */
++    Ccsr->values         = NULL;
++    PetscCall(MatSeqAIJCUSPARSESpGEMMLowMem(Ccusp->handle, opA, opB, Amat, BmatSpDescr, Cmat, Ccsr, mmdata->chunkfraction, &c->nz));
++    /* the descriptor of C was made with 0 entries, and cusparseCsrSetPointers does not change that */
++    PetscCallCUSPARSE(cusparseDestroySpMat(Cmat->matDescr));
++    stat = cusparseCreateCsr(&Cmat->matDescr, Ccsr->num_rows, Ccsr->num_cols, c->nz, Ccsr->row_offsets->data().get(), Ccsr->column_indices->data().get(), Ccsr->values->data().get(), CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, cusparse_scalartype);
++    PetscCallCUSPARSE(stat);
++  } else {
+     /* cusparseSpGEMMreuse has more reasonable APIs than cusparseSpGEMM, so we prefer to use it.
+      We follow the sample code at https://github.com/NVIDIA/CUDALibrarySamples/blob/master/cuSPARSE/spgemm_reuse
+   */
