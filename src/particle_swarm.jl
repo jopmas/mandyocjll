@@ -71,8 +71,14 @@ function locate_points(dm::Ptr{Cvoid}, pos::Ptr{Cvoid}, ltype::Cint, cell_sf::Pt
     c = CELL_CONTEXT[]; dim = c.m.dimensions
     npoints = n[] ÷ dim
     coor = unsafe_wrap(Array, a[], n[])
-    cells = dim == 3 ? [SFNode(0, owned_cell(c, coor[3p-2], coor[3p-1], coor[3p])) for p in 1:npoints] :
-        [SFNode(0, owned_cell(c, coor[2p-1], coor[2p])) for p in 1:npoints]
+    cells = Vector{SFNode}(undef, npoints)
+    if dim == 3                          # with the Julia threads (each point is independent)
+        Threads.@threads for ch in collect(Iterators.partition(1:npoints, max(cld(npoints, 8Threads.nthreads()), 1)))
+            for p in ch; cells[p] = SFNode(0, owned_cell(c, coor[3p-2], coor[3p-1], coor[3p])); end
+        end
+    else
+        for p in 1:npoints; cells[p] = SFNode(0, owned_cell(c, coor[2p-1], coor[2p])); end
+    end
     e = @ccall $(dlsym_petsc(:VecRestoreArrayRead))(pos::Ptr{Cvoid}, a::Ptr{Ptr{Float64}})::Cint
     e == 0 || return e
     # 0 = PETSC_COPY_VALUES: the array belongs to Julia, and PETSc copies it
