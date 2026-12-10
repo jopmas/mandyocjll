@@ -76,8 +76,22 @@ def table(rows, caption=None):
         w = [max(6, min(30, max(len(r[n]) for r in rows))) for n in range(k)]
     w = [x / sum(w) * (0.98 - 0.025 * k) for x in w]
     spec = "".join(r">{\raggedright\arraybackslash}p{%.3f\linewidth}" % x for x in w)
-    o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + "}"]
+    body = [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]]
     head = " & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule"
+    if len(rows) <= 15 and sum(len(c) for r in rows for c in r) <= 1500:
+        # a short table never needs to break: a plain tabular, kept in one piece. A longtable that starts near the bottom of a
+        # page when a float is placed at the top of it runs over the bottom margin (longtable measures the space before the
+        # float is known), which a tabular does not.
+        o = [r"\needspace{%d\baselineskip}" % (len(rows) + 5), r"{\small\begin{center}"]
+        if caption:
+            text, label = caption
+            o.append(r"\captionof{table}{" + inline(text) + "}" + (r"\label{" + label + "}" if label else ""))
+            o.append(r"\vspace{-0.4\baselineskip}")
+        o.append(r"\begin{tabular}{" + spec + "}")
+        o.append(r"\toprule" + head)
+        o += [r + r"\thinrule" for r in body[:-1]] + body[-1:] + [r"\bottomrule\end{tabular}\end{center}}"]
+        return o
+    o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + "}"]
     first = cont = ""
     if caption:
         text, label = caption
@@ -86,7 +100,6 @@ def table(rows, caption=None):
     # the head of the first page with the caption, and that of the next pages with "(continuação)"
     o.append(first + r"\toprule" + head + r"\endfirsthead")
     o.append(cont + r"\toprule" + head + r"\endhead\endfoot\bottomrule\endlastfoot")
-    body = [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]]
     o += [r + r"\thinrule" for r in body[:-1]] + body[-1:] + [r"\end{longtable}}"]
     return o
 
@@ -153,7 +166,9 @@ while i < len(L):
         o.append(inline(l))
     i += 1
 
-tex = r"""\documentclass[10pt,a4paper,oneside]{report}
+tex = r"""% !TEX program = xelatex
+% (LaTeX Workshop in VSCode reads the line above; fontspec needs xelatex or lualatex, not pdflatex)
+\documentclass[10pt,a4paper,oneside]{report}
 \usepackage[a4paper,margin=2.3cm]{geometry}
 \usepackage{fontspec,longtable,booktabs,array,fancyvrb,needspace,graphicx,amsmath,xcolor,caption}
 \usepackage{colortbl}\newcommand{\thinrule}{\arrayrulecolor{black!22}\specialrule{0.3pt}{1.2pt}{1.2pt}\arrayrulecolor{black}}
