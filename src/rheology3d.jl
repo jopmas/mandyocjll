@@ -196,9 +196,37 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
 end
 
 # ---- Swarm2Mesh_3d ----------------------------------------------------------------------
+"Vectors and per-thread sums of particles_to_mesh3!, made once (with -dm_vec_type cuda a new vector costs a cudaMalloc)."
+struct ScatterBuffers3
+    L::NTuple{11, Any}                   # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
+    g::Any; d::Any                       # global vectors of the quotients
+    sums::Vector{NTuple{11, Vector{Float64}}}  # [thread][array]
+end
+const SCATTER_BUFFERS3 = Dict{Ptr{Cvoid}, ScatterBuffers3}()
+
+function scatter_buffers3(da_Thermal)
+    get!(SCATTER_BUFFERS3, da_Thermal.ptr) do
+        L = ntuple(_ -> LibPETSc.DMCreateLocalVector(P, da_Thermal), 11)
+        n = Int(LibPETSc.VecGetLocalSize(P, L[1]))
+        nt = min(Threads.nthreads(), 16)
+        ScatterBuffers3(L, LibPETSc.DMCreateGlobalVector(P, da_Thermal), LibPETSc.DMCreateGlobalVector(P, da_Thermal),
+            nt == 1 ? NTuple{11, Vector{Float64}}[] : [ntuple(_ -> zeros(n), 11) for _ in 1:nt])
+    end
+end
+
+"a = sum of the copies bs, with the Julia threads over the entries."
+function sum_copies!(a, bs::Vector{Vector{Float64}})
+    Threads.@threads for ch in collect(Iterators.partition(eachindex(a), cld(length(a), 4Threads.nthreads())))
+        for n in ch
+            s = 0.0
+            for b in bs; s += b[n]; end
+            a[n] = s
+        end
+    end
+end
+
 function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
-    lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
-    L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
+    B = scatter_buffers3(da_Thermal); L = B.L
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
         with_field(swarm, PIC_COORDINATES, Float64) do coor
@@ -208,18 +236,22 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
             # Julia threads: each one sums its particles in its own copy of the 11 arrays, added at the end
-            nt = min(Threads.nthreads(), 16)
+            nt = max(length(B.sums), 1)
             ranges = collect(Iterators.partition(eachindex(layer), max(cld(length(layer), nt), 1)))
-            sums = nt == 1 ? [arrays] : [map(a -> zeros(length(a)), arrays) for _ in ranges]
+            sums = nt == 1 ? [arrays] : B.sums
+            nt == 1 && foreach(a -> fill!(a, 0.0), arrays)
             Threads.@threads for c in eachindex(ranges)
+                nt > 1 && foreach(a -> fill!(a, 0.0), sums[c])
                 scatter_particles3!(m, layers, da_Thermal, sums[c], ranges[c], coor, layer, visc, rate, strain, melt, harmonic)
             end
-            if nt > 1
-                for b in sums, (a, s) in zip(arrays, b); a .+= s; end
+            if nt > 1                    # the arrays get the sum of the copies, in parallel over the entries
+                for q in 1:11
+                    sum_copies!(arrays[q], [sums[c][q] for c in eachindex(ranges)])
+                end
             end
         end end end end end end
     end
-    g = LibPETSc.DMCreateGlobalVector(P, da_Thermal); d = LibPETSc.DMCreateGlobalVector(P, da_Thermal)
+    g, d = B.g, B.d
     for (num, den, out, inv) in ((L[1], L[4], f.density_field, false), (L[2], L[4], f.radiogenic_heat_field, false),
         (L[3], L[4], f.strain_rate_field, false), (L[8], L[4], f.strain_field, false), (L[5], L[7], f.viscosity_factor, harmonic),
         (L[6], L[7], f.thermal_diffusivity_field, harmonic),
@@ -235,7 +267,6 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
             end
         end
     end
-    foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
 end
 
 "Sums of the particles in `range` on the nodes and elements of `arrays` (the 11 local arrays of particles_to_mesh3!)."
@@ -353,18 +384,29 @@ the candidates does not depend on the number of ranks (the C++ code uses one ran
 function add_remove_particles3!(m, swarm, step)
     coor = with_field(copy, swarm, PIC_COORDINATES, Float64)
     n = length(coor) ÷ 3
-    buckets = Dict{NTuple{3, Int}, Vector{Int}}()
-    for p in 1:n
+    # particles by element (counting sort on the element number, z slowest: the order of the cells (k, j, i));
+    # only the elements with too many or too few particles sort theirs by position
+    cellid = zeros(Int, n)
+    foreach_particle(true, 1:n) do p
         i, j, k = locate3(m, coor[3p-2], coor[3p-1], coor[3p])
-        push!(get!(() -> Int[], buckets, (i, j, k)), p)
+        cellid[p] = (k * (m.Ny - 1) + j) * (m.Nx - 1) + i
     end
+    lo, hi = n == 0 ? (0, -1) : extrema(cellid)
+    first_of = zeros(Int, hi - lo + 2)                              # members of cell c: order[first_of[c]:first_of[c+1]-1]
+    for c in cellid; first_of[c-lo+2] += 1; end
+    first_of[1] = 1; cumsum!(first_of, first_of)
+    order, next = zeros(Int, n), first_of[1:end-1]
+    for p in 1:n; c = cellid[p] - lo + 1; order[next[c]] = p; next[c] += 1; end
     ppe = particles_per_element(m)
     max_particles, min_particles = ppe + ppe ÷ 10 + 2, ppe - ppe ÷ 10 - 2
-    foreach(b -> sort!(b; by = p -> (coor[3p-2], coor[3p-1], coor[3p])), values(buckets))
     d2(p, x, y, z) = (coor[3p-2] - x)^2 + (coor[3p-1] - y)^2 + (coor[3p] - z)^2
     to_remove, new_coords, sources = Int[], NTuple{3, Float64}[], Int[]
-    for cell in sort!(collect(keys(buckets)); by = reverse)
-        members = buckets[cell]; count = length(members)
+    nx1, ny1 = m.Nx - 1, m.Ny - 1
+    for c in 1:hi-lo+1
+        count = first_of[c+1] - first_of[c]
+        (count == 0 || min_particles <= count <= max_particles) && continue
+        members = sort!(order[first_of[c]:first_of[c+1]-1]; by = p -> (coor[3p-2], coor[3p-1], coor[3p]))
+        id = c - 1 + lo; cell = (id % nx1, (id ÷ nx1) % ny1, id ÷ (nx1 * ny1))
         if count > max_particles
             best, chosen = 1.0e40, 0
             for p in members

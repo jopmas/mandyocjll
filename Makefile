@@ -40,6 +40,6 @@ image: packages
 	$(JULIA) --project=build build/build_image.jl
 
 clean:
-	rm -f bin/mandyocjll.so bin/mandyocjll.dylib bin/mandyocjll.stamp csrc/libmandyoc_shim.so csrc/libmandyoc_shim.dylib
+	rm -f bin/mandyocjll.so bin/mandyocjll.dylib bin/mandyocjll.stamp csrc/libmandyoc_shim.so csrc/libmandyoc_shim.dylib csrc/libmandyoc_gpu.so
 
 .PHONY: all preferences packages petsc shim image clean

@@ -438,8 +438,10 @@ function linear_solve!(s::Model)
     s.first_velocity_computed = true
     three = s.m.dimensions == 3
     log_stage("Particulas") do
-        particles!(s, 0.0)
-        (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+        log_stage(() -> particles!(s, 0.0), "PartAtualiza")
+        log_stage("PartMalha") do
+            (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+        end
         (three ? air_corrections3! : air_corrections!)(s.m, s.da_Thermal, s.fields, s.temperature)
         calc_density_variation!(s.m, s.fields.density_variation, s.temperature, s.fields.density_field)
     end
@@ -568,7 +570,7 @@ function step!(s::Model; substeps = 4, surface = nothing)
             PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
                 a .= f .* v1 .+ (1 - f) .* v0
             end
-            particles!(s, dt / substeps; move = true)
+            log_stage(() -> particles!(s, dt / substeps; move = true), "PartMove")
             surface === nothing || advect_surface!(surface, s.m, s.da_advection, s.local_velocity_advection, dt / substeps)
         end
     end

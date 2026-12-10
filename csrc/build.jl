@@ -18,3 +18,18 @@ shim_library = joinpath(@__DIR__, "libmandyoc_shim.$(Sys.isapple() ? "dylib" : "
 undefined_flags = Sys.isapple() ? `-undefined dynamic_lookup` : ``
 run(`cc -O2 -shared -fPIC $undefined_flags $("-I" .* includes) -o $shim_library $(joinpath(@__DIR__, "cell_dm_shim.c"))`)
 println(shim_library)
+
+# CUDA kernels (optional, for -dm_vec_type cuda): only with nvcc and a PETSc built with CUDA. Linked to the shared
+# CUDA runtime, the one PETSc uses, so that both share the device memory and the context.
+gpu_library = joinpath(@__DIR__, "libmandyoc_gpu.so")
+nvcc = Sys.which("nvcc")
+petsc_cuda = any(includes) do d
+    f = joinpath(d, "petscconf.h"); isfile(f) && occursin("#define PETSC_HAVE_CUDA 1", read(f, String))
+end
+if !Sys.isapple() && nvcc !== nothing && petsc_cuda
+    run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $gpu_library $(joinpath(@__DIR__, "gpu_kernels.cu"))`)
+    println(gpu_library)
+else
+    rm(gpu_library; force = true)
+    println("no CUDA kernels (", nvcc === nothing ? "nvcc not found" : "PETSc without CUDA", ")")
+end
