@@ -80,7 +80,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     restart = nothing)
     UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
     ASSEMBLY_SETVALUES[] = "-assembly_setvalues" in petsc_options      # also of mandyocjll (3D, stokes3d.jl)
-    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues")), petsc_options)
+    ASSEMBLY_CPU[] = "-assembly_cpu" in petsc_options                  # also of mandyocjll (3D GPU, stokes3d.jl)
+    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues", "-assembly_cpu")), petsc_options)
     ivec = findfirst(==("-dm_vec_type"), petsc_options)               # read by mandyocjll (no DMSetFromOptions)
     DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
@@ -189,7 +190,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         surface === nothing || update_surface_conditions!(surface, (s.time + dt) / SECONDS_PER_YEAR, say)
         step_start = MPI.Wtime()
         step!(s; surface)
-        added, removed = log_stage("Particulas") do
+        added, removed = log_stage("PartAddRem") do
             three ? add_remove_particles3!(m, s.particle_swarm, step) : add_remove_particles!(m, s.particle_swarm, s.da_Veloc, step; location)
         end
         surface === nothing || surface_step!(surface, m, s.layers, s.particle_swarm, dt)

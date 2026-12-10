@@ -54,6 +54,7 @@ mutable struct StokesSolver3D{D, V, M, K}
     local_density_variation::V
     local_fssa_density_variation::V
     coo_values::Vector{Float64}          # values of the COO assembly (empty: pattern not set yet)
+    gpu::Any                             # GPUAssembly3 with the CUDA kernels (nothing: values made on the CPU)
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
 end
@@ -94,7 +95,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0)
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     assemble_gradient3!(s)
     return s
@@ -192,6 +193,110 @@ end
 # -assembly_setvalues (set in run_scenario): 3D velocity matrix by MatSetValuesLocal, element by element (as before the
 # COO assembly); for comparisons
 const ASSEMBLY_SETVALUES = Ref(false)
+# -assembly_cpu (set in run_scenario): with -dm_vec_type cuda, make the COO values on the CPU anyway (for comparisons)
+const ASSEMBLY_CPU = Ref(false)
+
+# ---- element blocks on the GPU (csrc/gpu_kernels.cu, built by csrc/build.jl) ----------------------------------------
+const GPU_LIBRARY = joinpath(@__DIR__, "..", "csrc", "libmandyoc_gpu.so")
+const GPU_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
+function dlsym_gpu(s)
+    GPU_HANDLE[] == C_NULL && (GPU_HANDLE[] = Libdl.dlopen(GPU_LIBRARY))
+    Libdl.dlsym(GPU_HANDLE[], s)
+end
+gpu_check(e, what) = e == 0 || error("CUDA error $e in $what")
+function gpu_alloc(T, n)
+    p = Ref{Ptr{Cvoid}}(C_NULL)
+    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_alloc), Cint, (Ptr{Ptr{Cvoid}}, Csize_t), p, max(n, 1) * sizeof(T)), "cudaMalloc")
+    return Ptr{T}(p[])
+end
+gpu_to_device!(d::Ptr{T}, h::Vector{T}) where {T} =
+    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_to_device), Cint, (Ptr{T}, Ptr{T}, Csize_t), d, h, sizeof(h)), "cudaMemcpy")
+gpu_device(v::Vector{T}) where {T} = (d = gpu_alloc(T, length(v)); gpu_to_device!(d, v); d)
+
+"With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
+use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
+
+"Device arrays of the GPU assembly; the ones of the pattern, the element sizes and the boundary mask are set once."
+struct GPUAssembly3
+    vals::Ptr{Float64}                   # all the COO values: diagonal (set once), then the element blocks
+    ke::Ptr{Float64}                     # Ke_veloc of each element size, row-major
+    size::Ptr{Cint}                      # element size of each element (index in ke)
+    free::Ptr{Cuint}                     # bit a: row a of the element is free
+    visc::Ptr{Float64}; fssa::Ptr{Float64}
+    visc_host::Vector{Float64}; fssa_host::Vector{Float64}
+    ndiag::Int
+end
+
+function GPUAssembly3(s, C, ndiag)
+    m, elements = s.m, element_list3(s)
+    element_table3!(s)
+    sizes = collect(keys(s.element.table)); index = Dict(k => i - 1 for (i, k) in enumerate(sizes))
+    ke = reduce(vcat, (vec(permutedims(s.element.table[k].Ke_veloc)) for k in sizes))
+    sizes_of = Cint[index[(element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))] for (ei, ej, ek) in elements]
+    free = map(elements) do (ei, ej, ek)
+        f = Cuint(0)
+        for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3
+            C[c, i, j, k] != 0 && (f |= Cuint(1) << (3(n - 1) + c - 1))
+        end
+        f
+    end
+    vals = gpu_alloc(Float64, length(s.coo_values))
+    gpu_to_device!(vals, s.coo_values[1:ndiag])                    # the diagonal does not change
+    nel = length(elements)
+    resize!(s.coo_values, ndiag)                                    # the element blocks stay on the GPU
+    return GPUAssembly3(vals, gpu_device(ke), gpu_device(sizes_of), gpu_device(free), gpu_alloc(Float64, nel),
+        gpu_alloc(Float64, nel), zeros(nel), zeros(nel), ndiag)
+end
+
+function gpu_element_values3!(s, g::GPUAssembly3, visc, D0, dt)
+    m, elements = s.m, element_list3(s)
+    Threads.@threads for q in eachindex(elements)
+        ei, ej, ek = elements[q]
+        g.visc_host[q] = visc[ei, ej, ek]
+        g.fssa_host[q] = m.free_surface_stabilization ?
+            fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, element_dx(m, ei), element_dy(m, ej)) : 0.0
+    end
+    gpu_to_device!(g.visc, g.visc_host); gpu_to_device!(g.fssa, g.fssa_host)
+    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_coo_values3), Cint,
+        (Ptr{Float64}, Ptr{Cint}, Ptr{Cuint}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Clonglong),
+        g.ke, g.size, g.free, g.visc, g.fssa, g.vals + 8g.ndiag, length(elements)), "coo_values3")
+end
+
+"MatSetValuesCOO with the values in device memory (PETSc finds the memory type of the pointer)."
+function mat_set_values_coo_device(A, vals::Ptr{Float64})
+    e = ccall(dlsym_petsc(:MatSetValuesCOO), Cint, (Ptr{Cvoid}, Ptr{Float64}, LibPETSc.InsertMode), A.ptr, vals, LibPETSc.INSERT_VALUES)
+    e == 0 || error("MatSetValuesCOO: PETSc error $e")
+end
+
+"""
+Right-hand side and Uzawa preconditioner of the elements, with the Julia threads: the elements of the layers ek of the
+same parity do not share nodes, so the even layers run in parallel, then the odd ones.
+"""
+function element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
+    m = s.m
+    xs, ys, zs = element_ranges3(m, s.da_Veloc)
+    element_table3!(s)
+    for parity in 0:1
+        layers = [ek for ek in zs if (ek - first(zs)) % 2 == parity]
+        Threads.@threads for ek in layers
+            fe, de = zeros(24), zeros(8)
+            for ej in ys, ei in xs
+                nodes = element_nodes3(ei, ej, ek); eqs = equation_nodes3(m, ei, ej, ek)
+                dx, dy = element_dx(m, ei), element_dy(m, ej); el = s.element.table[(dx, dy, element_dz(m, ek))]
+                x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy) : 0.0
+                for n in 1:8; de[n] = D[nodes[n]...]; end
+                for a in 1:24
+                    PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] + (a % 3 == 0 ? x : 0.0))
+                    fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
+                    for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+                end
+                for n in 1:8, c in 1:3
+                    C[c, eqs[n]...] != 0 && (F[c, eqs[n]...] += fe[3(n-1)+c])
+                end
+            end
+        end
+    end
+end
 
 function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)
     ASSEMBLY_SETVALUES[] && return assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
@@ -218,23 +323,13 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
                 vals[t+1] = 1.0 - C[n+1, i, j, k]; t += 1
             end
         end
-        coo_element_values3!(s, C, visc, D0, dt, t)
-        fe, de = zeros(24), zeros(8)
-        xs, ys, zs = element_ranges3(m, s.da_Veloc)
-        for ek in zs, ej in ys, ei in xs
-            nodes = element_nodes3(ei, ej, ek); eqs = equation_nodes3(m, ei, ej, ek)
-            dx, dy = element_dx(m, ei), element_dy(m, ej); el = element_at(s.element, dx, dy, element_dz(m, ek))
-            x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy) : 0.0
-            for n in 1:8; de[n] = D[nodes[n]...]; end
-            for a in 1:24
-                PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] + (a % 3 == 0 ? x : 0.0))
-                fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
-                for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
-            end
-            for n in 1:8, c in 1:3
-                C[c, eqs[n]...] != 0 && (F[c, eqs[n]...] += fe[3(n-1)+c])
-            end
+        if use_gpu_assembly()
+            s.gpu === nothing && (s.gpu = GPUAssembly3(s, C, t))
+            gpu_element_values3!(s, s.gpu, visc, D0, dt)
+        else
+            coo_element_values3!(s, C, visc, D0, dt, t)
         end
+        element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 1:3
             if periodic_copy(m, i)
                 F[n, i, j, k] = 0.0
@@ -243,7 +338,11 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
             end
         end
     end
-    LibPETSc.MatSetValuesCOO(P, A, vals, LibPETSc.INSERT_VALUES)
+    if s.gpu === nothing
+        LibPETSc.MatSetValuesCOO(P, A, vals, LibPETSc.INSERT_VALUES)
+    else
+        mat_set_values_coo_device(A, s.gpu.vals)
+    end
     for (l, g) in ((s.local_pressure_rhs, s.velocity_rhs_pressure), (s.local_uzawa_preconditioner, s.uzawa_preconditioner))
         LibPETSc.VecZeroEntries(P, g)
         LibPETSc.DMLocalToGlobal(P, s.da_Veloc, l, LibPETSc.ADD_VALUES, g)
