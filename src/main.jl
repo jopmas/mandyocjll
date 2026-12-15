@@ -143,6 +143,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     end
     rank == 0 && on("nondimensionalization") && write_dimensional_scales(nondimensional_scales(d, m), (dir, out), say)
     MPI.Barrier(comm)
+    OUTPUT_FORMAT[] = on("netcdf_output") ? :netcdf : :zarr      # one <variable>.nc instead of <variable>.zarr
     w = OutputWriter(out; export_thermal_diffusivity = on("export_thermal_diffusivity"), export_lithology = on("export_lithology"),
         write_particles = on("print_step_files"), magmatism = m.use_magmatism)
     step_max, time_max = Int(num("step_max", 1e9)), num("time_max", 1e30) * SECONDS_PER_YEAR
