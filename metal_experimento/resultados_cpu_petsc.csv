@@ -1,0 +1,13 @@
+malha,nx,ny,nz,gdl,contraste,np,vec_type,montagem_s,setup_pc_primeiro_s,setup_pc_s,solve_veloc_s,its_veloc,stokes_s,its_uzawa,opcoes
+S,201,9,41,222507,1,1,standard,0.0666,0.7651,0.3542,0.2967,11,1.531,2,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+S,201,9,41,222507,1,10,standard,0.0151,0.2029,0.0524,0.0999,10,0.477,2,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+S,201,9,41,222507,10000,1,standard,0.0657,0.7442,0.3464,0.3637,14,7.279,16,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+S,201,9,41,222507,10000,10,standard,0.0112,0.1836,0.0529,0.1282,13,2.597,16,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+M,201,21,41,519183,1,1,standard,0.1782,2.1063,0.9608,1.7654,27,4.649,1,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+M,201,21,41,519183,1,10,standard,0.0314,0.4870,0.1204,0.6537,27,1.504,1,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+M,201,21,41,519183,10000,1,standard,0.1715,2.0122,0.9602,2.6748,41,40.375,12,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+M,201,21,41,519183,10000,10,standard,0.0280,0.5308,0.1009,0.8169,42,8.700,12,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+X,301,31,61,1707573,1,10,standard,0.3586,1.5196,0.3130,1.2433,27,NaN,0,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+X,301,31,61,1707573,10000,10,standard,0.4127,1.5645,0.3694,1.8014,38,NaN,0,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+L,401,41,81,3995163,1,10,standard,1.8898,7.7784,1.8923,3.2566,28,NaN,0,"-veloc_ksp_type gmres -veloc_pc_type gamg"
+L,401,41,81,3995163,10000,10,standard,1.8834,9.5277,1.5007,5.5482,49,NaN,0,"-veloc_ksp_type gmres -veloc_pc_type gamg"
