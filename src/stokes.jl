@@ -198,6 +198,10 @@ function stokes_solve!(s::StokesSolver, velocity_next, pressure, velocity, visco
     uzawa!(s, velocity_next, pressure, 16.0, max_iterations)
 end
 
+# An external preconditioner of the velocity KSP (2D and 3D), e.g. the Metal multigrid of metal_experimento: called
+# with the Stokes solver after the assembly, before KSPSetUp, in every Uzawa solve. It may change the KSP and PC.
+const VELOCITY_PC_HOOK = Ref{Any}(nothing)
+
 # -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
 const UZAWA_MONITOR = Ref(false)
 
@@ -244,6 +248,7 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L.KSPSetFromOptions(P, s.velocity_ksp)
     L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, L.PETSC_TRUE)
     L.KSPSetTolerances(P, s.velocity_ksp, s.m.solver_relative_tolerance, 1e-50, 1e5, PInt(10000))
+    VELOCITY_PC_HOOK[] === nothing || log_stage(() -> VELOCITY_PC_HOOK[](s), "SetupPC")   # external preconditioner
     log_stage(() -> L.KSPSetUp(P, s.velocity_ksp), "SetupPC")             # GAMG setup in its own stage
     solve_velocity!(s, s.velocity_rhs_pressure, velocity_next)             # K V0 = F
     L.VecPointwiseMult(P, velocity_next, velocity_next, mask)
