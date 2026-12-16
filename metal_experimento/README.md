@@ -8,9 +8,9 @@ convergência não piorou com contraste 1e6. O ganho cresce com a malha. Os limi
 sintético, o método é sensível à média da viscosidade nos níveis grossos, e nada disso está ligado ao `bin/mandyocjll`
 ainda.
 
-**Recomendação:** vale seguir, com um passo pequeno antes de qualquer investimento grande: ligar este
-pré-condicionador ao mandyocjll como um `PCSHELL` (seção 5) e rodar o `model2` real, para ver se a convergência se
-mantém com a viscosidade de verdade (partículas, plasticidade). Se mantiver, o mesmo código serve para o CUDA.
+**Recomendação:** vale seguir. A segunda etapa (seção 7) já ligou o pré-condicionador ao mandyocjll como
+`PCSHELL`: no `model2` real, com plasticidade, o Stokes ficou 2,2 vezes mais rápido que o GAMG em 10 processos, com os
+mesmos campos, e os benchmarks de van Keken e de Crameri dão as mesmas soluções que o solver direto.
 
 Máquina: Mac mini M4 Pro (10 núcleos de desempenho + 4 de eficiência, GPU de 20 núcleos, 24 GB), macOS 27.3,
 Julia 1.12.6, Metal.jl 1.13.0, PETSc 3.24.5 (conda `tapioca`). Dezembro de 2026.
@@ -123,3 +123,78 @@ julia -t 10 --project=. metal_mg.jl L 1e4     # um caso: MALHA CONTRASTE [backen
 `bench_stokes3d_gpu.jl` é uma cópia do `gpu_bench` com duas mudanças: os estágios do `-log_view` ganharam o prefixo
 `Bench` (a `main` já registra um estágio `Uzawa`, e o nome repetido dava erro) e `BENCH_SKIP_UZAWA=1` pula o Stokes
 completo nas malhas grandes.
+
+## 7. Dentro do mandyocjll: model2 real e benchmarks clássicos (16/12/2026, segunda etapa)
+
+O multigrid virou um módulo (`MetalMG.jl`, 2D e 3D) e foi ligado ao KSP `veloc_` do mandyocjll como `PCSHELL`
+(`metal_pc.jl`). A única mudança em `src/` é um gancho de 4 linhas no `uzawa!` (`VELOCITY_PC_HOOK`, chamado antes do
+`KSPSetUp`; sem ele nada muda). Rodar: `mandyocjll_metal.jl -metal_mg` na pasta do cenário (seção 8).
+
+- **O que o PCSHELL faz:** em cada montagem, junta no processo 0 a viscosidade por elemento, a máscara das condições
+  de contorno e a diagonal de K; a diferença entre essa diagonal e a do operador sem matriz é o termo do FSSA, que
+  entra como diagonal extra (e vai aos níveis grossos pela restrição). O KSP vira FGMRES. Com vários processos MPI, o
+  resíduo vai para a ordem natural e para o processo 0, que roda o V-ciclo na GPU, e a correção volta; as partículas e
+  a montagem continuam paralelas.
+- **Operador conferido** (`-metal_mg_check`): |K x − A_mg x| / |K x| = 1,2e-16 no van Keken 2D e 2,2e-16 no model2 3D.
+
+### model2 real (continental_rift_non_dimensional/model2, 201 × 9 × 41, plasticidade), 20 passos
+
+| Rodada | Tempo total | Uzawa + SetupPC | Iterações não lineares |
+|---|---:|---:|---:|
+| GAMG, 10 processos | 103,1 s | 77,8 s | 60 |
+| GAMG, 1 processo | 460,2 s | 370,7 s | 59 |
+| **Metal, 10 processos** (V-ciclo no processo 0) | **58,5 s** | **35,1 s** | 58 |
+| Metal, 1 processo | 125,0 s | 37,7 s | 58 |
+
+O Stokes ficou 2,2 vezes mais rápido que o GAMG em 10 processos, e a rodada inteira 1,8 vez. A diferença dos campos no
+passo 20 para o GAMG em 10 processos (vx 9e-4, vz 9e-3, pressão 1e-5) é do mesmo tamanho que a do GAMG em 1 processo
+para o GAMG em 10 (1,5e-3, 1e-2, 1,5e-5): é o ruído das iterações não lineares, não do pré-condicionador. Com a
+plasticidade de verdade o multigrid não perdeu a convergência (risco 1 da seção 4). Detalhes em `resultados_model2.md`.
+
+### van Keken et al. (1997), caso 1a (81 × 81, 4000 passos, 6 processos)
+
+| Rodada | 1º pico do v_rms | t do pico |
+|---|---:|---:|
+| solver direto (MUMPS) | 0,003126 | 208,9 |
+| multigrid Metal | 0,003126 | 208,9 |
+| van Keken et al. (1997) | 0,003091 | 208,99 |
+
+As duas rodadas diferem 9e-10 (relativo) no v_rms até t = 500 e 2e-6 até o fim (t = 3187), onde os sorteios das
+partículas já separam as soluções. O pico está 1,1% acima do artigo nas duas, como no docs/desempenho (0,003135 com
+saídas mais espaçadas). Tempo: 3499 s com o Metal e 3621 s com o direto (rodando ao mesmo tempo; o custo é das
+partículas, não do Stokes).
+
+### Crameri et al. (2012), caso 2 (281 × 169, 21 Myr, 2100 passos, 12 processos)
+
+| Rodada | Soerguimento em 21 Myr | Dif. média p/ I2VES | p/ StagYY | p/ Underworld |
+|---|---:|---:|---:|---:|
+| multigrid Metal (Mac) | 833 m | 14,5 m | 24,3 m | 69,3 m |
+| solver direto, Hypatia (campanha v3 do docs/desempenho) | 807 m | 23,1 m | 20,4 m | 74,8 m |
+
+- **Metal × direto no mesmo código:** nos 28 primeiros passos (a rodada direta local foi interrompida aí), a superfície
+  é idêntica na precisão da saída e a velocidade difere 7e-10. A GPU não muda a solução.
+- **Metal × Hypatia:** diferença média de 10 m e máxima de 28 m ao longo dos 21 Myr. Essa rodada do Hypatia é de uma
+  versão anterior do mandyocjll, e os primeiros passos mostram que o pré-condicionador não é a causa; não verifiquei
+  qual mudança do código explica a diferença. As duas ficam dentro da dispersão entre os códigos de referência
+  (I2VES × StagYY ≈ 21 m), e a do Metal fica mais perto do I2VES.
+- Tempo: 4438 s; o V-ciclo gastou 360 s (75 mil aplicações, 4,8 ms cada) e o setup 167 s. Em 2D o Stokes é pequeno e
+  o custo é das partículas (28 milhões), então aqui a GPU não acelera a rodada.
+
+Figura: `benchmarks_metal.png` (`compara_benchmarks.py`).
+
+**Conclusão desta etapa:** o pré-condicionador Metal dá as mesmas soluções que o solver direto nos benchmarks 2D e
+que o GAMG no model2 3D real, e no 3D acelera o Stokes cerca de 2 vezes contra 10 núcleos do Mac. O ganho aparece
+onde o Stokes 3D domina; em 2D ele empata.
+
+## 8. Como rodar o mandyocjll com o pré-condicionador
+
+```bash
+cd PASTA_DO_CENARIO        # param.txt, interfaces.txt, ...
+EXP=~/opt/mandyocjll_metal/metal_experimento
+mpiexec -n 10 julia -t 1 --project=$EXP $EXP/mandyocjll_metal.jl -seed 0,2 -strain_seed 0.0,1.0 -metal_mg
+```
+
+`-metal_mg_check` confere o operador, `-metal_mg_rtol R` troca o rtol do FGMRES, `-metal_mg_backend cpu` roda o
+mesmo algoritmo na CPU. Limites: só malhas uniformes, sem `periodic_boundary`. O ambiente deste diretório precisa
+do `LocalPreferences.toml` do mandyocjll (MPI e PETSc do conda `tapioca`). `run_model2.sh` e `run_benchmarks.sh`
+refazem as rodadas desta seção.

@@ -76,6 +76,14 @@ colors = {"I2VES": "0.3", "STAGYY": "0.55", "UNDERWORLD": "0.75"}
 for k, r in refs.items():
     ax[1].plot(r[:, 0], r[:, 1], color=colors[k], lw=1.2, label=k)
 cr = {}
+# rodada direta do mandyocjll no Hypatia (campanha v3 do docs/desempenho), se o clone de trabalho estiver ao lado
+campos = Path.home() / "opt/mandyocjll/docs/desempenho/data/v3/campos.json"
+if campos.exists():
+    import json
+    h = json.load(open(campos))["uplift"].get("crameri/jll")
+    if h:
+        cr["hypatia_direto"] = (np.array(h["t_myr"]), np.array(h["uplift_m"]))
+        ax[1].plot(*cr["hypatia_direto"], color="#dd8452", lw=1.2, ls=":", label="direto, Hypatia (v3)")
 for name, lab, c, ls in (("crameri_direto", "direto (MUMPS)", "#c8102e", "-"), ("crameri_metal", "multigrid Metal", "#4c72b0", "--")):
     if (runs / name / "surface.zarr").exists():
         t, u = uplift(runs / name); cr[name] = (t, u)
@@ -89,10 +97,12 @@ if cr:
             sel = (t >= r[:, 0].min()) & (t <= r[:, 0].max())
             diffs.append(np.mean(np.abs(u[sel] - np.interp(t[sel], r[:, 0], r[:, 1]))))
         print(f"| {name} | {t[-1]:.1f} | {u[-1]:.1f} | " + " | ".join(f"{x:.1f}" for x in diffs) + " |")
-    if len(cr) == 2:
-        (t1, u1), (t2, u2) = cr["crameri_direto"], cr["crameri_metal"]
-        n = min(len(t1), len(t2))
+    base = "crameri_direto" if "crameri_direto" in cr else "hypatia_direto"
+    if base in cr and "crameri_metal" in cr:
+        (t1, u1), (t2, u2) = cr[base], cr["crameri_metal"]
+        u1 = np.interp(t2, t1, u1); t1 = t2; n = int(np.sum(t2 <= cr[base][0].max()))
         d = u2[:n] - u1[:n]
+        print(f"(referência da diferença: {base})")
         print(f"\nMetal - direto: máx. |d soerguimento| = {np.abs(d).max():.2f} m, médio {np.abs(d).mean():.2f} m "
               f"(nas {n} saídas comuns, até {t1[n-1]:.1f} Myr)")
         ax[2].plot(t1[:n], d, color="#4c72b0")
@@ -100,6 +110,7 @@ ax[1].set_xlabel("tempo (Myr)"); ax[1].set_ylabel("soerguimento máximo (m)"); a
 ax[1].set_title("(b) Crameri caso 2", fontsize=10)
 ax[2].axhline(0, color="0.6", lw=0.8)
 ax[2].set_xlabel("tempo (Myr)"); ax[2].set_ylabel("Metal − direto (m)")
+
 ax[2].set_title("(c) Crameri: diferença entre as duas rodadas", fontsize=10)
 for a in ax:
     a.grid(color="0.92")
