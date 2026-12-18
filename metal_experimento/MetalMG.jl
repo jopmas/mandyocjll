@@ -11,7 +11,9 @@ module MetalMG
 using KernelAbstractions, SparseArrays, LinearAlgebra, Random
 const KA = KernelAbstractions
 
-export element_matrices2, element_matrices3, build_mg, MGPrec, precondition!, assemble_csr, SymCSR, update_mg!
+const TIMES = Dict{String, Float64}()
+tic!(k, t0) = (TIMES[k] = get(TIMES, k, 0.0) + time() - t0; time())
+export TIMES, element_matrices2, element_matrices3, build_mg, MGPrec, precondition!, assemble_csr, SymCSR, update_mg!
 
 # ---- elementos de referência (StokesElement e StokesElement3D do mandyocjll) ----------------------------------------
 function element_matrices2(dx, dz)
@@ -489,20 +491,25 @@ function build_mg(backend, ::Type{T}, nodes::NTuple{N, Int}, h::NTuple{N, Float6
     while true
         s = ntuple(d -> iseven(nd[d] - 1) ? 2 : 1, N)
         Kref = element_matrices(hh)
+        t0 = time()
         if (!isempty(levels) && D * prod(nd) <= min_dofs) || all(==(1), s)
-            A = to_sparse(assemble_csr(nd, e, Kref, msk, xd))
+            A = to_sparse(assemble_csr(nd, e, Kref, msk, xd)); t0 = tic!("grosso: montagem", t0)
             z = KA.zeros(backend, T, D, nd...)
             coarse = Coarse(cholesky(Symmetric(A)), z, KA.zeros(backend, T, D, nd...), dev(msk), nd)
+            tic!("grosso: Cholesky", t0)
             break
         end
         z = () -> KA.zeros(backend, T, D, nd...)
         lv = Level{N, typeof(z()), typeof(dev(e)), typeof(dev(Kref))}(nd, s, dev(e), dev(Kref), dev(msk), dev(xd),
                                                                       z(), z(), z(), z(), z(), z(), 0.0)
+        t0 = tic!("níveis: envio", t0)
         diag_launch!(lv, backend)
         lv.lmax = estimate_lmax(lv, backend, T)
+        t0 = tic!("níveis: diagonal e λmax", t0)
         push!(levels, lv)
         ndc = ntuple(d -> (nd[d] - 1) ÷ s[d] + 1, N)
         e = coarsen_eta(e, s, how); xd = restrict_host(xd, s, ndc) .* coarsen_mask(msk, s); msk = coarsen_mask(msk, s)
+        tic!("níveis: engrossar η e diagonal (CPU)", t0)
         nd = ndc; hh = hh .* s
     end
     levels = [l for l in levels]

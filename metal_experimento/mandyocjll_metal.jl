@@ -8,6 +8,7 @@
 using MPI
 MPI.Init()
 include(joinpath(@__DIR__, "metal_pc.jl"))
+include(joinpath(@__DIR__, "metal_particles.jl"))
 
 function main(args)
     o = Dict{String, String}(); rest = String[]; i = 1
@@ -18,12 +19,14 @@ function main(args)
             push!(rest, args[i]); i += 1
         end
     end
+    rest, gp = install_metal_particles!(rest)
     petsc_options, st = install_metal_pc!(rest)
     folder = abspath(get(o, "-i", pwd())); out = abspath(get(o, "-o", folder))
     nums(T, k) = haskey(o, k) ? [parse(T, x) for x in split(o[k], ',')] : T[]
     t = @elapsed Mandyocjll.run_scenario(folder, out; seeds = nums(Int, "-seed"), strain_seeds = nums(Float64, "-strain_seed"),
         h_air = haskey(o, "-h_air") ? parse(Float64, o["-h_air"]) : nothing, petsc_options)
     st === nothing || report(st)
+    gp === nothing || report_particles(gp)
     MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("mandyocjll_metal: tempo total ", round(t, digits = 1), " s")
 end
 main(ARGS)

@@ -225,9 +225,14 @@ function sum_copies!(a, bs::Vector{Vector{Float64}})
     end
 end
 
+# External sums of particles_to_mesh3! (e.g. the Metal GPU of metal_experimento): fills the 11 local vectors L and
+# returns true, or returns false to fall back to the Julia threads.
+const PARTICLE_MESH_HOOK = Ref{Any}(nothing)
+
 function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
     B = scatter_buffers3(da_Thermal); L = B.L
     harmonic = m.use_viscosity_harmonic_mean
+    PARTICLE_MESH_HOOK[] !== nothing && PARTICLE_MESH_HOOK[](m, layers, swarm, da_Thermal, L) ||
     PETSc.with_local_array!(L...) do arrays...
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer

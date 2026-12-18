@@ -40,7 +40,12 @@ Base.@kwdef mutable struct MetalPC
     zbuf::Vector{Float64} = Float64[]
     calls::Int = 0; its_total::Int = 0; t_apply::Float64 = 0.0; t_setup::Float64 = 0.0
     solves::Int = 0
+    setups::Int = 0; t_setup_first::Float64 = 0.0
     ksp::Any = nothing
+    # etapa 3: memória compartilhada entre os processos (MPI-3) no lugar das dispersões para o processo 0
+    shared::Bool = true
+    shm::Any = nothing
+    t_feed::Float64 = 0.0
 end
 const STATE = Ref{MetalPC}()
 
@@ -53,6 +58,63 @@ function gather0(da, g, nat, sc, z)
     return rank0() ? copy(PETSc_array(z)) : Float64[]
 end
 PETSc_array(v) = MJ.PETSc.with_local_array!(copy, v; write = false)
+
+# ---- etapa 3: os processos escrevem e leem direto na memória compartilhada (MPI_Win_allocate_shared) -----------------
+# Num Mac todos os processos estão no mesmo nó: o processo 0 aloca os vetores na ordem natural do DMDA, cada processo
+# escreve a sua parte (a do vetor global do PETSc, que é a caixa dos seus nós) nas posições naturais, e uma barreira
+# separa a escrita do V-ciclo e o V-ciclo da leitura. Sem DMDAGlobalToNatural e sem VecScatter para o processo 0.
+struct SharedVec
+    win::MPI.Win
+    a::Vector{Float64}            # o vetor inteiro (ordem natural), visto por todos os processos
+end
+function SharedVec(n, comm)
+    r = MPI.Comm_rank(comm)
+    win, _ = MPI.Win_allocate_shared(Array{Float64}, r == 0 ? n : 0, comm)
+    a = MPI.Win_shared_query(Array{Float64}, win; rank = 0)
+    MPI.API.MPI_Win_lock_all(MPI.API.MPI_MODE_NOCHECK[], win)
+    return SharedVec(win, a)
+end
+"barreira com as cercas de memória do modelo unificado do MPI (o M4 é ARM: a ordem das escritas não é garantida)"
+function shm_barrier(vs::SharedVec...)
+    foreach(v -> MPI.Win_sync(v.win), vs)
+    MPI.Barrier(MPI.COMM_WORLD)
+    foreach(v -> MPI.Win_sync(v.win), vs)
+end
+
+struct Shm
+    r::SharedVec; z::SharedVec           # resíduo e correção (velocidade)
+    t::SharedVec                         # campo nodal da malha térmica (a viscosidade)
+    m::SharedVec; d::SharedVec           # máscara e diagonal de K
+    idx_v::Vector{Int}                   # posição natural de cada entrada local do vetor global de velocidade
+    idx_t::Vector{Int}                   # idem, malha térmica
+end
+"posições naturais (1-based) das entradas locais de um vetor global do DMDA 3D/2D, com dof graus por nó"
+function natural_index(da, m, dof)
+    if m.dimensions == 3
+        sx, sy, sz, mx, my, mz = Int.(L.DMDAGetCorners(P, da))
+        return [c + dof * (i + m.Nx * (j + m.Ny * k)) + 1 for k in sz:sz+mz-1 for j in sy:sy+my-1 for i in sx:sx+mx-1 for c in 0:dof-1]
+    else
+        sx, sz, _, mx, mz, _ = Int.(L.DMDAGetCorners(P, da))
+        return [c + dof * (i + m.Nx * k) + 1 for k in sz:sz+mz-1 for i in sx:sx+mx-1 for c in 0:dof-1]
+    end
+end
+function Shm(s)
+    m = s.m; D = m.dimensions; comm = MPI.COMM_WORLD
+    nn = D == 3 ? m.Nx * m.Ny * m.Nz : m.Nx * m.Nz
+    Shm(SharedVec(D * nn, comm), SharedVec(D * nn, comm), SharedVec(nn, comm), SharedVec(D * nn, comm), SharedVec(D * nn, comm),
+        natural_index(s.da_Veloc, m, D), natural_index(s.da_Thermal, m, 1))
+end
+"cada processo escreve a sua parte do vetor global g em sv (sem barreira)"
+function put!(sv::SharedVec, idx, g)
+    MJ.PETSc.with_local_array!(g; write = false) do a
+        @inbounds for q in eachindex(idx); sv.a[idx[q]] = a[q]; end
+    end
+end
+function get!(g, sv::SharedVec, idx)
+    MJ.PETSc.with_local_array!(g) do a
+        @inbounds for q in eachindex(idx); a[q] = sv.a[idx[q]]; end
+    end
+end
 
 # diagonal de Σ η_e K_ref nos nós (para achar a diagonal extra = diag(K) - esta)
 function mf_diag(nodes::NTuple{N, Int}, eta, Kref) where {N}
@@ -85,22 +147,34 @@ function setup!(st::MetalPC, s)
     # viscosidade (nodal, local com ghosts -> global), máscara e diagonal de K, no processo 0
     L.VecZeroEntries(P, st.glob_t)
     L.DMLocalToGlobal(P, s.da_Thermal, s.local_viscosity_factor, L.INSERT_VALUES, st.glob_t)
-    visc = gather0(s.da_Thermal, st.glob_t, st.nat_t, st.sc_t, st.zero_t)
-    mask = gather0(s.da_Veloc, s.velocity_bc_mask, st.nat_v, st.sc_v, st.zero_v)
     L.MatGetDiagonal(P, s.velocity_stiffness_matrix, st.diag)
-    dK = gather0(s.da_Veloc, st.diag, st.nat_v, st.sc_v, st.zero_v)
+    if st.shared
+        st.shm === nothing && (st.shm = Shm(s))
+        sh = st.shm
+        put!(sh.t, sh.idx_t, st.glob_t); put!(sh.m, sh.idx_v, s.velocity_bc_mask); put!(sh.d, sh.idx_v, st.diag)
+        shm_barrier(sh.t, sh.m, sh.d)
+        visc, mask, dK = rank0() ? (copy(sh.t.a), copy(sh.m.a), copy(sh.d.a)) : (Float64[], Float64[], Float64[])
+        MPI.Barrier(MPI.COMM_WORLD)                 # ninguém reescreve antes de o processo 0 copiar
+    else
+        visc = gather0(s.da_Thermal, st.glob_t, st.nat_t, st.sc_t, st.zero_t)
+        mask = gather0(s.da_Veloc, s.velocity_bc_mask, st.nat_v, st.sc_v, st.zero_v)
+        dK = gather0(s.da_Veloc, st.diag, st.nat_v, st.sc_v, st.zero_v)
+    end
+    t1 = MetalMG.tic!("setup: juntar no processo 0", t0)
     if rank0()
         vn = reshape(visc, nodes)
         eta = vn[ntuple(d -> 1:nodes[d]-1, D)...]                  # o elemento usa o nó do canto inferior
         msk = reshape(mask, D, nodes...)
         Kref = D == 2 ? element_matrices2(h...) : element_matrices3(h...)
         extra = (reshape(dK, D, nodes...) .- mf_diag(nodes, eta, Kref)) .* msk
+        t1 = MetalMG.tic!("setup: diagonal extra (CPU)", t1)
         # o termo extra só pode vir do FSSA: deve ser pequeno perto da diagonal (ou zero sem FSSA)
         mg = build_mg(st.backend, st.T, nodes, h, eta, msk; extra = maximum(abs, extra) > 1e-12 * maximum(abs, dK) ? extra : nothing,
                       cheb = st.cheb)
         views = st.backend isa MetalBackend ?
             (g -> (vec(unsafe_wrap(Array, g.levels[1].b)), vec(unsafe_wrap(Array, g.levels[1].x)))) :
             (g -> (vec(g.levels[1].b), vec(g.levels[1].x)))
+        t1 = time()
         st.prec = MGPrec(mg, msk; host_views = views)
         length(st.zbuf) == length(mask) || (st.zbuf = zeros(length(mask)))
         st.check && check_operator(st, s, nodes, eta, Kref, msk, extra)
@@ -113,6 +187,7 @@ function setup!(st::MetalPC, s)
     L.PCShellSetApply(P, pc, APPLY_PTR[])
     isnan(st.rtol) || L.KSPSetTolerances(P, s.velocity_ksp, st.rtol, 1e-50, 1e5, MJ.PInt(10000))
     st.t_setup += time() - t0
+    st.setups += 1; st.setups == 1 && (st.t_setup_first = time() - t0; empty!(MetalMG.TIMES))
     return nothing
 end
 
@@ -139,6 +214,19 @@ function pc_apply(pc::Ptr{Cvoid}, xptr::Ptr{Cvoid}, yptr::Ptr{Cvoid})::Cint
         st = STATE[]
         t0 = time()
         x = L.PetscVec(P, xptr; own = false); y = L.PetscVec(P, yptr; own = false)
+        if st.shared
+            sh = st.shm
+            put!(sh.r, sh.idx_v, x)
+            shm_barrier(sh.r)
+            st.t_feed += time() - t0
+            rank0() && precondition!(sh.z.a, st.prec, sh.r.a)
+            t1 = time()
+            shm_barrier(sh.z)
+            get!(y, sh.z, sh.idx_v)
+            st.t_feed += time() - t1
+            st.calls += 1; st.t_apply += time() - t0
+            return Cint(0)
+        end
         r = gather0(st.da_v, x, st.nat_v, st.sc_v, st.zero_v)
         if rank0()
             precondition!(st.zbuf, st.prec, r)
@@ -164,6 +252,7 @@ function install_metal_pc!(options)
         o = options[i]
         if o == "-metal_mg"; on = true
         elseif o == "-metal_mg_check"; st.check = true
+        elseif o == "-metal_mg_gather"; st.shared = false      # o caminho antigo: dispersões para o processo 0
         elseif o == "-metal_mg_backend"; b = options[i+=1]; b == "cpu" && (st.backend = CPU(); st.T = Float64)
         elseif o == "-metal_mg_cheb"; st.cheb = parse(Int, options[i+=1])
         elseif o == "-metal_mg_rtol"; st.rtol = parse(Float64, options[i+=1])
@@ -181,6 +270,11 @@ end
 
 function report(st::MetalPC)
     rank0() || return
-    @printf("metal_mg: %d aplicações do V-ciclo, %.1f s nelas (%.2f ms cada), setup %.1f s\n",
-        st.calls, st.t_apply, 1e3 * st.t_apply / max(st.calls, 1), st.t_setup)
+    @printf("metal_mg: %d aplicações do V-ciclo, %.1f s nelas (%.2f ms cada; %s), setup %.1f s em %d (o 1º, com a compilação, %.1f s)\n",
+        st.calls, st.t_apply, 1e3 * st.t_apply / max(st.calls, 1),
+        st.shared ? @sprintf("memória compartilhada, %.2f ms de escrita/leitura e barreiras", 1e3st.t_feed / max(st.calls, 1)) : "dispersões para o processo 0",
+        st.t_setup, st.setups, st.t_setup_first)
+    for (k, v) in sort(collect(MetalMG.TIMES); by = first)
+        @printf("  %-40s %7.1f ms por setup\n", k, 1e3v / max(st.setups - 1, 1))
+    end
 end

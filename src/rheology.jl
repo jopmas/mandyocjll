@@ -410,6 +410,10 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
         stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
 end
 
+# External particle updates in 3D (e.g. the Metal GPU of metal_experimento): called with the arguments of
+# update_particles3!; returns the shallowest melt point, or nothing to fall back to update_particles3!.
+const PARTICLE_UPDATE_HOOK = Ref{Any}(nothing)
+
 function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
     global_to_local(s.da_advection, s.velocity_advection, s.local_velocity_advection)
     global_to_local(s.da_Thermal, s.temperature, s.local_temperature)
@@ -417,7 +421,9 @@ function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
     args = (s.m, s.range, s.layers, s.particle_swarm, s.da_advection, s.local_velocity_advection,
         s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt)
     s.shallowest_melt = if s.m.dimensions == 3
-        update_particles3!(args...; move, runge_kutta_4 = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing)
+        rk = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing
+        r = PARTICLE_UPDATE_HOOK[] === nothing ? nothing : PARTICLE_UPDATE_HOOK[](args...; move, runge_kutta_4 = rk)
+        r === nothing ? update_particles3!(args...; move, runge_kutta_4 = rk) : r
     elseif runge_kutta_4
         update_particles!(args...; move, runge_kutta_4 = runge_kutta_4_velocities!(s))
     else
