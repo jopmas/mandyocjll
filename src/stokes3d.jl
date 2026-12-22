@@ -57,6 +57,10 @@ mutable struct StokesSolver3D{D, V, M, K}
     gpu::Any                             # GPUAssembly3 with the CUDA kernels (nothing: values made on the CPU)
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
+    # >>> WINKLER (stokes.jl)
+    winkler_displacement::Vector{Float64}  # h of each basal node (index i + j*Nx + 1, m, up), the same on all ranks
+    winkler_reference_pressure::Float64    # p0 = total weight / (Lx*Ly) (Pa); NaN until the first assembly
+    # <<< WINKLER
 end
 
 """
@@ -95,8 +99,10 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0,
+        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
+    m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     assemble_gradient3!(s)
     return s
 end
@@ -128,6 +134,21 @@ function fssa_term3(m, d, dt, dx, dy)
     jump = (d[5] + d[6] + d[7] + d[8] - d[1] - d[2] - d[3] - d[4]) / 4
     return m.fssa_theta * dt * jump * dx * dy / 8
 end
+
+# >>> WINKLER: the same terms for every assembly of the 3D matrix (COO on the CPU, CUDA kernel and MatSetValuesLocal)
+"Implicit part of the spring on the w of each of the four basal nodes (1 to 4) of an element of the first layer; 0 in the others."
+winkler_spring3(m, ek, dt, dx, dy) =
+    m.winkler_foundation && ek == 0 ? m.winkler_theta * m.winkler_delta_rho * m.gravity_acceleration * dt * dx * dy / 4 : 0.0
+"p0 minus the spring force of the displacement already accumulated, on the basal node (i, j) of an element (node 0 for i = Nx)."
+winkler_force3(s, i, j, dx, dy) = dx * dy / 4 * (s.winkler_reference_pressure -
+    s.m.winkler_delta_rho * s.m.gravity_acceleration * s.winkler_displacement[winkler_index(s.m, i, j)])
+"p0 once, from the dRho of the first assembly."
+function set_winkler_pressure3!(s, D)
+    (s.m.winkler_foundation && isnan(s.winkler_reference_pressure)) || return
+    s.winkler_reference_pressure = winkler_reference_pressure3(s.m, D, element_ranges3(s.m, s.da_Veloc)...)
+    report_winkler_p0(s.winkler_reference_pressure, "(Lx*Ly)")
+end
+# <<< WINKLER
 
 """
 COO pattern of the velocity matrix (once): first the diagonal of each owned equation (and the -1 of the periodic
@@ -176,12 +197,13 @@ function coo_element_values3!(s, C, visc, D0, dt, ndiag)
             el = s.element.table[(dx, dy, element_dz(m, ek))]
             v = visc[ei, ej, ek]
             x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, dx, dy) : 0.0
+            k_spring = winkler_spring3(m, ek, dt, dx, dy)            # WINKLER
             for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3; free[3(n-1)+c] = C[c, i, j, k] != 0; end
             o = ndiag + 576(q - 1)
             for a in 1:24
                 if free[a]
                     for b in 1:24; vals[o+24(a-1)+b] = v * el.Ke_veloc[a, b]; end
-                    a % 3 == 0 && (vals[o+25a-24] += x)                     # Ke[3n, 3n] += fssa
+                    a % 3 == 0 && (vals[o+25a-24] += x + (a <= 12 ? k_spring : 0.0))   # Ke[3n, 3n] += fssa (+ Winkler, n <= 4)
                 else
                     for b in 1:24; vals[o+24(a-1)+b] = 0.0; end
                 end
@@ -223,7 +245,8 @@ struct GPUAssembly3
     size::Ptr{Cint}                      # element size of each element (index in ke)
     free::Ptr{Cuint}                     # bit a: row a of the element is free
     visc::Ptr{Float64}; fssa::Ptr{Float64}
-    visc_host::Vector{Float64}; fssa_host::Vector{Float64}
+    spring::Ptr{Float64}                 # Winkler spring of each element (0 above the first layer)
+    visc_host::Vector{Float64}; fssa_host::Vector{Float64}; spring_host::Vector{Float64}
     ndiag::Int
 end
 
@@ -245,7 +268,7 @@ function GPUAssembly3(s, C, ndiag)
     nel = length(elements)
     resize!(s.coo_values, ndiag)                                    # the element blocks stay on the GPU
     return GPUAssembly3(vals, gpu_device(ke), gpu_device(sizes_of), gpu_device(free), gpu_alloc(Float64, nel),
-        gpu_alloc(Float64, nel), zeros(nel), zeros(nel), ndiag)
+        gpu_alloc(Float64, nel), gpu_device(zeros(nel)), zeros(nel), zeros(nel), zeros(nel), ndiag)
 end
 
 function gpu_element_values3!(s, g::GPUAssembly3, visc, D0, dt)
@@ -255,11 +278,13 @@ function gpu_element_values3!(s, g::GPUAssembly3, visc, D0, dt)
         g.visc_host[q] = visc[ei, ej, ek]
         g.fssa_host[q] = m.free_surface_stabilization ?
             fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, element_dx(m, ei), element_dy(m, ej)) : 0.0
+        g.spring_host[q] = winkler_spring3(m, ek, dt, element_dx(m, ei), element_dy(m, ej))
     end
     gpu_to_device!(g.visc, g.visc_host); gpu_to_device!(g.fssa, g.fssa_host)
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_coo_values3), Cint,
-        (Ptr{Float64}, Ptr{Cint}, Ptr{Cuint}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Clonglong),
-        g.ke, g.size, g.free, g.visc, g.fssa, g.vals + 8g.ndiag, length(elements)), "coo_values3")
+    m.winkler_foundation && gpu_to_device!(g.spring, g.spring_host)
+    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_coo_values3_spring), Cint,
+        (Ptr{Float64}, Ptr{Cint}, Ptr{Cuint}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Clonglong),
+        g.ke, g.size, g.free, g.visc, g.fssa, g.spring, g.vals + 8g.ndiag, length(elements)), "coo_values3")
 end
 
 "MatSetValuesCOO with the values in device memory (PETSc finds the memory type of the pointer)."
@@ -284,11 +309,16 @@ function element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
                 nodes = element_nodes3(ei, ej, ek); eqs = equation_nodes3(m, ei, ej, ek)
                 dx, dy = element_dx(m, ei), element_dy(m, ej); el = s.element.table[(dx, dy, element_dz(m, ek))]
                 x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy) : 0.0
+                k_spring = winkler_spring3(m, ek, dt, dx, dy)        # WINKLER
                 for n in 1:8; de[n] = D[nodes[n]...]; end
                 for a in 1:24
-                    PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] + (a % 3 == 0 ? x : 0.0))
+                    PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] +
+                        (a % 3 == 0 ? x + (a <= 12 ? k_spring : 0.0) : 0.0))
                     fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
                     for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+                end
+                if m.winkler_foundation && ek == 0                  # WINKLER
+                    for n in 1:4; fe[3n] += winkler_force3(s, eqs[n][1], eqs[n][2], dx, dy); end
                 end
                 for n in 1:8, c in 1:3
                     C[c, eqs[n]...] != 0 && (F[c, eqs[n]...] += fe[3(n-1)+c])
@@ -329,6 +359,7 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
         else
             coo_element_values3!(s, C, visc, D0, dt, t)
         end
+        set_winkler_pressure3!(s, D)                                # WINKLER
         element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 1:3
             if periodic_copy(m, i)
@@ -380,6 +411,7 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
         end
         Ke, values, rows, free, fe, de = zeros(24, 24), zeros(576), zeros(PInt, 24), zeros(Bool, 24), zeros(24), zeros(8)
         xs, ys, zs = element_ranges3(m, s.da_Veloc)
+        set_winkler_pressure3!(s, D)                                # WINKLER
         for ek in zs, ej in ys, ei in xs
             nodes = element_nodes3(ei, ej, ek)                     # values
             eqs = equation_nodes3(m, ei, ej, ek)                    # equations
@@ -390,6 +422,8 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
                 x = fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy)
                 for n in 1:8; Ke[3n, 3n] += x; end
             end
+            k_spring = winkler_spring3(m, ek, dt, dx, dy)            # WINKLER
+            for n in 1:4; Ke[3n, 3n] += k_spring; end
             for n in 1:8, c in 1:3
                 i, j, k = eqs[n]
                 rows[3(n-1)+c] = row(i, j, k, c - 1); free[3(n-1)+c] = C[c, i, j, k] != 0
@@ -400,6 +434,9 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
                 PC[1, ei, ej, ek] += el.VCe[a]^2 / Ke[a, a]
                 fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
                 for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+            end
+            if m.winkler_foundation && ek == 0                      # WINKLER
+                for n in 1:4; fe[3n] += winkler_force3(s, eqs[n][1], eqs[n][2], dx, dy); end
             end
             for n in 1:8, c in 1:3
                 free[3(n-1)+c] && (F[c, eqs[n]...] += fe[3(n-1)+c])
