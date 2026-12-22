@@ -425,6 +425,18 @@ Com o `denok` equivalente, os dois modos coincidem no passo 0; a diferença que 
 
 **Sugestão** (não executada): manter o tempo em segundos dimensionais no laço (`tempo*time0_scaled`) e converter só os termos das equações, ou adimensionalizar também `dt_max`, `time_max` e os tempos dos arquivos; dividir `conductivity[i]` por `kappa0_scaled`; converter `denok` e corrigir o FSSA (item 7). **Julia:** com `nondimensionalization = True`, as equações são resolvidas em SI, que é a mesma solução, e `denok` e o `g` do FSSA de `fssa_legacy` são convertidos. Assim `dt_max`, `time_max`, os arquivos com tempos e a linha `k` funcionam como no modo dimensional. As saídas ficam em SI, e as escalas são escritas em `dimensional_convertion.txt`. Com `fssa_legacy = true`, o Julia repete o C++ adimensional (velocidade 7e-5 e temperatura 2e-5 no passo 4, em SI).
 
+**Correção (branch `annulus` do C++, caixa e anel):** `seg_per_ano` é dividido por `time0_scaled`, então `tempo`, `dt_max`, `time_max` e os tempos dos arquivos ficam sempre em anos e só o passo das equações é adimensional. Também foram convertidos a linha `k`, o limiar do upwind, o calor de cisalhamento, o solidus, a cicatrização da deformação, `basal_heat`, a largura da extração do magma, os processos superficiais e a temperatura inicial analítica. Os `.zarr` e `.nc` saem em SI, como dizem seus atributos; os `.txt` continuam adimensionais. O `denok` continua nas unidades da solução. Diferença entre os modos adimensional e SI do C++ (norma L2, último passo, `denok` equivalente):
+
+| Caso | Velocidade | Temperatura | Pressão | Phi |
+|:------------------------------------------------------------|:-:|:-:|:-:|:-:|
+| Anel completo, convecção (Davies 2.2, 193 × 33), 60 passos, antes | 7e-2 | 4e-2 | 2e-4 | |
+| o mesmo, depois | 3e-14 | 0 | 5e-8 | |
+| Setor de 30°, reologia 19, magmatismo, superfície, `k` e calor de cisalhamento | 6e-8 | 9e-10 | 2e-8 | 1e-7 |
+| Caixa, o mesmo modelo com `basal_heat` | 8e-8 | 9e-10 | 1e-8 | 2e-7 |
+| Caixa 3D, viscosidade constante por camada, 6 passos | 2e-13 | 0 | 2e-8 | |
+
+Quando uma interface passa exatamente sobre uma fileira de partículas, o arredondamento de `z/h0` pode mudar a camada da fileira inteira: num anel com interfaces em múltiplos de 5 km a pressão mudou 17 MPa e a fusão 5%. Com as interfaces deslocadas em 137 m, as diferenças são as da tabela.
+
 # 28. `denok` é um limite absoluto e depende das unidades
 
 **Onde:** `src/DMv.cpp:608-614`.
@@ -520,6 +532,14 @@ O passo de tempo é 10% do tempo para cruzar um elemento: `0.1*dh/max|v|`, com `
 **Evidência:** van Keken et al. (1997), caso 1a (81 × 81, `dx` = 1,14 km e `dz` = 1,25 km): o maior $|v|$ é o mínimo de `vx`, e o C++ usa `dz`, com passo de 94,4 mil anos contra 86,3 mil no Julia (razão 1,094 = `dz/dx`). A velocidade dos dois difere 2e-2 no passo 3. Com `dt_legacy = True` no Julia, a diferença cai para 1e-13, também em 3D (81 × 2 × 81).
 
 **Sugestão** (não executada): trocar os dois índices (`VecMax(Veloc_fut,&ind_v_max,&max_v)` e `VecMin(Veloc_fut,&ind_v_min,&min_v)`). **Julia:** usa a regra pretendida; `dt_legacy = True` (só malha uniforme) reproduz a do C++, para comparar rodadas limitadas pelo CFL.
+
+# 37. No anel periódico, uma partícula em x = Lx encerra a rodada
+
+**Onde:** `get_i` em `src/DMSwarm_move.cpp`, com `periodic_boundary = True`.
+
+Uma partícula que atravessa a emenda para a esquerda por menos que a precisão de `Lx` (por exemplo, `x = -1e-10` com `Lx = 6283 km`) recebe `x + Lx`, que arredonda para `Lx`. `get_i` devolve então `Nx-1` e o programa termina com `weird i=... get_i cx = ...`. O ponto é a própria emenda, e `get_rx` já aceita esse arredondamento.
+
+**Evidência:** anel completo de 315 × 71 nós, raio de 1000 km, reologia 19 e magmatismo, 2 processos: a rodada parou nos primeiros passos. **Correção (branch `annulus` do C++):** `get_i` usa o último elemento quando `x` passa de `Lx` só pelo arredondamento. **Julia:** não tem o problema, porque limita `x` a `Lx - epsilon_x` antes de procurar o elemento.
 
 # Observações a confirmar
 
