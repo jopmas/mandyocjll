@@ -396,6 +396,8 @@ A função é `PetscErrorCode`, mas não tem `return`. O compilador avisa (`-Wre
 
 **Sugestão** (não executada): `PetscFunctionReturn(0);` no fim da função e `CHKERRQ(ierr)` na chamada. **Julia:** não se aplica.
 
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell` (`return 0;` no fim da função).
+
 # 27. Com `nondimensionalization = True`, o tempo mistura unidades
 
 **Onde:** `src/main.cpp:420-434` (`Calc_dt_calor`), `src/main.cpp:262` (laço do tempo), `src/main.cpp:477` e `530` (`rescaleVeloc`, `multi_veloc_change`), `src/sp.cpp:1162`, `1175` e `1188`, e `src/reader.cpp:574-592` e `783-789`.
@@ -469,6 +471,56 @@ A média da pressão no topo, que é subtraída de toda a pressão nos nós, é 
 
 **Sugestão** (não executada): `PetscReal` e `MPIU_REAL`. **Julia:** soma em precisão dupla.
 
+# 32. O último ponto da superfície some por arredondamento
+
+**Onde:** `src/sp.cpp`, `sp_create_surface_swarm_2d`.
+
+Os pontos são criados em `px = p*dx_const + rx` e só os com `px <= Lx` são mantidos. Quando `(Nx-1)*dx_const` passa de `Lx` por um erro de arredondamento, o ponto em `x = Lx` é descartado. A superfície fica com um ponto a menos, terminando em `Lx - dx/2`, enquanto as funções que a consultam (`sp_update_surface_swarm_particles_properties`, a reamostragem) supõem o espaçamento `Lx/(n-1)`. O erro de posição chega a meio espaçamento perto da borda direita.
+
+**Evidência:** no anel, `Lx = R*theta` (setor de 30°, R = 6371 km, 335 nós): 668 pontos em vez de 669. O mesmo `lx` escrito no `param.txt` de uma caixa deu 669, por outro arredondamento. Pode ocorrer também numa caixa, dependendo de `lx` e `nx`.
+
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: um `px` que passa de `Lx` por menos de `1e-9*dx` vira `Lx`. **Julia:** repetia a regra (com o mesmo número de pontos, mas espaçados sobre todo o `Lx`, o que fazia os dois códigos diferirem); corrigido igual.
+
+# 33. Com contorno periódico, a pressão nos nós da emenda usa só um lado
+
+**Onde:** `src/calc_drho.cpp`, `shift_pressure_2d`.
+
+A pressão de cada nó é a média dos elementos vizinhos, com `i>0` e `i<Nx-1` como limites. Com `periodic_boundary`, os nós 0 e `Nx-1` são o mesmo ponto, mas cada um faz a média só dos elementos do seu lado. A média da pressão do topo conta esse ponto duas vezes. A pressão dos nós entra no solidus e nas reologias com volume de ativação.
+
+**Evidência:** no anel completo com magmatismo (reologia 19), o mesmo modelo com o afinamento em x = Lx/2 e em x = 0 (sobre a emenda), girado de meio anel: no passo 0, `Phi` diferia em 2e-3 (1,5% do máximo) e `vx` em 0,5%, só nas colunas da emenda; a temperatura era idêntica.
+
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: os nós da emenda somam também o elemento do outro lado (os ghosts `-2` e `Nx` do DMDA periódico), e o nó `Nx-1` sai da média do topo. **Julia:** repetia; corrigido igual, também em 3D.
+
+# 34. Com contorno periódico, `Phi`, `dPhi` e `X_depletion` ficam pela metade na emenda
+
+**Onde:** `src/DMSwarm2mesh.cpp`, `Swarm2Mesh_2d`.
+
+Com `periodic_boundary`, os campos das partículas nos nós 0 e `Nx-1` são somados (`mean_value_periodic_boundary_2d`) antes da divisão pelo peso `geoq_cont`. Os campos do magmatismo não são somados, mas são divididos pelo peso somado: ficam com a metade do valor nos nós da emenda. Isso entra no volume extraído e no calor latente.
+
+**Evidência:** anel completo com magmatismo, 1001 × 71 nós: `X_depletion` = 0,4995 nas colunas 0 e 1000 do C++, 1,0 no Julia (diferença de 0,5, só nessas colunas).
+
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: os três campos são somados como os outros. **Julia:** já somava.
+
+# 35. No anel completo com deslizamento livre, o nó fixo recebe a velocidade do passo anterior
+
+**Onde:** `src/DM1_v.cpp`, `AssembleF_Veloc_2d` (lado direito dos nós de Dirichlet); só no branch `spherical_shell`.
+
+No anel completo com deslizamento livre no topo e na base, a rotação rígida é fixada com $u = 0$ no nó `(i=1, k=0)`, e `remove_net_rotation` tira a rotação líquida depois de cada solução. O lado direito dos nós de Dirichlet é a velocidade atual `VV`; depois da solução, esses nós voltam ao valor de contorno (`Veloc_0`, 0 no nó fixo). Mas a remoção da rotação deixa `VV` = $-\omega r$ no nó fixo, e a solução seguinte impõe esse valor ali e depois o troca por 0: uma dobra local proporcional à velocidade natural do nó. Ocorre em cada iteração da rampa e em cada passo.
+
+**Evidência:** o mesmo modelo não linear com o afinamento em x = Lx/2 e em x = 0, girado de meio anel, diferia em 0,5% em `u` já no passo 0, em volta do nó fixo, quando ele caía em material quente. Com viscosidade linear, sem a rampa, ou com o nó fixo girado junto com o modelo, a diferença sumia (até 4e-12). O operador era exato: `K·R` ≈ 1e-16 e `Gᵀ·R` ≈ 1e-12 para a rotação rígida `R`.
+
+**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: o lado direito do nó fixo é 0. Depois da correção, a diferença do teste acima caiu para 6e-10. **Julia:** repetia (`velocity_bc_values`); corrigido igual, com teste em `test/test_annulus.jl` (resolver de novo a partir da solução não muda nada; antes, mudava 35%).
+
+# 36. O passo de tempo usa o tamanho do elemento da componente errada
+
+**Onde:** `src/main.cpp`, `Calc_dt_calor`.
+
+O passo de tempo é 10% do tempo para cruzar um elemento: `0.1*dh/max|v|`, com `dh` o tamanho do elemento na direção da componente da maior velocidade. Mas `VecMax(Veloc_fut, &ind_v_min, &max_v)` e `VecMin(Veloc_fut, &ind_v_max, &min_v)` trocam os índices: quando o maior $|v|$ é o máximo, `ind_v_mod` recebe o índice do mínimo, e vice-versa. A velocidade está certa, mas `dh` é o da componente do outro extremo. Com elementos quadrados não muda nada; com `dx` ≠ `dz`, o passo fica maior ou menor pela razão entre eles. Só aparece quando o CFL limita o passo, antes de `dt_max`.
+
+**Evidência:** van Keken et al. (1997), caso 1a (81 × 81, `dx` = 1,14 km e `dz` = 1,25 km): o maior $|v|$ é o mínimo de `vx`, e o C++ usa `dz`, com passo de 94,4 mil anos contra 86,3 mil no Julia (razão 1,094 = `dz/dx`). A velocidade dos dois difere 2e-2 no passo 3. Com `dt_legacy = True` no Julia, a diferença cai para 1e-13, também em 3D (81 × 2 × 81).
+
+**Sugestão** (não executada): trocar os dois índices (`VecMax(Veloc_fut,&ind_v_max,&max_v)` e `VecMin(Veloc_fut,&ind_v_min,&min_v)`). **Julia:** usa a regra pretendida; `dt_legacy = True` (só malha uniforme) reproduz a do C++, para comparar rodadas limitadas pelo CFL.
+
 # Observações a confirmar
 
 - **Nível de base médio:** `sp_evaluate_adjusted_mean_elevation_with_sea_level` (`src/sp.cpp:324`) faz a média só do primeiro quarto dos pontos (`seq_surface_size / 2 / 4`), isto é, da borda esquerda do modelo. Vale confirmar se é intencional. O Julia repete.
@@ -476,6 +528,7 @@ A média da pressão no topo, que é subtraída de toda a pressão nos nós, é 
 - **`aggradation_rate`:** é lido, mas não é usado.
 - **Volume extraído:** é o aumento da soma de `Phi` nos nós desde a última extração. `Phi` nunca é zerado, então o magma extrudido continua na fonte, e oscilações da média nos nós (advecção, partículas novas) entram no volume. Vale também para a fusão da crosta. O Julia repete.
 - **Viscosidade com fusão:** o fator `X_OH*X_m` (Lu & Huismans, 2021, com as constantes fixas no código) é aplicado depois dos limites de viscosidade, então a viscosidade pode passar de `viscosity_max` (até 5 vezes) ou ficar abaixo de `viscosity_min`. A densidade não muda com a fusão nem com a depleção. O Julia repete.
+- **Empate na posição da extração:** `x_magma_high` é a partícula mais rasa que fundiu, com `<` estrito, na ordem das partículas, e do processo de maior número entre processos. Num modelo simétrico, partículas espelhadas empatam, e a escolha depende do arredondamento: no setor de anel, o C++ e o Julia escolheram partículas simétricas a 2 km uma da outra (profundidades a 1 cm). O Julia considera empate até 1 cm e fica com o menor x.
 - **Extração sem a superfície:** `magmatism_extraction = on` sem `sp_surface_tracking` não faz nada e não avisa. O Julia avisa.
 - **Superfície acima do topo do modelo:** os pontos da superfície que saem da malha (por exemplo, numa extrusão grande) são descartados pela migração do swarm, e a reamostragem preenche o buraco. O Julia mantém esses pontos e avisa.
 - **`basal_heat`:** a condutividade é a do manto (`kappa*RHOM*c`), não a da camada da base, e a temperatura fixa da base (`bot_temperature`) é substituída depois de cada solução. O Julia repete.

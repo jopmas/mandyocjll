@@ -1,0 +1,524 @@
+{
+ "diag/prof/cpp": {
+  "seconds": 1157.8,
+  "solves": 161,
+  "total": 1157.0,
+  "MatLUFactorNum": {
+   "count": 214,
+   "seconds": 812.2
+  },
+  "MatSolve": {
+   "count": 2620,
+   "seconds": 208.07
+  },
+  "KSPSolve": {
+   "count": 844,
+   "seconds": 214.04
+  },
+  "PCSetUp": {
+   "count": 214,
+   "seconds": 815.97
+  },
+  "MatAssemblyEnd": {
+   "count": 1128,
+   "seconds": 0.2206
+  },
+  "MatMult": {
+   "count": 2406,
+   "seconds": 7.2711
+  }
+ },
+ "diag/prof/jll": {
+  "seconds": 895.0,
+  "solves": 147,
+  "total": 891.1,
+  "MatLUFactorNum": {
+   "count": 200,
+   "seconds": 553.3
+  },
+  "MatSolve": {
+   "count": 2521,
+   "seconds": 188.48
+  },
+  "KSPSolve": {
+   "count": 811,
+   "seconds": 194.32
+  },
+  "PCSetUp": {
+   "count": 200,
+   "seconds": 556.96
+  },
+  "MatAssemblyEnd": {
+   "count": 446,
+   "seconds": 0.16205
+  },
+  "MatMult": {
+   "count": 2321,
+   "seconds": 6.9477
+  }
+ },
+ "petsc/rft/cpp_r1": {
+  "seconds": 1029.2,
+  "solves": 161,
+  "total": 1029.0,
+  "MatLUFactorNum": {
+   "count": 214,
+   "seconds": 676.5
+  },
+  "MatSolve": {
+   "count": 2620,
+   "seconds": 216.43
+  },
+  "KSPSolve": {
+   "count": 844,
+   "seconds": 222.67
+  },
+  "PCSetUp": {
+   "count": 214,
+   "seconds": 680.13
+  },
+  "MatAssemblyEnd": {
+   "count": 1128,
+   "seconds": 0.21567
+  },
+  "MatMult": {
+   "count": 2406,
+   "seconds": 7.6421
+  }
+ },
+ "petsc/rft/cpp3_r1": {
+  "seconds": 606.0,
+  "solves": 161,
+  "total": 605.4,
+  "MatLUFactorNum": {
+   "count": 214,
+   "seconds": 255.91
+  },
+  "MatSolve": {
+   "count": 2620,
+   "seconds": 210.8
+  },
+  "KSPSolve": {
+   "count": 844,
+   "seconds": 216.65
+  },
+  "PCSetUp": {
+   "count": 214,
+   "seconds": 259.48
+  },
+  "MatAssemblyEnd": {
+   "count": 1128,
+   "seconds": 0.23589
+  },
+  "MatMult": {
+   "count": 2406,
+   "seconds": 7.5845
+  }
+ },
+ "petsc/rft/jll_r1": {
+  "seconds": 982.6,
+  "solves": 147,
+  "total": 978.9,
+  "MatLUFactorNum": {
+   "count": 200,
+   "seconds": 621.29
+  },
+  "MatSolve": {
+   "count": 2521,
+   "seconds": 211.21
+  },
+  "KSPSolve": {
+   "count": 811,
+   "seconds": 216.79
+  },
+  "PCSetUp": {
+   "count": 200,
+   "seconds": 624.9
+  },
+  "MatAssemblyEnd": {
+   "count": 446,
+   "seconds": 0.15734
+  },
+  "MatMult": {
+   "count": 2321,
+   "seconds": 7.4047
+  }
+ },
+ "petsc/rft/jll3_r1": {
+  "seconds": 570.3,
+  "solves": 147,
+  "total": 566.4,
+  "MatLUFactorNum": {
+   "count": 200,
+   "seconds": 213.14
+  },
+  "MatSolve": {
+   "count": 2521,
+   "seconds": 202.06
+  },
+  "KSPSolve": {
+   "count": 811,
+   "seconds": 207.91
+  },
+  "PCSetUp": {
+   "count": 200,
+   "seconds": 216.69
+  },
+  "MatAssemblyEnd": {
+   "count": 446,
+   "seconds": 0.17912
+  },
+  "MatMult": {
+   "count": 2321,
+   "seconds": 7.39
+  }
+ },
+ "petsc/rft/cpp_r2": {
+  "seconds": 1122.0,
+  "solves": 161,
+  "total": 1121.0,
+  "MatLUFactorNum": {
+   "count": 214,
+   "seconds": 771.5
+  },
+  "MatSolve": {
+   "count": 2620,
+   "seconds": 214.27
+  },
+  "KSPSolve": {
+   "count": 844,
+   "seconds": 220.22
+  },
+  "PCSetUp": {
+   "count": 214,
+   "seconds": 775.18
+  },
+  "MatAssemblyEnd": {
+   "count": 1128,
+   "seconds": 0.22127
+  },
+  "MatMult": {
+   "count": 2406,
+   "seconds": 7.6095
+  }
+ },
+ "petsc/rft/cpp3_r2": {
+  "seconds": 571.2,
+  "solves": 161,
+  "total": 570.7,
+  "MatLUFactorNum": {
+   "count": 214,
+   "seconds": 227.57
+  },
+  "MatSolve": {
+   "count": 2620,
+   "seconds": 202.84
+  },
+  "KSPSolve": {
+   "count": 844,
+   "seconds": 208.72
+  },
+  "PCSetUp": {
+   "count": 214,
+   "seconds": 231.13
+  },
+  "MatAssemblyEnd": {
+   "count": 1128,
+   "seconds": 0.30921
+  },
+  "MatMult": {
+   "count": 2406,
+   "seconds": 7.5285
+  }
+ },
+ "petsc/rft/jll_r2": {
+  "seconds": 1049.0,
+  "solves": 147,
+  "total": 1045.0,
+  "MatLUFactorNum": {
+   "count": 200,
+   "seconds": 690.57
+  },
+  "MatSolve": {
+   "count": 2521,
+   "seconds": 208.89
+  },
+  "KSPSolve": {
+   "count": 811,
+   "seconds": 214.8
+  },
+  "PCSetUp": {
+   "count": 200,
+   "seconds": 694.28
+  },
+  "MatAssemblyEnd": {
+   "count": 446,
+   "seconds": 0.17782
+  },
+  "MatMult": {
+   "count": 2321,
+   "seconds": 7.2661
+  }
+ },
+ "petsc/rft/jll3_r2": {
+  "seconds": 569.1,
+  "solves": 147,
+  "total": 565.2,
+  "MatLUFactorNum": {
+   "count": 200,
+   "seconds": 213.98
+  },
+  "MatSolve": {
+   "count": 2521,
+   "seconds": 197.9
+  },
+  "KSPSolve": {
+   "count": 811,
+   "seconds": 203.73
+  },
+  "PCSetUp": {
+   "count": 200,
+   "seconds": 217.55
+  },
+  "MatAssemblyEnd": {
+   "count": 446,
+   "seconds": 0.17976
+  },
+  "MatMult": {
+   "count": 2321,
+   "seconds": 7.2602
+  }
+ },
+ "petsc/S_direct/cpp": {
+  "seconds": 515.6,
+  "solves": 18,
+  "total": 515.1,
+  "MatLUFactorNum": {
+   "count": 48,
+   "seconds": 421.64
+  },
+  "MatSolve": {
+   "count": 1349,
+   "seconds": 80.787
+  },
+  "KSPSolve": {
+   "count": 444,
+   "seconds": 83.087
+  },
+  "PCSetUp": {
+   "count": 48,
+   "seconds": 422.66
+  },
+  "MatAssemblyEnd": {
+   "count": 180,
+   "seconds": 0.28979
+  },
+  "MatMult": {
+   "count": 1301,
+   "seconds": 3.4579
+  }
+ },
+ "petsc/S_direct/cpp3": {
+  "seconds": 181.6,
+  "solves": 18,
+  "total": 181.2,
+  "MatLUFactorNum": {
+   "count": 48,
+   "seconds": 86.593
+  },
+  "MatSolve": {
+   "count": 1349,
+   "seconds": 82.299
+  },
+  "KSPSolve": {
+   "count": 444,
+   "seconds": 84.55
+  },
+  "PCSetUp": {
+   "count": 48,
+   "seconds": 87.604
+  },
+  "MatAssemblyEnd": {
+   "count": 180,
+   "seconds": 0.304
+  },
+  "MatMult": {
+   "count": 1301,
+   "seconds": 3.3997
+  }
+ },
+ "petsc/S_direct/jll": {
+  "seconds": 507.6,
+  "solves": 18,
+  "total": 503.6,
+  "MatLUFactorNum": {
+   "count": 48,
+   "seconds": 399.82
+  },
+  "MatSolve": {
+   "count": 1352,
+   "seconds": 81.662
+  },
+  "KSPSolve": {
+   "count": 445,
+   "seconds": 84.038
+  },
+  "PCSetUp": {
+   "count": 48,
+   "seconds": 400.85
+  },
+  "MatAssemblyEnd": {
+   "count": 94,
+   "seconds": 0.28799
+  },
+  "MatMult": {
+   "count": 1304,
+   "seconds": 3.4879
+  }
+ },
+ "petsc/S_direct/jll3": {
+  "seconds": 198.2,
+  "solves": 17,
+  "total": 194.2,
+  "MatLUFactorNum": {
+   "count": 47,
+   "seconds": 83.743
+  },
+  "MatSolve": {
+   "count": 1340,
+   "seconds": 88.815
+  },
+  "KSPSolve": {
+   "count": 441,
+   "seconds": 91.283
+  },
+  "PCSetUp": {
+   "count": 47,
+   "seconds": 84.742
+  },
+  "MatAssemblyEnd": {
+   "count": 93,
+   "seconds": 0.30762
+  },
+  "MatMult": {
+   "count": 1293,
+   "seconds": 3.4043
+  }
+ },
+ "petsc/S_gamg/cpp": {
+  "seconds": 374.7,
+  "solves": 18,
+  "total": 374.2,
+  "MatLUFactorNum": {
+   "count": 47,
+   "seconds": 0.0036828
+  },
+  "MatSolve": {
+   "count": 29673,
+   "seconds": 0.066958
+  },
+  "KSPSolve": {
+   "count": 435,
+   "seconds": 362.46
+  },
+  "PCSetUp": {
+   "count": 47,
+   "seconds": 2.0561
+  },
+  "MatAssemblyEnd": {
+   "count": 754,
+   "seconds": 0.3601
+  },
+  "MatMult": {
+   "count": 505514,
+   "seconds": 310.96
+  }
+ },
+ "petsc/S_gamg/cpp3": {
+  "seconds": 361.9,
+  "solves": 18,
+  "total": 361.4,
+  "MatLUFactorNum": {
+   "count": 47,
+   "seconds": 0.0031345
+  },
+  "MatSolve": {
+   "count": 29673,
+   "seconds": 0.071561
+  },
+  "KSPSolve": {
+   "count": 435,
+   "seconds": 350.87
+  },
+  "PCSetUp": {
+   "count": 47,
+   "seconds": 2.0202
+  },
+  "MatAssemblyEnd": {
+   "count": 754,
+   "seconds": 0.42257
+  },
+  "MatMult": {
+   "count": 505514,
+   "seconds": 301.37
+  }
+ },
+ "petsc/S_gamg/jll": {
+  "seconds": 390.8,
+  "solves": 18,
+  "total": 386.7,
+  "MatLUFactorNum": {
+   "count": 47,
+   "seconds": 0.0036772
+  },
+  "MatSolve": {
+   "count": 29673,
+   "seconds": 0.091505
+  },
+  "KSPSolve": {
+   "count": 435,
+   "seconds": 365.89
+  },
+  "PCSetUp": {
+   "count": 47,
+   "seconds": 2.1374
+  },
+  "MatAssemblyEnd": {
+   "count": 670,
+   "seconds": 0.38269
+  },
+  "MatMult": {
+   "count": 505514,
+   "seconds": 310.74
+  }
+ },
+ "petsc/S_gamg/jll3": {
+  "seconds": 375.5,
+  "solves": 18,
+  "total": 371.6,
+  "MatLUFactorNum": {
+   "count": 47,
+   "seconds": 0.0032156
+  },
+  "MatSolve": {
+   "count": 29673,
+   "seconds": 0.079982
+  },
+  "KSPSolve": {
+   "count": 435,
+   "seconds": 351.06
+  },
+  "PCSetUp": {
+   "count": 47,
+   "seconds": 2.0489
+  },
+  "MatAssemblyEnd": {
+   "count": 670,
+   "seconds": 0.41016
+  },
+  "MatMult": {
+   "count": 505514,
+   "seconds": 301.13
+  }
+ }
+}

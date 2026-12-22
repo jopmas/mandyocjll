@@ -17,7 +17,8 @@ magmatic_layer. Returns the number of particles that changed layer.
 function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface2D, say)
     m, comm = s.m, MPI.COMM_WORLD
     # uniform mesh: the rule of the C++ code; refined mesh: the integral of Phi (trapezoidal rule)
-    total = uniform_x(m) && uniform_z(m) ? LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m) :
+    total = is_annulus(m) ? melt_volume_annulus(m, s.da_Thermal, s.fields.melt_fraction_field) :
+        uniform_x(m) && uniform_z(m) ? LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m) :
         melt_volume2(m, s.da_Thermal, s.fields.melt_fraction_field)
     volume = total - ex.previous_melt_volume
     ex.previous_melt_volume = total
@@ -31,8 +32,10 @@ function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface2D, say)
     sigma = 10000.0                      # (m) fixed in the C++ code
     amplitude = volume / (sigma * sqrt(2 * 3.14159))
     dxs = sf.x[2] - sf.x[1]              # dx_sed: the first point is shifted by epsilon_x
+    ring = full_annulus(m)
     for j in eachindex(sf.z)
         d = (j - 1) * dxs - x_high
+        ring && (d -= m.Lx * round(d / m.Lx))         # the shortest way around the ring
         sf.z[j] += amplitude * exp(-d * d / (2 * sigma * sigma))
     end
     return update_particles_with_surface!(sf, m, s.layers, s.particle_swarm; new_layer = m.magmatic_layer)
@@ -102,4 +105,25 @@ function melt_volume_refined(m, da_Thermal, Phi)
     return MPI.Allreduce(v, +, MPI.COMM_WORLD)
 end
 melt_volume2(m, da_Thermal, Phi) = melt_volume_refined(m, da_Thermal, Phi)
+
+"""
+Volume of melt in the annulus (m2 of the section): the rule of the 2D code (Phi on the nodes times the area of an
+element; the trapezoidal rule in a refined mesh) with the area of each node scaled by r/R_outer, since the logical
+x is the arc length at the outer radius. In the full ring the last column of nodes (the copy of the first) is left out.
+"""
+function melt_volume_annulus(m, da_Thermal, Phi)
+    uniform = uniform_x(m) && uniform_z(m)
+    lx(i) = uniform ? element_size_x(m) : nodal_length(e -> element_dx(m, e), i, m.Nx)
+    lz(k) = uniform ? element_size_z(m) : nodal_length(e -> element_dz(m, e), k, m.Nz)
+    v = 0.0
+    PETSc.with_local_array!(Phi; write = false) do a
+        sx, sz, _, mx, mz, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Thermal))
+        A = OffsetArray(reshape(a, mx, mz), sx:sx+mx-1, sz:sz+mz-1)
+        for k in axes(A, 2), i in axes(A, 1)
+            m.periodic_boundary && i == m.Nx - 1 && continue        # full ring: the copy of the column i = 0
+            v += lx(i) * lz(k) * A[i, k] / metric_x(m, node_z(m, k))
+        end
+    end
+    return MPI.Allreduce(v, +, MPI.COMM_WORLD)
+end
 

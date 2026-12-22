@@ -107,6 +107,11 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
     layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
     three = m.dimensions == 3
+    OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
+    if is_annulus(m)
+        say(@sprintf("annulus: radii %.6g to %.6g km, %.6g degrees%s", inner_radius(m) / 1e3, m.outer_radius / 1e3, rad2deg(angular_span(m)),
+            full_annulus(m) ? " (full ring, periodic" * (rotation_pinned(m) ? ", net rotation removed)" : ")") : ""))
+    end
     mesh = (three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)") * (uniform_mesh(m) ? "" :
         @sprintf(" (refined: smallest element %.4g x %s%.4g m)", min_element_dx(m), three ? @sprintf("%.4g x ", min_element_dy(m)) : "", min_element_dz(m)))
     say("mandyocjll: $np MPI rank(s), mesh $mesh, $(particles_per_element(m)) particles per element")
@@ -142,6 +147,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     end
     rank == 0 && on("nondimensionalization") && write_dimensional_scales(nondimensional_scales(d, m), (dir, out), say)
     MPI.Barrier(comm)
+    OUTPUT_FORMAT[] = on("netcdf_output") ? :netcdf : :zarr      # one <variable>.nc instead of <variable>.zarr
     w = OutputWriter(out; export_thermal_diffusivity = on("export_thermal_diffusivity"), export_lithology = on("export_lithology"),
         write_particles = on("print_step_files"), magmatism = m.use_magmatism)
     step_max, time_max = Int(num("step_max", 1e9)), num("time_max", 1e30) * SECONDS_PER_YEAR
