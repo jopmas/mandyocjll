@@ -363,9 +363,6 @@ end
 # -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
 const UZAWA_MONITOR = Ref(false)
 
-# -dm_vec_type (set in run_scenario): vector type of da_Veloc and da_Thermal in 3D, e.g. cuda or kokkos (GPU)
-const DM_VEC_TYPE = Ref("standard")
-
 """
 With vectors on the GPU, PETSc.jl gives the device memory to `with_local_array!` and needs CUDA.jl. The assembly
 here runs on the CPU, so this makes `with_local_array!` use VecGetArray* (PETSc copies to and from the GPU when

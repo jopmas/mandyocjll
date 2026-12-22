@@ -7,6 +7,8 @@ const PInt = PETSc.inttype(petsclib)          # PetscInt: 32 or 64 bits, dependi
 const PIC_COORDINATES = "DMSwarmPIC_coor"     # DMSwarmPICField_coor
 const SHIM_LIBRARY = joinpath(@__DIR__, "..", "csrc",
     "libmandyoc_shim.$(Sys.isapple() ? "dylib" : "so")")
+# -dm_vec_type (set in run_scenario): vector type of da_Veloc and da_Thermal, e.g. cuda or kokkos (GPU)
+const DM_VEC_TYPE = Ref("standard")
 
 # ---- velocity mesh (create_veloc) ------------------------------------
 function create_mesh(m::ModelParameters, dof, width; vec_type = "standard")
