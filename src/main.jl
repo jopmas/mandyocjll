@@ -82,6 +82,9 @@ function apply_seeds!(layers, seeds, strains, say)
     end
 end
 
+"Number of different libmpi in the process."
+loaded_mpi_libraries() = length(unique(realpath.(filter(l -> isfile(l) && occursin(r"^libmpi\.so", basename(l)), Libdl.dllist()))))
+
 function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
     restart = nothing)
     UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
@@ -92,6 +95,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
+    np > 1 && Sys.islinux() && loaded_mpi_libraries() > 1 && say("warning: two MPI libraries are loaded (HDF5_jll brings its own), and ",
+        "MUMPS may crash with more than one rank: run `make petsc` and `make` (HDF5 in docs/installation.md)")
     restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
