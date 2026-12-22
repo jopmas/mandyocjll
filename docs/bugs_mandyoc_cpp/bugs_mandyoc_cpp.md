@@ -541,6 +541,32 @@ Uma partícula que atravessa a emenda para a esquerda por menos que a precisão 
 
 **Evidência:** anel completo de 315 × 71 nós, raio de 1000 km, reologia 19 e magmatismo, 2 processos: a rodada parou nos primeiros passos. **Correção (branch `annulus` do C++):** `get_i` usa o último elemento quando `x` passa de `Lx` só pelo arredondamento. **Julia:** não tem o problema, porque limita `x` a `Lx - epsilon_x` antes de procurar o elemento.
 
+# 38. Com contorno periódico, as partículas nascem deslocadas em relação aos elementos
+
+**Onde:** `createSwarm_2d` em `src/DMSwarm_2d.cpp`, com `periodic_boundary = True` (caixa e anel completo; também na `main`).
+
+A posição inicial parte das coordenadas da malha do PETSc. Numa malha periódica, `DMDASetUniformCoordinates` espaça os nós de `Lx/Nx`, mas os elementos têm `Lx/(Nx-1)`. O deslocamento cresce de 0 em x = 0 até quase um elemento em x = Lx, e entram `Nx` blocos de partículas em `Nx-1` elementos. O número de partículas por elemento deixa de ser uniforme, partículas junto de interfaces inclinadas mudam de camada, e o resultado depende de onde a emenda está.
+
+**Evidência:** anel completo de 315 × 71 nós, raio de 1000 km, reologia 19 e magmatismo: 396.900 partículas em vez de 395.640. O mesmo modelo, girado de meio anel, e o C++ contra o Julia, no passo 0 (norma L2):
+
+| Comparação | Densidade | Viscosidade | Velocidade |
+|:----------------------------------|:-:|:-:|:-:|
+| C++ × C++ girado, antes | 5e-8 | 3e-3 | 6e-4 |
+| C++ × C++ girado, depois | 0 | 1e-7 | 8e-8 |
+| Julia × Julia girado | 0 | 3e-9 | 3e-9 |
+| C++ × Julia, antes | 4e-6 | 1e-2 | 4e-3 |
+| C++ × Julia, depois | 0 | 4e-5 | 7e-5 |
+
+Depois de 4 passos, o C++ corrigido e o girado diferem em até 5e-7. **Correção (branch `annulus` do C++):** com contorno periódico, a posição parte do índice do elemento. **Julia:** já usa o índice do elemento.
+
+# 39. `sticky_blanket_air` depende do número de processos
+
+**Onde:** `Swarm2Mesh_2d` e `Swarm2Mesh_3d` em `src/DMSwarm2mesh.cpp` (também na `main`).
+
+O laço vai até `sx+mmx-1` (e `sz+mmz-1`), então cada processo pula o seu último elemento em cada direção, e o que ele escreve no vizinho da direita, já em outro processo, se perde. Com a superfície plana o efeito some, porque o elemento pulado recebe o valor do vizinho da esquerda.
+
+**Evidência:** setor de 30° com 159 × 71 nós, média harmônica da viscosidade e um degrau de 15 km na superfície sobre a fronteira entre os processos: a velocidade com 2 processos difere em 7e-3 da de 1 processo; depois da correção, em 1e-8. Com 1 processo o resultado não muda. **Correção (branch `annulus` do C++):** cada processo altera só os seus elementos e lê a densidade dos vizinhos, também através da emenda. **Julia:** em 2D já faz assim, exceto através da emenda (o elemento 0 não olha o elemento `Nx-2`).
+
 # Observações a confirmar
 
 - **Nível de base médio:** `sp_evaluate_adjusted_mean_elevation_with_sea_level` (`src/sp.cpp:324`) faz a média só do primeiro quarto dos pontos (`seq_surface_size / 2 / 4`), isto é, da borda esquerda do modelo. Vale confirmar se é intencional. O Julia repete.
