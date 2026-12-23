@@ -1,6 +1,6 @@
 # julia --project=. test/test_matrix_free.jl   (needs a CUDA PETSc and csrc/libmandyoc_gpu.so; 1 rank)
 # -matrix_free against the assembled matrix: K x with an arbitrary x, and K itself (its values on the CPU), with viscosity
-# contrasts, with and without the FSSA, and fixed and free boundaries
+# contrasts, with and without the FSSA and the Winkler foundation, and fixed and free boundaries
 include("../src/particle_swarm.jl"); include("../src/thermal.jl"); include("../src/thermal3d.jl")
 include("../src/stokes.jl"); include("../src/stokes3d.jl")
 using Printf
@@ -30,13 +30,14 @@ end
 
 function main()
     PETSc.initialize(P)
-    for fssa in (false, true)
+    for (fssa, winkler) in ((false, false), (true, false), (true, true))
         m = ModelParameters(; dimensions = 3, Nx = 13, Ny = 6, Nz = 9, Lx = 300e3, Ly = 100e3, domain_depth = 150e3,
-            free_surface_stabilization = fssa)
+            free_surface_stabilization = fssa, velocity_bc_bottom_normal = !winkler, velocity_bc_bottom_tangential = winkler,
+            winkler_foundation = winkler, winkler_delta_rho = 300.0)
         (ya, ka), (yb, kb) = product(m, false), product(m, true)
         ey, ek = maximum(abs, ya .- yb) / maximum(abs, ya), maximum(abs, ka .- kb) / maximum(abs, ka)
         println("RESULT ", ey < 1e-13 && ek < 1e-13 && maximum(abs, ya) > 0 ? "OK   " : "FAIL ",
-            @sprintf("matrix-free against the assembled matrix (FSSA %s): product %.2g, values %.2g", fssa, ey, ek))
+            @sprintf("matrix-free against the assembled matrix (FSSA %s, Winkler %s): product %.2g, values %.2g", fssa, winkler, ey, ek))
     end
     PETSc.finalize(P)
 end

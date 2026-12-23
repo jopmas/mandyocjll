@@ -256,7 +256,8 @@ const MATRIX_FREE = Ref(false)
 "Device arrays of the matrix-free product."
 struct MatrixFree3
     ke::Ptr{Float64}; size::Ptr{Cint}; free::Ptr{Cuint}; visc::Ptr{Float64}; fssa::Ptr{Float64}
-    visc_host::Vector{Float64}; fssa_host::Vector{Float64}
+    spring::Ptr{Float64}                 # Winkler spring of each element (0 above the first layer)
+    visc_host::Vector{Float64}; fssa_host::Vector{Float64}; spring_host::Vector{Float64}
 end
 
 function MatrixFree3(s, C)
@@ -274,7 +275,7 @@ function MatrixFree3(s, C)
     end
     nel = length(elements)
     return MatrixFree3(gpu_device(ke), gpu_device(sizes_of), gpu_device(free), gpu_alloc(Float64, nel), gpu_alloc(Float64, nel),
-        zeros(nel), zeros(nel))
+        gpu_device(zeros(nel)), zeros(nel), zeros(nel), zeros(nel))
 end
 
 """
@@ -282,7 +283,7 @@ Values of K written directly in its CSR array, with the Julia threads (1 rank, n
 natural order of the DMDA and have all the neighbours of the node, sorted, so the position of each entry is known:
 no MatSetValues and no index arrays. Elements of layers ek of the same parity do not share rows.
 """
-function csr_values3!(s, C, visc, fssa)
+function csr_values3!(s, C, visc, fssa, spring)
     m, A = s.m, s.velocity_stiffness_matrix
     Nx, Ny, Nz = m.Nx, m.Ny, m.Nz
     count(i, N) = 1 + (i > 0) + (i < N - 1)
@@ -313,7 +314,7 @@ function csr_values3!(s, C, visc, fssa)
                             o = row + 3 * (di + cx * (dj + cy * dk))
                             for d in 1:3; vals[o+d] += v * Ke[a, 3b+d]; end
                         end
-                        c == 2 && (vals[row+3*((i > 0)+cx*((j > 0)+cy*(k > 0)))+3] += fssa[q])
+                        c == 2 && (vals[row+3*((i > 0)+cx*((j > 0)+cy*(k > 0)))+3] += fssa[q] + (n < 4 ? spring[q] : 0.0))
                     end
                 end
             end
@@ -333,7 +334,6 @@ function matrix_free_assemble3!(s, C, visc, D0, dt)
     m, elements = s.m, element_list3(s)
     (MPI.Comm_size(MPI.COMM_WORLD) == 1 && !m.periodic_boundary && DM_VEC_TYPE[] == "cuda") ||
         error("-matrix_free needs 1 rank, -dm_vec_type cuda and no periodic boundary")
-    hasproperty(m, :winkler_foundation) && m.winkler_foundation && error("-matrix_free does not have the spring of winkler_foundation")
     s.gpu === nothing && (s.gpu = MatrixFree3(s, C))
     g = s.gpu
     Threads.@threads for q in eachindex(elements)
@@ -341,11 +341,13 @@ function matrix_free_assemble3!(s, C, visc, D0, dt)
         g.visc_host[q] = visc[ei, ej, ek]
         g.fssa_host[q] = m.free_surface_stabilization ?
             fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, element_dx(m, ei), element_dy(m, ej)) : 0.0
+        g.spring_host[q] = winkler_spring3(m, ek, dt, element_dx(m, ei), element_dy(m, ej))
     end
     gpu_to_device!(g.visc, g.visc_host); gpu_to_device!(g.fssa, g.fssa_host)
-    csr_values3!(s, C, visc, g.fssa_host)
+    m.winkler_foundation && gpu_to_device!(g.spring, g.spring_host)
+    csr_values3!(s, C, visc, g.fssa_host, g.spring_host)
     e = ccall(dlsym_gpu(:mandyoc_matrix_free_set), Cint, (Ptr{Cvoid}, Cint, Cint, Cint, Ptr{Float64}, Ptr{Cint}, Ptr{Cuint},
-        Ptr{Float64}, Ptr{Float64}), s.velocity_stiffness_matrix.ptr, m.Nx, m.Ny, m.Nz, g.ke, g.size, g.free, g.visc, g.fssa)
+        Ptr{Float64}, Ptr{Float64}, Ptr{Float64}), s.velocity_stiffness_matrix.ptr, m.Nx, m.Ny, m.Nz, g.ke, g.size, g.free, g.visc, g.fssa, g.spring)
     e == 0 || error("mandyoc_matrix_free_set: PETSc error $e")
 end
 

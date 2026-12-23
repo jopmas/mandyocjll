@@ -68,6 +68,13 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
   After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
   error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
+- `-matrix_free` keeps the 3D velocity matrix in the host memory, only for the GAMG setup, and applies it on the GPU from
+  the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`). It needs 1 rank and
+  a closed box in x, and the matrix products of the GAMG on the CPU, or PETSc copies the matrix to the GPU:
+  `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu -mat_product_algorithm_backend_cpu
+  -veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu` (without `-mat_cusparse_spgemm_lowmem`). On a 6 GB RTX 4050,
+  model2 with 201 x 21 x 41 nodes and 20 steps took 1215 s and 1.0 GB, against 1730 s and 5.8 GB, and a synthetic Stokes
+  solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
 - The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only

@@ -1,6 +1,6 @@
 // Matrix-free product of the 3D velocity matrix K (-matrix_free, 1 rank): K stays on the CPU, for the setup of the
 // GAMG, and MatMult(K, x, y) runs here with the element matrices, so the GPU does not hold the 81 entries per row.
-// Same operator as the assembled matrix: y = sum_e (visc[e] Ke[size[e]] + FSSA on the vertical diagonal) x on the free
+// Same operator as the assembled matrix: y = sum_e (visc[e] Ke[size[e]] + FSSA and Winkler spring on the vertical diagonal) x on the free
 // rows, y = x on the fixed ones. Each node gathers its (up to 8) elements, so there are no atomics nor colors.
 #include <petscmat.h>
 #include <cuda_runtime.h>
@@ -11,6 +11,7 @@ typedef struct {
     const int *size;                  // element size of each element (x fastest)
     const unsigned *free;             // bit a: row a of the element is free
     const double *visc, *fssa;
+    const double *spring;             // Winkler foundation: on the four lower nodes (0 above the first layer)
 } MatrixFree3;
 
 __global__ void mf_mult3_kernel(MatrixFree3 m, const double *__restrict__ x, double *__restrict__ y)
@@ -38,7 +39,7 @@ __global__ void mf_mult3_kernel(MatrixFree3 m, const double *__restrict__ x, dou
             t2 += r[48] * u + r[49] * v + r[50] * w;
         }
         s[0] += m.visc[e] * t0; s[1] += m.visc[e] * t1;
-        s[2] += m.visc[e] * t2 + m.fssa[e] * x[3 * (size_t)row + 2];
+        s[2] += m.visc[e] * t2 + (m.fssa[e] + (n < 4 ? m.spring[e] : 0.0)) * x[3 * (size_t)row + 2];
     }
     for (int c = 0; c < 3; c++) y[3 * (size_t)row + c] = ((is_free >> c) & 1u) ? s[c] : x[3 * (size_t)row + c];
 }
@@ -69,13 +70,13 @@ static PetscErrorCode mf_mult(Mat A, Vec x, Vec y)
 
 // Gives the data (device pointers that belong to Julia) and the product to K. Call it after every assembly of K.
 extern "C" PetscErrorCode mandyoc_matrix_free_set(Mat A, int nx, int ny, int nz, const double *ke, const int *size,
-    const unsigned *free, const double *visc, const double *fssa)
+    const unsigned *free, const double *visc, const double *fssa, const double *spring)
 {
     static MatrixFree3 data;                               // one velocity matrix per run
     PetscContainer     container;
 
     PetscFunctionBegin;
-    data = {nx, ny, nz, ke, size, free, visc, fssa};
+    data = {nx, ny, nz, ke, size, free, visc, fssa, spring};
     PetscCall(PetscObjectQuery((PetscObject)A, "mandyoc_matrix_free", (PetscObject *)&container));
     if (!container) {
         PetscCall(PetscContainerCreate(PETSC_COMM_SELF, &container));
