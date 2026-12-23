@@ -12,7 +12,7 @@
 | `src/thermal.jl`, `src/thermal3d.jl` | heat equation in 2D and 3D (the 3D file also has the 3D DMDAs) |
 | `src/stokes.jl`, `src/stokes3d.jl` | Stokes (Q1-P0, FSSA) in 2D and 3D; the Uzawa iterations (`uzawa!`) are shared |
 | `src/rheology.jl` | viscosity, plasticity, strain, particles to mesh, pressure, nonlinear loop, viscosity ramp, the `Model` |
-| `src/metamorphism.jl` | density of the layers as a function of T and P (`rho_eclogite`, `density_table`), 2D |
+| `src/metamorphism.jl` | density of the layers as a function of T and P (`rho_eclogite`, `density_table`) and derivatives of the entropy of the reactions (`entropy_table`, latent heat), 2D |
 | `src/rheology3d.jl` | the same in 3D: particles, particles to mesh, pressure, addition and removal, `Model3D` |
 | `src/surface.jl` | surface tracking and surface processes (2D and 3D) |
 | `src/fastscape.jl` | coupling with FastScapeLib (`sp_mode = fastscape`): calls of its Fortran API, on rank 0 |

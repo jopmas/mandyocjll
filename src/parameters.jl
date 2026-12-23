@@ -32,6 +32,7 @@ Base.@kwdef struct ModelParameters
     basal_heat_flow::Float64 = -1.0            # basal_heat (W/m2; <= 0: not used)
     use_radiogenic_heating::Bool = false       # WITH_RADIOGENIC_H
     use_adiabatic_heating::Bool = false        # WITH_ADIABATIC_H
+    use_latent_heat::Bool = false              # latent_heat (metamorphism.jl)
     high_diffusivity_in_asthenosphere::Bool = false   # high_kappa_in_asthenosphere
     temperature_bc_top::Bool = true            # bcT_top   (true = fixed)
     temperature_bc_bottom::Bool = true         # bcT_bot

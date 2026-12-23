@@ -33,3 +33,48 @@ density(l, n, T, P) = has_reaction(l.reactions, n, l.layer_density[n]) ? reacted
     write(joinpath(folder, "density_table_2.txt"), "2 3 300 900 0 1e9\n1\n2\n3\n")
     @test_throws "3 points" read_layers("density_table 0 2 0\n")
 end
+
+@testset "latent heat" begin
+    on = ModelParameters(Nx = 5, Nz = 5, use_latent_heat = true)
+    # line of eclogite: S = -slope * (1/rho1 - 1/rho2) * fraction
+    l = read_layers("rho_eclogite 0 3500 0\n"; m = on); r = l.reactions; dV = 1 / 3000 - 1 / 3500
+    @test has_latent_heat(r, 2, 3000.0) && !has_latent_heat(r, 1, 3300.0)
+    dT, dP = entropy_derivatives(r, 2, 3000.0, 600.0, 1.5e9)
+    @test dP ≈ -1.5e6 * dV / 0.5e9 && dT ≈ 1.5e6^2 * dV / 0.5e9
+    @test entropy_derivatives(r, 2, 3000.0, 600.0, 2.5e9) == (0.0, 0.0) == entropy_derivatives(r, 2, 3000.0, 399.0, 1.5e9)
+    @test !has_latent_heat(read_layers("rho_eclogite 0 3500 0\n").reactions, 2, 3000.0)          # off by default
+    # table
+    cp(joinpath(folder, "density_table_1.txt"), joinpath(folder, "entropy_table_1.txt"))
+    l = read_layers("entropy_table 0 1 0\n"; m = on); r = l.reactions
+    @test all(entropy_derivatives(r, 2, 3000.0, 555.0, 1.2e9) .≈ (0.1, 2e-7)) && density(l, 2, 555.0, 1.2e9) == 3000
+    @test all(isapprox.(entropy_derivatives(r, 2, 3000.0, 900.0, 1.2e9), (0.0, 2e-7); atol = 1e-15)) && entropy_derivatives(r, 2, 3000.0, 900.0, 1e10) == (0.0, 0.0)
+    @test read_layers("entropy_table 0 1 0\n").reactions === nothing                             # latent_heat = off: not read
+    @test !has_latent_heat(read_layers("density_table 0 1 0\nentropy_table 1 0 0\n"; m = on).reactions, 2, 3000.0)
+    @test_throws "no layer" read_layers(""; m = on)
+    @test_throws "no layer" read_layers("density_table 0 1 0\n"; m = on)
+    @test_throws "both rho_eclogite and entropy_table" read_layers("rho_eclogite 0 3500 0\nentropy_table 0 1 0\n"; m = on)
+    @test_throws "not found" read_layers("entropy_table 0 7 0\n"; m = on)
+end
+
+# Column with a constant velocity w through a transition: DT/Dt = -(T/cp) DS/Dt gives T2 = T1 exp(-dS/cp) at the other side
+PETSc.initialize(P)
+@testset "latent heat in a column, w = $w" for w in (-1.5e-9, 1.5e-9)
+    slope, dV, P0, width, depth, cp = 3e6, 200 / 3300^2, 6.6e9, 0.8e9, 400e3, 1250.0
+    m = ModelParameters(Nx = 4, Nz = 161, Lx = 7.5e3, domain_depth = depth, use_latent_heat = true, thermal_expansion_coefficient = 0.0,
+        temperature_bc_top = w < 0, temperature_bc_bottom = w > 0, solver_relative_tolerance = 1e-10)
+    dS(T, p) = (x = -slope * dV / 2 / width / cosh((p - P0 - slope * (T - 1300)) / width)^2; (-slope * x, x))
+    dT, dv = create_thermal_mesh(m), create_velocity_mesh(m); field(d, f, dof = 1) = fill_field!(LibPETSc.DMCreateGlobalVector(P, d), d, f, dof)
+    T, v, h, kf = field(dT, (i, k) -> 1300.0), field(dv, (i, k) -> (0.0, w), 2), field(dT, (i, k) -> 0.0), field(dT, (i, k) -> 1e-6)
+    s = ThermalSolver(m, dT, dv, T); LZ, LT = field(dT, (i, k) -> 0.0), field(dT, (i, k) -> 0.0)
+    p(k) = 3.3e4 * depth * (1 - k / (m.Nz - 1))
+    for _ in 1:600                                                   # three times the time to cross the column
+        PETSc.with_local_array!(LZ, LT, T; write = (true, true, false)) do lz, lt, t
+            for n in eachindex(t); (a, b) = dS(t[n], p((n - 1) ÷ m.Nx)); lt[n] = a; lz[n] = 3.3e4b; end
+        end
+        thermal_step!(s, T, v, v, h, kf, 1.33e12; latent_heat_fields = (LZ, LT))
+    end
+    out = PETSc.with_local_array!(t -> t[w < 0 ? 1 : end], T; write = false)
+    exact = 1573 * exp((w < 0 ? 1 : -1) * slope * dV / cp) - 273
+    println("w = $w: $out, exact $exact")
+    @test abs(out - exact) < 0.02 * abs(exact - 1300)
+end

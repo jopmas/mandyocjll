@@ -104,7 +104,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     layers = read_interfaces(joinpath(dir, "interfaces.txt"), m, d)
     layers.reactions === nothing || say("metamorphic reactions in the layers " * join((l - 1 for l in eachindex(layers.layer_density) if
         has_reaction(layers.reactions, l, layers.layer_density[l])), ", ") * (any(!isnothing, layers.reactions.layer_table) ?
-        @sprintf(" (mantle of the tables: %g kg/m3)", layers.reactions.reference_density) : ""))
+        @sprintf(" (mantle of the tables: %g kg/m3)", layers.reactions.reference_density) : "") *
+        (m.use_latent_heat ? "; latent heat in the layers " * join((l - 1 for l in eachindex(layers.layer_density) if has_latent_heat(layers.reactions, l, layers.layer_density[l])), ", ") : ""))
     three = m.dimensions == 3
     OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
     if is_annulus(m)

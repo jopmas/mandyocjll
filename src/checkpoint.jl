@@ -51,7 +51,10 @@ function checkpoint_vectors(s)
         ("velocity_next", s.velocity_next, s.da_Veloc, dv), ("pressure", s.pressure, s.da_Veloc, dv),
         ("pressure_thermal_mesh", s.pressure_thermal_mesh, s.da_Thermal, 1),
         ("velocity_bc_values", s.stokes.velocity_bc_values, s.da_Veloc, dv)]
-    for n in fieldnames(MeshFields); push!(v, (String(n), getfield(s.fields, n), s.da_Thermal, 1)); end
+    for n in fieldnames(MeshFields)
+        s.m.use_latent_heat || !startswith(String(n), "latent_") || continue        # so the older checkpoints can still be read
+        push!(v, (String(n), getfield(s.fields, n), s.da_Thermal, 1))
+    end
     return v
 end
 

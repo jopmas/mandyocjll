@@ -226,8 +226,10 @@ struct MeshFields{V}
     depletion_field::V                   # X_depletion
     melt_fraction_field::V               # Phi
     melt_increment_field::V              # dPhi
+    latent_depth_field::V                # geoq_latent_z: dS/dP * weight of the rock (J/kg/K/m)
+    latent_temperature_field::V          # geoq_latent_T: dS/dT (J/kg/K2)
 end
-MeshFields(da) = MeshFields((v = LibPETSc.DMCreateGlobalVector(P, da); LibPETSc.VecZeroEntries(P, v); v) for _ in 1:10)
+MeshFields(da) = MeshFields((v = LibPETSc.DMCreateGlobalVector(P, da); LibPETSc.VecZeroEntries(P, v); v) for _ in 1:12)
 MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 
 """
@@ -236,11 +238,11 @@ which change the density of the particles.
 """
 function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_temperature, local_pressure_thermal_mesh)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
-    L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
+    L = ntuple(_ -> lv(), 13)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi | latent heat (2)
     harmonic = m.use_viscosity_harmonic_mean
-    write = (ntuple(_ -> true, 11)..., false, false)
+    write = (ntuple(_ -> true, 13)..., false, false)
     PETSc.with_local_array!(L..., local_temperature, local_pressure_thermal_mesh; write) do arrays...
-        R, H, S, W, Vi, Ka, N, E, XD, PH, DP, T, Pn = map(a -> local_view(da_Thermal, a), arrays)
+        R, H, S, W, Vi, Ka, N, E, XD, PH, DP, LZ, LT, T, Pn = map(a -> local_view(da_Thermal, a), arrays)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
@@ -248,6 +250,7 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
             density = particle_density(layers, T, Pn)
+            reactions = layers.reactions; latent = reactions !== nothing && reactions.latent_heat
             for p in eachindex(layer)
                 (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
                 rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1; rho = density(n, i, k, rx, rz)
@@ -257,6 +260,14 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
                     R[ii, kk] += w * rho; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
                     melt === nothing || (XD[ii, kk] += w * melt[1][p]; PH[ii, kk] += w * melt[2][p]; DP[ii, kk] += w * melt[3][p])
                 end
+                if latent && has_latent_heat(reactions, n, layers.layer_density[n])
+                    at(A) = linear_interpolation(rx, rz, A[i, k], A[i+1, k], A[i, k+1], A[i+1, k+1])
+                    Tp = at(T); dT, dP = entropy_derivatives(reactions, n, layers.layer_density[n], Tp, at(Pn))
+                    dP *= rho * (1 - m.thermal_expansion_coefficient * Tp) * m.gravity_acceleration
+                    for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
+                        LZ[ii, kk] += w * dP; LT[ii, kk] += w * dT
+                    end
+                end
                 kap = layers.layer_thermal_conductivity[n]
                 Vi[i, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, k] += harmonic ? 1 / kap : kap; N[i, k] += 1
             end
@@ -265,7 +276,8 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
     g = LibPETSc.DMCreateGlobalVector(P, da_Thermal); d = LibPETSc.DMCreateGlobalVector(P, da_Thermal)
     for (num, den, out, inv) in ((L[1], L[4], f.density_field, false), (L[2], L[4], f.radiogenic_heat_field, false),
         (L[3], L[4], f.strain_rate_field, false), (L[8], L[4], f.strain_field, false), (L[5], L[7], f.viscosity_factor, harmonic), (L[6], L[7], f.thermal_diffusivity_field, harmonic),
-        (m.use_magmatism ? ((L[9], L[4], f.depletion_field, false), (L[10], L[4], f.melt_fraction_field, false), (L[11], L[4], f.melt_increment_field, false)) : ())...)
+        (m.use_magmatism ? ((L[9], L[4], f.depletion_field, false), (L[10], L[4], f.melt_fraction_field, false), (L[11], L[4], f.melt_increment_field, false)) : ())...,
+        (m.use_latent_heat ? ((L[12], L[4], f.latent_depth_field, false), (L[13], L[4], f.latent_temperature_field, false)) : ())...)
         for (a, b) in ((num, g), (den, d))
             LibPETSc.VecZeroEntries(P, b); LibPETSc.DMLocalToGlobal(P, da_Thermal, a, LibPETSc.ADD_VALUES, b)
         end
@@ -587,7 +599,8 @@ from Veloc to Veloc_fut, and strain rate with the velocity at the middle of the 
 function step!(s::Model; substeps = 4, surface = nothing)
     dt = s.time_step_seconds
     thermal_step!(s.thermal, s.temperature, s.velocity, s.velocity_next, s.fields.radiogenic_heat_field, s.fields.thermal_diffusivity_field, dt;
-        melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
+        melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing,
+        latent_heat_fields = s.m.use_latent_heat ? (s.fields.latent_depth_field, s.fields.latent_temperature_field) : nothing)
     solve_velocity_total!(s)
     if s.m.use_runge_kutta_4
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1

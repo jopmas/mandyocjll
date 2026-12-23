@@ -76,17 +76,23 @@ Rows of `interfaces.txt` with one value per layer (2D, box or annulus). A layer 
   of the rock **minus the density of the mantle at the same T and P** (kg/m3), and other columns are ignored. The density of the
   layer is this difference plus `density_table_reference`, and it receives the thermal expansion as the other layers. Outside the
   table, the value at its border. The tables can be computed with MAGEMin (`MAGEMin_C`), and are the same as those of the C++ code.
+- `entropy_table`: only with `latent_heat = on`; number N of the table of the layer (0: no latent heat), read from
+  `entropy_table_N.txt`: the entropy of the reactions in J/kg/K, in the format of the density tables (only its variation matters).
+  For a phase transition with Clapeyron slope g and density increase drho, it is `-g drho / rho^2` times the fraction transformed.
+  It can be used with `density_table`; a layer with `rho_eclogite` does not need it (the entropy comes from the slope of the line).
 
 | Key of `param.txt` | Default | |
 |---|---|---|
+| `latent_heat` | off | latent heat of the reactions in the temperature |
 | `eclogite_temperature_min` | 400 | oC; below it the rock does not react (both rows) |
 | `eclogite_pressure`, `eclogite_temperature` | 1.5e9, 600 | point of the line, with half of the rock transformed (Pa, oC) |
 | `eclogite_clapeyron` | 1.5e6 | slope of the line (Pa/K) |
 | `eclogite_pressure_width` | 0.5e9 | width of the transformation (Pa) |
 | `density_table_reference` | `density_mantle` | density of the mantle for the tables (kg/m3) |
 
-The density is a function of the local T and P: the reactions are reversible, and change only the density (no latent heat, volume
-change, water or change of rheology).
+The density is a function of the local T and P: the reactions are reversible, and change only the density and, with `latent_heat = on`,
+the temperature (no volume change, water or change of rheology). The entropy S(T, P) of the reactions gives an effective heat capacity
+and a term similar to the adiabatic heating: `(cp + T dS/dT) DT/Dt = ... - T dS/dP DP/Dt`, with `DP/Dt = -rho g w`.
 
 ## Refined mesh
 

@@ -83,6 +83,8 @@ mutable struct ThermalSolver{D, V, M, K}
     local_radiogenic_heat_field::V       # local_geoq_H
     local_thermal_diffusivity_field::V   # local_geoq_kappa
     local_melt_increment_field::V        # local_dPhi
+    local_latent_depth_field::V          # local_geoq_latent_z (latent heat of the reactions)
+    local_latent_temperature_field::V    # local_geoq_latent_T
     local_velocity::V                    # local_V
     iterations::Int
 end
@@ -127,7 +129,7 @@ function ThermalSolver(m::ModelParameters, da_Thermal, da_Veloc, temperature)   
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "thermal_")
     s = ThermalSolver(m, ElementSizes{ElementMatrices, 3}((dx, dz, zb) -> ElementMatrices(m, dx, dz, zb)), da_Thermal, da_Veloc, LibPETSc.DMCreateMatrix(P, da_Thermal),
         global_vec(), ksp, bc_values, mask, local_vec(), local_vec(), local_vec(), local_vec(), local_vec(), local_vec(),
-        LibPETSc.DMCreateLocalVector(P, da_Veloc), 0)
+        local_vec(), local_vec(), LibPETSc.DMCreateLocalVector(P, da_Veloc), 0)
     global_to_local(da_Thermal, mask, s.local_temperature_bc_mask)
     return s
 end
@@ -145,6 +147,17 @@ function effective_diffusivity(m, kappa, T, i, k)                   # kappa_eff
     return min(kappa, 50m.thermal_diffusivity)
 end
 
+"""
+Latent heat of the reactions: heat capacity (with the entropy that changes with the temperature) divided by cp, in an
+element. The element matrices are multiplied by it, with the diffusivity divided by it: the diffusion does not change.
+"""
+function latent_capacity(m, T, LT, i, k)
+    m.use_latent_heat || return 1.0
+    kelvin = (T[i, k] + T[i+1, k] + T[i, k+1] + T[i+1, k+1]) / 4 + 273.0
+    # positive, even with a table that is not consistent
+    return max(1 + kelvin * (LT[i, k] + LT[i+1, k] + LT[i, k+1] + LT[i+1, k+1]) / 4 / m.heat_capacity, 0.1)
+end
+
 function mean_velocity(V, i, k)                                     # vv
     u = (V[1, i, k] + V[1, i+1, k] + V[1, i, k+1] + V[1, i+1, k+1]) / 4
     w = (V[2, i, k] + V[2, i+1, k] + V[2, i, k+1] + V[2, i+1, k+1]) / 4
@@ -158,9 +171,9 @@ function assemble_lhs!(s::ThermalSolver, velocity_next, dt)         # AssembleA_
     gx, gz, _, gm, _, _ = Int.(LibPETSc.DMDAGetGhostCorners(P, s.da_Thermal))
     row(i, k) = (i - gx) + (k - gz) * gm                            # local index with ghosts, 0-based
     PETSc.with_local_array!(s.local_velocity, s.local_temperature, s.local_temperature_bc_mask,
-        s.local_thermal_diffusivity_field; write = false) do v, t, c, kf
+        s.local_thermal_diffusivity_field, s.local_latent_temperature_field; write = false) do v, t, c, kf, lt
         V = local_view(s.da_Veloc, v, 2)
-        T, C, kappa = local_view(s.da_Thermal, t), local_view(s.da_Thermal, c), local_view(s.da_Thermal, kf)
+        T, C, kappa, LT = local_view(s.da_Thermal, t), local_view(s.da_Thermal, c), local_view(s.da_Thermal, kf), local_view(s.da_Thermal, lt)
         si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, s.da_Thermal))
         r1, r2 = PInt[0], PInt[0]; one_value = [0.0]
         put(r, c, x) = (r1[1] = r; r2[1] = c; one_value[1] = x;
@@ -177,14 +190,15 @@ function assemble_lhs!(s::ThermalSolver, velocity_next, dt)         # AssembleA_
             u, w = mean_velocity(V, ei, ek)
             e = element_at(s.element, element_shape(m, ei, ek)...)
             # physical sizes for the artificial diffusion (the arc length in the annulus)
-            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), element_arc_dx(m, ei, ek), element_dz(m, ek))
+            capacity = latent_capacity(m, T, LT, ei, ek)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek) / capacity, element_arc_dx(m, ei, ek), element_dz(m, ek))
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             nodes = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))
             for a in 1:4
                 index[a] = row(nodes[a]...)
                 free = C[nodes[a]...] != 0
                 for b in 1:4                                        # PETSc reads row by row
-                    values[4(a-1)+b] = free ? e.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b] : 0.0
+                    values[4(a-1)+b] = free ? capacity * (e.TMe[a, b] + m.thermal_time_theta * dt * TCe[a, b]) : 0.0
                 end
             end
             LibPETSc.MatSetValuesLocal(P, A, PInt(4), index, PInt(4), index, values, LibPETSc.ADD_VALUES)
@@ -200,16 +214,17 @@ function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     LibPETSc.VecZeroEntries(P, s.local_thermal_rhs)
     PETSc.with_local_array!(s.local_thermal_rhs, s.local_velocity, s.local_temperature, s.local_temperature_bc_mask,
-        s.local_thermal_diffusivity_field, s.local_radiogenic_heat_field, s.local_melt_increment_field;
-        write = (true, false, false, false, false, false, false)) do f, v, t, c, kf, h, dp
+        s.local_thermal_diffusivity_field, s.local_radiogenic_heat_field, s.local_melt_increment_field,
+        s.local_latent_depth_field, s.local_latent_temperature_field; write = (true, ntuple(_ -> false, 8)...)) do f, v, t, c, kf, h, dp, lz, lt
         V = local_view(s.da_Veloc, v, 2); lv(a) = local_view(s.da_Thermal, a)
-        F, T, C, kappa, H, dPhi = lv(f), lv(t), lv(c), lv(kf), lv(h), lv(dp)
+        F, T, C, kappa, H, dPhi, LZ, LT = lv(f), lv(t), lv(c), lv(kf), lv(h), lv(dp), lv(lz), lv(lt)
         TCe = zeros(4, 4)
         for ek in element_ranges(m, s.da_Thermal)[2], ei in element_ranges(m, s.da_Thermal)[1]
             u, w = mean_velocity(V, ei, ek)
             e = element_at(s.element, element_shape(m, ei, ek)...)
             # physical sizes for the artificial diffusion (the arc length in the annulus)
-            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek), element_arc_dx(m, ei, ek), element_dz(m, ek))
+            capacity = latent_capacity(m, T, LT, ei, ek)
+            advection_diffusion!(TCe, e, m, u, w, effective_diffusivity(m, kappa[ei, ek], T, ei, ek) / capacity, element_arc_dx(m, ei, ek), element_dz(m, ek))
             old = ((ei, ek), (ei + 1, ek), (ei, ek + 1), (ei + 1, ek + 1))
             right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
             new = ((ei, ek), (right, ek), (ei, ek + 1), (right, ek + 1))
@@ -218,6 +233,9 @@ function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_
             if m.use_adiabatic_heating
                 kelvin = sum(T[n...] for n in old) / 4 + 273.0      # T_mean
                 heat -= kelvin * m.thermal_expansion_coefficient * m.gravity_acceleration * w
+            end
+            if m.use_latent_heat                                    # -T dS/dP DP/Dt, with DP/Dt = -rho g w
+                heat += (sum(T[n...] for n in old) / 4 + 273.0) * (sum(LZ[n...] for n in old) / 4) * w
             end
             if m.use_magmatism                                      # latent heat of the melt of the last update
                 kelvin = sum(T[n...] for n in old) / 4 + 273.0
@@ -228,7 +246,7 @@ function assemble_rhs!(s::ThermalSolver, velocity, dt)              # AssembleF_
                 C[new[a]...] == 0 && continue
                 x = dt * e.TFe[a] * heat
                 for b in 1:4
-                    x += T[old[b]...] * (e.TMe[a, b] - one_minus_theta * dt * TCe[a, b])
+                    x += T[old[b]...] * capacity * (e.TMe[a, b] - one_minus_theta * dt * TCe[a, b])
                 end
                 F[new[a]...] += x
             end
@@ -265,9 +283,13 @@ end
 
 "One step: temperature (Temper) is updated in place. Nodal/element fields as in Mandyoc."
 function thermal_step!(s::ThermalSolver, temperature, velocity, velocity_next,
-    radiogenic_heat_field, thermal_diffusivity_field, time_step_seconds; melt_increment_field = nothing)  # build_thermal + solve_thermal
+    radiogenic_heat_field, thermal_diffusivity_field, time_step_seconds; melt_increment_field = nothing, latent_heat_fields = nothing)  # build_thermal + solve_thermal
     global_to_local(s.da_Thermal, temperature, s.local_temperature)
     melt_increment_field === nothing || global_to_local(s.da_Thermal, melt_increment_field, s.local_melt_increment_field)
+    if latent_heat_fields !== nothing
+        global_to_local(s.da_Thermal, latent_heat_fields[1], s.local_latent_depth_field)
+        global_to_local(s.da_Thermal, latent_heat_fields[2], s.local_latent_temperature_field)
+    end
     global_to_local(s.da_Thermal, radiogenic_heat_field, s.local_radiogenic_heat_field)
     global_to_local(s.da_Thermal, thermal_diffusivity_field, s.local_thermal_diffusivity_field)
     assemble_lhs!(s, velocity_next, time_step_seconds)
