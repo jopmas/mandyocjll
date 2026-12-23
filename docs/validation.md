@@ -40,6 +40,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_surface.jl` | surface moved by a prescribed velocity (uniform horizontal, vertical varying in x and y) in 2D and 3D, against the exact height; steady river profile of FastScape with uniform uplift, in the 2D strip and on a 3D grid, against the exact discrete profile | surface within 30 m of an uplift of 3 km (interpolation in space), the same in 2D and 3D and with 1, 2 and 4 ranks; river profile 5e-15 |
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_stokes3d.jl` (assembly) | 3D matrix by COO against `MatSetValuesLocal` with Winkler foundation, FSSA and variable viscosity, closed and periodic | velocity within 1e-12 (relative) |
+| `test_matrix_free.jl` (CUDA), `test_matrix_free_default.jl` | matrix-free product of the 3D velocity matrix against the assembled one; when it is the default and when the matrix is stored | 5e-16; the choice of each case |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
