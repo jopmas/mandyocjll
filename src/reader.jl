@@ -1,4 +1,5 @@
 # Reader of param.txt and interfaces.txt of Mandyoc (same keys). Only what has been ported.
+include("options.jl")
 function read_param_file(file)
     d = Dict{String, String}()
     for line in eachline(file)

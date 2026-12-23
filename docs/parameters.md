@@ -1,7 +1,8 @@
 # Input files and parameters
 
-mandyocjll reads the input files of Mandyoc. Keys of `param.txt` that it does not use are ignored; keys of features
-that change the result and have not been ported stop the run with the list of them. The C++ code stops at keys it
+mandyocjll reads the input files of Mandyoc. Keys of `param.txt` and rows of `interfaces.txt`
+that it does not know are ignored, with a warning at the start of the run (a misspelled name leaves the default value); so
+are the keys of the C++ code without effect here, which are listed unless they are off. The C++ code stops at keys it
 does not know, such as `fssa_legacy`: remove them before running the same folder with Mandyoc.
 
 ## Files

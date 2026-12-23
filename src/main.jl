@@ -102,6 +102,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
+    report_ignored_options(d, interface_keys(joinpath(dir, "interfaces.txt")), say)
     overrides = h_air === nothing ? (;) : (; air_layer_thickness = h_air)
     overrides = (; overrides..., read_mesh_nodes(d, dir)...)        # mesh_from_ascii: refined mesh
     m = ModelParameters(d; fssa_legacy = lowercase(get(d, "fssa_legacy", "false")) == "true", Px, Py, Pz, overrides...)
