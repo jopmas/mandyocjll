@@ -60,8 +60,9 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 | Threads | as many OpenMP threads per rank as the BLAS opens | one per rank when `-n` > 1 |
 | Surface | a swarm split among the ranks: steps in the initial surface, lost and duplicated points and particles not updated with more than one rank (bugs 18-21) | an array replicated on every rank: independent of the number of ranks |
 | Melt extraction | at x = 0 if no particle melted in the last update (bug 25); a tie goes to the highest rank | as the C++ code, but a tie (depths within 1 cm) goes to the smallest x: independent of the number of ranks |
+| Initial melt | the first solve of the viscosity ramp starts from zero velocity, gives `Xi = nan` and stops after 1 nonlinear iteration | one more iteration there. Each iteration melts and the melt never freezes, so the total melt is 0.1 to 0.6% larger from step 0, with or without a periodic seam (in a 30 degree segment, `Phi` differs by 4e-3, and by 7e-8 with the same iterations) |
 | Latent heat | `dS = 400` whatever `magmatism_dS` is (bug 23) | `magmatism_dS` |
-| `nondimensionalization` | equations in units of the depth, maximum viscosity, gravity, mantle density and diffusivity; the time step, `time_max` and the times of the input files mix these units with years (bug 27) | equations in SI units (same solution), outputs in SI, scales in `dimensional_convertion.txt` |
+| `nondimensionalization` | equations in units of the depth, maximum viscosity, gravity, mantle density and diffusivity; the time step, `time_max` and the times of the input files mix these units with years (bug 27, fixed in the branch `annulus`) | equations in SI units (same solution), outputs in SI, scales in `dimensional_convertion.txt` |
 | 3D | no diffusivity per layer, shear heating or basal_heat; FSSA without effect (bug 29); particle seeds per rank | as in 2D: diffusivity per layer, shear heating, basal_heat, consistent FSSA; particles independent of the number of ranks |
 | Outputs | text files per step, organized by tapIOca | zarr stores |
 

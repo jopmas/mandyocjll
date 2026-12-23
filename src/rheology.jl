@@ -170,19 +170,22 @@ function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain
         j = image(i, V, 2); q = image(i, T, 1)
         Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
         Pp = linear_interpolation(rx, rz, Pn[q, k], Pn[q+1, k], Pn[q, k+1], Pn[q+1, k+1])
-        # strain rate at the point
+        # strain rate at the point; in the annulus x is the angle (d/dx -> R_outer/r d/dx) and the polar coordinates
+        # add the curvature terms w/r (e_tt) and -u/r (shear)
         exx = ezz = g = 0.0
+        sm, ir = metric_x(m, z), inverse_radius(m, z)
         for (di, dk) in ((0, 0), (1, 0), (0, 1), (1, 1))
             sx, sz = 2di - 1, 2dk - 1
-            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx * sm; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            N = (1 + sx * (2rx - 1)) * (1 + sz * (2rz - 1)) / 4
             u, w = V[1, j+di, k+dk], V[2, j+di, k+dk]
-            exx += Nx * u; ezz += Nz * w; g += Nx * w + Nz * u
+            exx += Nx * u + N * ir * w; ezz += Nz * w; g += Nx * w + Nz * u - N * ir * u
         end
         mean = (exx + ezz) / 3
         e2 = sqrt(((exx - mean)^2 + mean^2 + (ezz - mean)^2 + g^2 / 2) / 2)
         if move
             if stages === nothing
-                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1])
+                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1]) * sm
                 w = linear_interpolation(rx, rz, V[2, j, k], V[2, j+1, k], V[2, j, k+1], V[2, j+1, k+1])
             else    # RK4 from the position at t_n; T, P and the strain rate stay there, as in Euler
                 u, w = runge_kutta_4_velocity(m, stages..., x, z, dt)
@@ -319,8 +322,16 @@ function pressure_to_nodes!(m, da_Veloc, da_Thermal, pressure, local_pressure, p
             for (ii, kk) in ((i, k), (i - 1, k), (i, k - 1), (i - 1, k - 1))
                 0 <= ii < m.Nx - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
             end
+            if m.periodic_boundary && (i == 0 || i == m.Nx - 1)
+                # nodes 0 and Nx-1 are the same point: add the element across the seam. With the period of Nx
+                # nodes of the periodic DMDA, element Nx-2 is the ghost -2 and element 0 is the ghost Nx.
+                ii = i == 0 ? -2 : m.Nx
+                for kk in (k, k - 1)
+                    0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
+                end
+            end
             N[i, k] = s / c
-            k == m.Nz - 1 && (top += N[i, k]; count += 1)
+            k == m.Nz - 1 && !(m.periodic_boundary && i == m.Nx - 1) && (top += N[i, k]; count += 1)
         end
     end
     mean = MPI.Allreduce(top, +, MPI.COMM_WORLD) / MPI.Allreduce(count, +, MPI.COMM_WORLD)
@@ -397,6 +408,9 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     end
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field!(zero_vec(dT), dT, temperature); V = fill_field!(zero_vec(dv), dv, velocity, 2); Vn = zero_vec(dv)
+    # >>> WINKLER: the base is not prescribed, and the solve adds Veloc_0 to all the nodes, free ones included
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)
+    # <<< WINKLER
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
     stokes = StokesSolver(m, dv, dT, V; mask = velocity_mask)
@@ -521,7 +535,11 @@ function time_step(s::Model)
         u = maximum(abs, @view a[1:2:end]; init = 0.0); w = maximum(abs, @view a[2:2:end]; init = 0.0)
     end
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
-    h = u >= w ? min_element_dx(s.m) : min_element_dz(s.m)       # refined mesh: the smallest element (conservative)
+    # refined mesh: the smallest element (conservative); annulus: the arc length at the inner radius
+    h = u >= w ? min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth) : min_element_dz(s.m)
+    # annulus: the smallest element, whatever the component (as the C++ code does in the annulus): with the metric
+    # R/r a particle could otherwise move more than the 2 ghost elements in one RK4 stage
+    is_annulus(s.m) && (h = min(min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth), min_element_dz(s.m)))
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 
@@ -532,6 +550,7 @@ velocity, which here means field = nothing. Then the viscosity ramp, if initial_
 """
 function replace_velocity!(s::Model, field)
     field === nothing || (s.m.dimensions == 3 ? fill_field3!(s.velocity, s.da_Veloc, field, 3) : fill_field!(s.velocity, s.da_Veloc, field, 2))
+    s.m.winkler_foundation && zero_basal_vertical_velocity!(s.m, s.da_Veloc, s.velocity)   # WINKLER
     LibPETSc.VecCopy(P, s.velocity, s.velocity_next)
     LibPETSc.VecCopy(P, s.velocity, s.stokes.velocity_bc_values)
     s.m.initial_dynamic_range && s.m.max_viscosity > s.m.min_viscosity && ramp_velocity!(s)
@@ -556,6 +575,7 @@ function step!(s::Model; substeps = 4, surface = nothing)
             melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
     end
     solve_velocity_total!(s)
+    update_winkler_displacement!(s.stokes, s.velocity_next, dt)   # WINKLER: h += w*dt
     if s.m.use_runge_kutta_4
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
             a .= 0.5 .* v1 .+ 0.5 .* v0

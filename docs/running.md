@@ -66,6 +66,8 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 - When `make` finds `nvcc` and the PETSc has CUDA, it also builds `csrc/libmandyoc_gpu.so`. Then, with
   `-dm_vec_type cuda`, the values of the element blocks of the 3D velocity matrix are made on the GPU and go to
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
+  After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
+  error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
 - The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only

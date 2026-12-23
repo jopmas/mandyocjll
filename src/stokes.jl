@@ -8,19 +8,26 @@ struct StokesElement
     VCe::Vector{Float64}     # VCe: pressure gradient
     VfMe::Matrix{Float64}    # VfMe: body force
 end
+# In the annulus the components are tangential (u) and radial (w), bilinear in (theta, r); the strain rate has the
+# curvature terms of the polar coordinates (e_tt = du/(r dtheta) + w/r, e_rr = dw/dr, 2e_rt = dw/(r dtheta) +
+# du/dr - u/r) and the divergence the term w/r. A rigid rotation (u = omega*r, w = 0) has no strain, exactly.
+# The body force (dRho) is radial, along the w of each node.
 function StokesElement(m, e::ElementMatrices)  # montaKeVeloc_general_2d, montaCeVeloc2d, montafeVeloc2d
     Ke, VCe, VfMe = zeros(8, 8), zeros(8), zeros(8, 4)
     for q in 1:9
-        SN = zeros(3, 8)
+        SN = zeros(3, 8); ir = e.inverse_radius[q]
         for n in 1:4
-            x, z = e.NT_x[n, q], e.NT_z[n, q]
-            SN[1, 2n-1] = x; SN[2, 2n] = z; SN[3, 2n-1] = z; SN[3, 2n] = x
+            x, z, N = e.NT_x[n, q], e.NT_z[n, q], e.NT[n, q]
+            SN[1, 2n-1] = x; SN[1, 2n] = N * ir
+            SN[2, 2n] = z
+            SN[3, 2n-1] = z - N * ir; SN[3, 2n] = x
         end
         for i in 1:8, j in 1:8
             Ke[i, j] += e.gauss_weight[q] * (2SN[1, i] * SN[1, j] + 2SN[2, i] * SN[2, j] + SN[3, i] * SN[3, j])
         end
         for n in 1:4
-            VCe[2n-1] -= e.gauss_weight[q] * e.NT_x[n, q]; VCe[2n] -= e.gauss_weight[q] * e.NT_z[n, q]
+            VCe[2n-1] -= e.gauss_weight[q] * e.NT_x[n, q]
+            VCe[2n] -= e.gauss_weight[q] * (e.NT_z[n, q] + e.NT[n, q] * ir)
             for j in 1:4; VfMe[2n, j] += e.gauss_weight[q] * e.NT[n, q] * e.NT[j, q]; end
         end
     end
@@ -29,7 +36,7 @@ end
 
 mutable struct StokesSolver{D, V, M, K}
     m::ModelParameters
-    element::ElementSizes{StokesElement, 2}     # matrices of each element size (thermal.jl)
+    element::ElementSizes{StokesElement, 3}     # matrices of each element shape (element_shape)
     da_Veloc::D                          # da_Veloc
     da_Thermal::D                        # da_Thermal
     velocity_stiffness_matrix::M         # VA
@@ -50,6 +57,10 @@ mutable struct StokesSolver{D, V, M, K}
     local_fssa_density_variation::V      # new: the C++ code uses dRho of the previous assembly in the FSSA
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
+    # >>> WINKLER
+    winkler_displacement::Vector{Float64}  # h of each node of the base (m, up), the same on all ranks
+    winkler_reference_pressure::Float64    # p0 = total weight / Lx (Pa); NaN until the first assembly
+    # <<< WINKLER
 end
 
 "mask = (i, k) -> (u, w) replaces the boundary conditions of the parameters."
@@ -65,6 +76,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         end
         k == 0 && (w |= m.velocity_bc_bottom_normal; u |= m.velocity_bc_bottom_tangential)
         k == m.Nz - 1 && (w |= m.velocity_bc_top_normal; u |= m.velocity_bc_top_tangential)
+        pinned_node(m, i, k) && (u = true)                         # removes the rigid rotation (remove_net_rotation!)
         (Float64(!u), Float64(!w))
     end
     velocity_bc_mask = fill_field!(gv(), da_Veloc, mask === nothing ? default : mask, 2)
@@ -76,11 +88,13 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver(m, ElementSizes{StokesElement, 2}((dx, dz) -> StokesElement(m, ElementMatrices(m, dx, dz))), da_Veloc, da_Thermal,
+    s = StokesSolver(m, ElementSizes{StokesElement, 3}((dx, dz, zb) -> StokesElement(m, ElementMatrices(m, dx, dz, zb))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0,
+        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
+    m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     assemble_gradient!(s)
     return s
 end
@@ -99,7 +113,7 @@ function assemble_gradient!(s)
     for ek in zs, ei in xs
         for (n, (i, k)) in enumerate(element_nodes(s.m, ei, ek)); rows[2n-1] = row(i, k, 0); rows[2n] = row(i, k, 1); end
         col[1] = row(ei, ek, 0)
-        el = element_at(s.element, element_dx(s.m, ei), element_dz(s.m, ek))
+        el = element_at(s.element, element_shape(s.m, ei, ek)...)
         LibPETSc.MatSetValuesLocal(P, G, PInt(8), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
     finish_matrix(G)
@@ -115,6 +129,92 @@ function fssa_term(m, d, dt, dx)
     g = m.gravity_acceleration * m.fssa_legacy_gravity_unit
     return m.fssa_legacy ? m.fssa_theta * dt * jump * g * dx / 2 / 4 : consistent
 end
+
+# >>> WINKLER
+# Winkler foundation (Gerya 2019, sec. 7.9; Popov & Sobolev 2008, eq. 22 and C.23; Williams & Richardson 1991): the
+# base is open in the normal direction and feels the pressure of an inviscid fluid below it,
+#     t_z = p0 - drho*g*(h^n + theta*dt*w),    h^(n+1) = h^n + w*dt,
+# with h the vertical displacement accumulated at each basal node (up), p0 the total weight divided by the area of
+# the base (Lx in 2D, Lx*Ly in 3D) and drho = rho_external - rho_base. The mesh is Eulerian, so the material that
+# crosses the base already carries its weight inside the box: the spring uses the contrast drho, not the full density
+# of the Lagrangian formulation (that would count the weight twice and give half of the Airy compensation).
+# drho = 0: open base at pressure p0. The integral on the base is lumped on the basal nodes of each element: dx/2
+# each in 2D, dx*dy/4 each in 3D. The matrices here have the Jacobian, so there is no factor 4 (8 in 3D) as in the
+# C++ code, whose element matrices are that much larger.
+# h has one value per basal node, index i + j*Nx (+1), the same on all ranks. With periodic_boundary the node Nx of
+# the equations is the node 0 and the node Nx-1 is a copy of it, so h of the node Nx-1 follows h of the node 0.
+
+"Number of basal nodes (size of h)."
+winkler_basal_nodes(m) = m.dimensions == 3 ? m.Nx * m.Ny : m.Nx
+"Index (1-based) in h of the basal node (i, j) of the equations (i = Nx is the node 0 with periodic_boundary)."
+winkler_index(m, i, j = 0) = mod(i, m.Nx) + j * m.Nx + 1
+
+"Stops if the Winkler foundation cannot be used with these parameters."
+function check_winkler(m, da_Veloc, velocity_bc_mask)
+    is_annulus(m) && error("winkler_foundation = True is not available with geometry = annulus")   # p0 and the spring use the box
+    m.velocity_bc_bottom_normal && error("winkler_foundation = True needs bot_normal_velocity = free")
+    m.winkler_delta_rho >= 0 || error("winkler_delta_rho must be >= 0 (kg/m3)")
+    0 <= m.winkler_theta <= 1 || error("winkler_theta must be between 0 and 1")
+    # a mask of bcv_0.txt may fix the vertical velocity of a basal node, where the traction would be lost
+    fixed = Ref(0)
+    for_basal_nodes(m, da_Veloc, velocity_bc_mask; write = false) do a, n, q
+        a[n] == 0 && (fixed[] += 1)
+    end
+    MPI.Allreduce(fixed[], +, MPI.COMM_WORLD) == 0 ||
+        error("winkler_foundation = True: the vertical velocity of the base must be free (bcv_0.txt fixes it at some nodes)")
+end
+
+"Calls f(array, position of w, index in h) for the owned basal nodes of a global vector of da_Veloc."
+function for_basal_nodes(f, m, da_Veloc, vec; write = true)
+    three = m.dimensions == 3; dof = three ? 3 : 2
+    c = Int.(LibPETSc.DMDAGetCorners(P, da_Veloc))
+    si, sj, sk, mi, mj, mk = three ? c : (c[1], 0, c[2], c[4], 1, c[5])
+    sk == 0 || return
+    PETSc.with_local_array!(vec; write) do a
+        for j in sj:sj+mj-1, i in si:si+mi-1
+            f(a, dof * ((i - si) + (j - sj) * mi) + dof, winkler_index(m, i, j))    # k = 0 is the first layer
+        end
+    end
+end
+
+"Vertical velocity of the basal nodes, the same on all ranks."
+function basal_vertical_velocity(m, da_Veloc, velocity)
+    w = zeros(winkler_basal_nodes(m))
+    for_basal_nodes((a, n, q) -> (w[q] = a[n]), m, da_Veloc, velocity; write = false)
+    return MPI.Allreduce(w, +, MPI.COMM_WORLD)
+end
+
+"Sets to zero the vertical velocity of the basal nodes of `velocity` (the base is not prescribed any more)."
+zero_basal_vertical_velocity!(m, da_Veloc, velocity) = (for_basal_nodes((a, n, q) -> (a[n] = 0.0), m, da_Veloc, velocity); velocity)
+
+"After the solve of a step: h += w*dt at the basal nodes."
+function update_winkler_displacement!(s, velocity_next, dt)
+    s.m.winkler_foundation || return
+    h = s.winkler_displacement
+    h .+= basal_vertical_velocity(s.m, s.da_Veloc, velocity_next) .* dt
+    MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("Winkler foundation: basal displacement h min/mean/max = ",
+        minimum(h), " / ", sum(h) / length(h), " / ", maximum(h), " m")              # as in the C++ code
+end
+
+"p0 = integral of -dRho over the domain / Lx (the total weight per unit length), trapezoidal rule on the nodes."
+function winkler_reference_pressure(m, D, xs, zs)
+    weight = 0.0
+    for ek in zs, ei in xs
+        weight -= (D[ei, ek] + D[ei+1, ek] + D[ei, ek+1] + D[ei+1, ek+1]) / 4 * element_dx(m, ei) * element_dz(m, ek)
+    end
+    return MPI.Allreduce(weight, +, MPI.COMM_WORLD) / m.Lx
+end
+"The same in 3D: integral of -dRho / (Lx*Ly)."
+function winkler_reference_pressure3(m, D, xs, ys, zs)
+    weight = 0.0
+    for ek in zs, ej in ys, ei in xs
+        weight -= sum(D[n...] for n in element_nodes3(ei, ej, ek)) / 8 * element_dx(m, ei) * element_dy(m, ej) * element_dz(m, ek)
+    end
+    return MPI.Allreduce(weight, +, MPI.COMM_WORLD) / (m.Lx * m.Ly)
+end
+"Prints p0 once."
+report_winkler_p0(p0, area) = MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("Winkler foundation: p0 = ", p0, " Pa (total weight / ", area, ")")
+# <<< WINKLER
 
 function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)  # build_veloc
     m, A = s.m, s.velocity_stiffness_matrix
@@ -144,14 +244,27 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
         end
         Ke, values, rows, free, fe, de = zeros(8, 8), zeros(64), zeros(PInt, 8), zeros(Bool, 8), zeros(8), zeros(4)
         xs, zs = element_ranges(m, s.da_Veloc)
+        # >>> WINKLER: p0 once, from the dRho of the first assembly (it includes the thermal expansion)
+        if m.winkler_foundation && isnan(s.winkler_reference_pressure)
+            s.winkler_reference_pressure = winkler_reference_pressure(m, D, xs, zs)
+            report_winkler_p0(s.winkler_reference_pressure, "Lx")
+        end
+        h, p0, rho_g = s.winkler_displacement, s.winkler_reference_pressure, m.winkler_delta_rho * m.gravity_acceleration
+        # <<< WINKLER
         for ek in zs, ei in xs
-            dx = element_dx(m, ei); el = element_at(s.element, dx, element_dz(m, ek))
+            dx = element_arc_dx(m, ei, ek); el = element_at(s.element, element_shape(m, ei, ek)...)
             Ke .= visc[ei, ek] .* el.Ke_veloc
             de[1] = D[ei, ek]; de[2] = D[ei+1, ek]; de[3] = D[ei, ek+1]; de[4] = D[ei+1, ek+1]
             if m.free_surface_stabilization
                 x = fssa_term(m, (D0[ei, ek], D0[ei+1, ek], D0[ei, ek+1], D0[ei+1, ek+1]), dt, dx)
                 for n in (2, 4, 6, 8); Ke[n, n] += x; end
             end
+            # >>> WINKLER: implicit part of the spring on the w of the two basal nodes (1 and 2 of the element)
+            if m.winkler_foundation && ek == 0
+                k_spring = m.winkler_theta * rho_g * dt * element_dx(m, ei) / 2
+                Ke[2, 2] += k_spring; Ke[4, 4] += k_spring
+            end
+            # <<< WINKLER
             nodes = element_nodes(m, ei, ek)
             for n in 1:4
                 i, k = nodes[n]
@@ -165,6 +278,13 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
                 fe[a] = -el.VCe[a] * Pr[1, ei, ek]
                 for j in 1:4; fe[a] += el.VfMe[a, j] * de[j]; end
             end
+            # >>> WINKLER: p0 minus the spring force of the displacement already accumulated
+            if m.winkler_foundation && ek == 0
+                half = element_dx(m, ei) / 2
+                fe[2] += half * (p0 - rho_g * h[winkler_index(m, nodes[1][1])])
+                fe[4] += half * (p0 - rho_g * h[winkler_index(m, nodes[2][1])])      # node 0 with periodic_boundary
+            end
+            # <<< WINKLER
             for n in 1:4, c in 1:2
                 free[2n-2+c] && (F[c, nodes[n]...] += fe[2n-2+c])
             end
@@ -173,7 +293,9 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
             if m.periodic_boundary && i == m.Nx - 1
                 F[n, i, k] = 0.0
             elseif C[n, i, k] == 0
-                F[n, i, k] = V[n, i, k]
+                # the pinned node keeps its boundary value, 0, as after the solve (velocity_bc_values): V there is
+                # -omega*r after remove_net_rotation!, and with it the solution had a kink at the node
+                F[n, i, k] = n == 1 && pinned_node(m, i, k) ? 0.0 : V[n, i, k]
             end
         end
     end
@@ -196,13 +318,50 @@ function stokes_solve!(s::StokesSolver, velocity_next, pressure, velocity, visco
     assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
     # 16 = 4^2: G is 4 times larger in Mandyoc, so the tolerance has the same meaning
     uzawa!(s, velocity_next, pressure, 16.0, max_iterations)
+    rotation_pinned(s.m) && s.m.remove_net_rotation && remove_net_rotation!(s.m, s.da_Veloc, velocity_next)
+    return velocity_next
+end
+
+"""
+Full annulus with free slip at the top and at the bottom: a rigid rotation (u = omega*r, w = 0) does not change the
+equations. The tangential velocity of one node (i = 1, k = 0; as in the C++ code, where the column i = 0 receives
+the forces of its periodic copy) is fixed to remove it from the system, and after the
+solve the net rotation of the whole ring (angular momentum / moment of inertia, uniform density) is subtracted, as
+StagYY does at each time step (Tackley, 2008).
+"""
+rotation_pinned(m::ModelParameters) = full_annulus(m) && !m.velocity_bc_top_tangential && !m.velocity_bc_bottom_tangential
+pinned_node(m::ModelParameters, i, k) = rotation_pinned(m) && i == 1 && k == 0   # its tangential velocity is 0
+function net_rotation(m::ModelParameters, da, velocity)
+    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da))
+    a = [0.0, 0.0]                                                  # integral of r*u dA and of r^2 dA
+    PETSc.with_local_array!(velocity; write = false) do v
+        V = reshape(v, 2, mi, mk)
+        for k in sk:sk+mk-1, i in si:si+mi-1
+            i == m.Nx - 1 && continue                               # the same nodes as i = 0
+            z = node_z(m, k); r = node_radius(m, z)
+            dz = (element_dz(m, max(k - 1, 0)) * (k > 0) + element_dz(m, min(k, m.Nz - 2)) * (k < m.Nz - 1)) / 2
+            dx = (element_dx(m, max(i - 1, 0)) + element_dx(m, min(i, m.Nx - 2))) / 2
+            dA = r * dz * dx / m.outer_radius                       # r dr dtheta
+            a[1] += r * V[1, i-si+1, k-sk+1] * dA; a[2] += r^2 * dA
+        end
+    end
+    a = MPI.Allreduce(a, +, MPI.COMM_WORLD)
+    return a[1] / a[2]                                              # omega (rad/s)
+end
+function remove_net_rotation!(m::ModelParameters, da, velocity)
+    omega = net_rotation(m, da, velocity)
+    si, sk, _, mi, mk, _ = Int.(LibPETSc.DMDAGetCorners(P, da))
+    PETSc.with_local_array!(velocity) do v
+        V = reshape(v, 2, mi, mk)
+        for k in sk:sk+mk-1, i in si:si+mi-1
+            V[1, i-si+1, k-sk+1] -= omega * node_radius(m, node_z(m, k))
+        end
+    end
+    return omega
 end
 
 # -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
 const UZAWA_MONITOR = Ref(false)
-
-# -dm_vec_type (set in run_scenario): vector type of da_Veloc and da_Thermal in 3D, e.g. cuda or kokkos (GPU)
-const DM_VEC_TYPE = Ref("standard")
 
 """
 With vectors on the GPU, PETSc.jl gives the device memory to `with_local_array!` and needs CUDA.jl. The assembly

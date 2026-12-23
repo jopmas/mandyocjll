@@ -1,0 +1,26 @@
+{
+ "cpp": {
+  "seconds": 8376.6,
+  "steps": 2002,
+  "solves": 3325,
+  "max_solves": 8,
+  "steps_700": 0,
+  "memory_GB": {
+   "rss_sum": 27.595703125,
+   "pss_sum": 18.8505859375,
+   "anon_sum": 18.6181640625
+  }
+ },
+ "jll": {
+  "seconds": 8598.2,
+  "steps": 2002,
+  "solves": 3333,
+  "max_solves": 9,
+  "steps_700": 0,
+  "memory_GB": {
+   "rss_sum": 40.029296875,
+   "pss_sum": 23.8837890625,
+   "anon_sum": 23.5048828125
+  }
+ }
+}

@@ -340,8 +340,14 @@ function pressure_to_nodes3!(m, da_Veloc, da_Thermal, pressure, local_pressure, 
             for kk in (k, k - 1), jj in (j, j - 1), ii in (i, i - 1)
                 0 <= ii < m.Nx - 1 && 0 <= jj < m.Ny - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, jj, kk]; c += 1)
             end
+            if m.periodic_boundary && (i == 0 || i == m.Nx - 1)   # the element across the seam, as in 2D
+                ii = i == 0 ? -2 : m.Nx
+                for kk in (k, k - 1), jj in (j, j - 1)
+                    0 <= jj < m.Ny - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, jj, kk]; c += 1)
+                end
+            end
             N[i, j, k] = s / c
-            k == m.Nz - 1 && (top += N[i, j, k]; count += 1)
+            k == m.Nz - 1 && !(m.periodic_boundary && i == m.Nx - 1) && (top += N[i, j, k]; count += 1)
         end
     end
     mean = MPI.Allreduce(top, +, MPI.COMM_WORLD) / MPI.Allreduce(count, +, MPI.COMM_WORLD)
@@ -470,6 +476,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     end
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field3!(zero_vec(dT), dT, temperature); V = fill_field3!(zero_vec(dv), dv, velocity, 3); Vn = zero_vec(dv)
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)  # WINKLER: the base is not prescribed
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
     stokes = StokesSolver3D(m, dv, dT, V; mask = velocity_mask)

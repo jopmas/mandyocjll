@@ -1,0 +1,29 @@
+# Branches
+
+`main` has all the features together and is the branch to run. Each feature also keeps its own branch, which is not
+deleted after the merge. A branch holds the code as it was when the feature was finished, so it also has everything
+that `main` had before that commit, and not what came later.
+
+| Branch | Feature | Last commit |
+|---|---|---|
+| `feat/surface-processes` | surface tracking and surface processes in 2D (`sp_mode`) | 31a1588 |
+| `feat/magmatism` | melting, extraction and extrusion in 2D and 3D | 6babebe |
+| `feat/basal-heat-multi-velocity` | `basal_heat`, `multi_velocity` and the first `nondimensionalization` | 9277328 |
+| `feat/nondimensionalization` | the same with `denok` converted in 3D | 495e168 |
+| `feat/model-3d` | 3D model | 301ea00 |
+| `feat/rk4` | RK4 with velocity varying in time, 2D and 3D | b629724 |
+| `feat/fastscape` | FastScape (`sp_mode = fastscape`) and the surface in 3D | 6f4df9b |
+| `feat/restart` | checkpoints and restart; the restart with another number of ranks came later (85c8817) | 6c2ba93 |
+| `feat/refined-mesh` | refined meshes (`mesh_from_ascii`) | a1550fd |
+| `gpu-solver-options`, `gpu/fora-do-solver`, `gpu/montagem-gpu` | 3D on a GPU: velocity solver; COO assembly and threaded particles; assembly in CUDA | 64bbe09, 4509493, fd53d44 |
+| `spherical_shell` | annulus (`geometry = annulus`) | c3183f9 |
+| `winkler` | Winkler foundation, without the GPU code | 966a332 |
+| `netcdf_output` | NetCDF-4 outputs, on top of the annulus | a07d3fc |
+| `feat/anel-winkler-netcdf-gpu` | the three above together with the GPU code | merged in `main` by the pull request 4 |
+
+- The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
+  the 3D magmatism.
+- `netcdf_output` alone crashes in MUMPS with more than one rank on Linux when HDF5_jll is used. `main` has the fix
+  (4704494).
+- A new feature starts from `main` in its own branch and goes back with `git merge --no-ff`, and the branch stays. To
+  change a feature that is already in `main`, bring its branch up to date with `main` first, work there and merge again.
