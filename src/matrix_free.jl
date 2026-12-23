@@ -1,6 +1,6 @@
 # Matrix-free product of the velocity matrix on the GPU (csrc/matrix_free.cu), in 2D and 3D, closed or
-# periodic, box or annulus, with any number of ranks. Included by stokes.jl. It is the default in 3D on
-# the GPU (choose_matrix_free!): -no_matrix_free stores K, and -matrix_free asks for it also in 2D.
+# periodic, box or annulus, with any number of ranks. Included by stokes.jl. It is the default on
+# the GPU (choose_matrix_free!): -no_matrix_free stores K.
 #
 # K stays in the memory of the host, for the setup of the GAMG, and MatMult(K, x, y) runs on the GPU with the element
 # matrices: the same operator, without its 18 (2D) or 81 (3D) entries per row on the GPU. The matrix products of the GAMG
@@ -54,7 +54,7 @@ end
 
 """
 Sets MATRIX_FREE and the PETSc options it needs, before the matrices are created. request: true (-matrix_free), false
-(-no_matrix_free) or nothing (on the GPU, matrix-free in 3D if nothing prevents it, and stored in 2D).
+(-no_matrix_free) or nothing (on the GPU, matrix-free if nothing prevents it).
 """
 function choose_matrix_free!(m, ranks, request, say)
     MATRIX_FREE[] = false
@@ -62,7 +62,6 @@ function choose_matrix_free!(m, ranks, request, say)
         request === true && error("-matrix_free needs -dm_vec_type cuda")
         return
     end
-    request === nothing && m.dimensions != 3 && return
     reason = request === false ? "-no_matrix_free" : matrix_free_obstacle(m, ranks)
     if reason !== nothing
         request === true && error("-matrix_free can not be used: $reason")

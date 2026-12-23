@@ -36,7 +36,7 @@ code where it has no effect, is ignored. A layer with `weakening_seed` in `inter
 `-strain_seed`. A layer of `-seed` that does not exist stops the run (the C++ code writes out of the array, see the
 bugs document).
 
-## On a GPU (3D)
+## On a GPU
 
 With a PETSc built with CUDA, the 3D velocity solve runs on one GPU through PETSc options; the assembly, the
 particles and the temperature stay on the CPU, with Julia threads:
@@ -68,23 +68,32 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
   After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
   error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
-- By default the GPU does not store the 3D velocity matrix: it stays in the host memory, only for the GAMG setup, and the
+- By default the GPU does not store the velocity matrix (2D or 3D): it stays in the host memory, only for the GAMG setup, and the
   GPU applies it from the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`).
   mandyocjll then also sets the options that keep the matrix products of the GAMG on the CPU, or PETSc would copy the
   matrix to the GPU: `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu
-  -mat_product_algorithm_backend_cpu -veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu`. On a 6 GB RTX 4050, model2
-  with 201 x 21 x 41 nodes and 20 steps took 1215 s and 1.0 GB, against 1730 s and 5.8 GB with the matrix on the GPU, and
-  a synthetic Stokes solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
-- This works with several ranks, `periodic_boundary` and refined meshes, and in 2D (box or annulus) with `-matrix_free`:
-  in 2D the matrix is stored by default. It is also stored with `-veloc_pc_type` other than `gamg` (as the direct solver), `-mat_type` other than `aijcusparse`, `-assembly_cpu`, `-assembly_setvalues` or a
-  `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores
+  -mat_product_algorithm_backend_cpu -veloc_pc_gamg_square_N_mat_product_algorithm_backend_cpu` (N from 0 to
+  3). With `-log_view`, PETSc may list some of them as options "that were not used": it is harmless. On a 6 GB RTX 4050,
+  model2 with 201 x 21 x 41 nodes and 20 steps took 1040 s and 1.0 GB, against 1730 s and 5.8 GB with the matrix on the
+  GPU and about 5400 s with 10 CPU ranks (i5-13450HX), and a synthetic Stokes solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
+- This works in a box or in the annulus, with several ranks, `periodic_boundary` and refined meshes. The matrix is still
+  stored on the GPU with `-veloc_pc_type` other than `gamg` (as the direct solver), `-mat_type` other than `aijcusparse`,
+  `-assembly_cpu`, `-assembly_setvalues` or a `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores
   the matrix, for comparisons or to use `-mat_cusparse_spgemm_lowmem`; `-matrix_free` stops the run where the matrix-free
   product can not be used, instead of storing the matrix.
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
 - The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only
-  about 2.3 times faster than 20 CPU ranks in model2 (the GAMG setup is then a third of the time). In 2D, `-dm_vec_type cuda` works too, but a 1601 x 301 mesh
-  is too small for the GPU: about 1.25 times faster per nonlinear iteration in the continental rift.
+  about 2.3 times faster than 20 CPU ranks in model2 (the GAMG setup is then a third of the time).
+- In 2D the GPU pays off in large meshes. Add `-thermal_pc_type jacobi`: the default preconditioner of the temperature is
+  slow on the GPU. `annulus_mantle_convection` on a 6 GB RTX 4050, against 10 CPU ranks (i5-13450HX, GAMG), without the
+  start of the program:
+
+  | Mesh, steps | Matrix not stored | Matrix on the GPU | 10 CPU ranks |
+  |---|---|---|---|
+  | 385 x 65, 20 | 7.0 s, 0.15 GB | 9.0 s, 0.2 GB | 8.5 s |
+  | 1537 x 257, 10 | 38 s, 1.2 GB | 58 s, 2.1 GB | 47 s |
+  | 3073 x 513, 5 | 86 s, 4.1 GB | 182 s, 5.9 GB | 290 s |
 
 Times and checks for the model2 rift: `docs/desempenho/gpu_model2.md`.
 
