@@ -425,10 +425,50 @@ function log_stage(f, name)
     end
 end
 
-"Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc."
+const VOLUME_IMBALANCE_TOLERANCE = 1e-6          # net flux / inflow
+const REPORTED_IMBALANCE = Ref(0.0)              # of the last warning: it is printed again only if the value changes
+
+"""
+Net volume flux of the prescribed velocity out of the boundary, divided by the inflow, and the smallest Uzawa residual that
+it allows; (0, 0) if the box is open. With the normal velocity fixed on the whole boundary, G*1 is zero at the free nodes,
+so no Uzawa iteration changes the sum of G^T*V, which is the net flux: the residual can not go below scale*flux^2/elements.
+"""
+function volume_imbalance(s, scale)
+    L, flux, free = LibPETSc, s.gs_vec, s.zk_vec                           # work vectors, overwritten later in uzawa!
+    L.VecSet(P, s.sk_vec, 1.0)
+    L.MatMult(P, s.pressure_gradient_matrix, s.sk_vec, flux)
+    L.VecPointwiseMult(P, free, flux, s.velocity_bc_mask)
+    L.VecNorm(P, free, L.NORM_INFINITY) > 1e-8 * L.VecNorm(P, flux, L.NORM_INFINITY) && return 0.0, 0.0
+    L.VecPointwiseMult(P, flux, flux, s.velocity_bc_values)
+    net, total = L.VecSum(P, flux), L.VecNorm(P, flux, L.NORM_1)          # total = inflow + outflow
+    total == 0 && return 0.0, 0.0
+    elements = (s.m.Nx - 1) * (s.m.Nz - 1) * (s.m.dimensions == 3 ? s.m.Ny - 1 : 1)
+    return -2net / total, scale * net^2 / elements
+end
+"Warns if the prescribed velocity does not conserve volume in a closed box; returns the smallest residual that it allows."
+function check_volume_balance(s, scale)
+    imbalance, floor_residual = volume_imbalance(s, scale)
+    abs(imbalance) > VOLUME_IMBALANCE_TOLERANCE || return floor_residual
+    isapprox(imbalance, REPORTED_IMBALANCE[]; rtol = 1e-3) && return floor_residual
+    REPORTED_IMBALANCE[] = imbalance
+    MPI.Comm_rank(MPI.COMM_WORLD) == 0 || return floor_residual
+    reached = floor_residual < s.m.uzawa_residual_tolerance
+    @warn "the boundary velocity does not conserve volume in a closed box: " * (reached ? "denok can still be reached" :
+        "the Uzawa iterations can not reach denok; correct the boundary velocity") net_flux_over_inflow = imbalance smallest_residual =
+        floor_residual denok = s.m.uzawa_residual_tolerance
+    return floor_residual
+end
+
+const UZAWA_DIVERGENCE = 1e6                     # stops when the residual is this many times its minimum
+
+"""
+Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc. If the
+residual grows without bound, it stops and returns the velocity and the pressure of the smallest residual.
+"""
 function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L, K, G = LibPETSc, s.velocity_stiffness_matrix, s.pressure_gradient_matrix
     M, mask = s.uzawa_preconditioner, s.velocity_bc_mask
+    floor_residual = check_volume_balance(s, scale)
     L.KSPSetOperators(P, s.velocity_ksp, K, K)
     L.KSPSetFromOptions(P, s.velocity_ksp)
     L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, L.PETSC_TRUE)
@@ -444,8 +484,11 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     monitor = UZAWA_MONITOR[] && MPI.Comm_rank(MPI.COMM_WORLD) == 0
     start = MPI.Wtime()
     monitor && println("  uzawa 0: residual ", s.uzawa_residual, " (tolerance ", s.m.uzawa_residual_tolerance, ")")
+    best, best_velocity, best_pressure = s.uzawa_residual, L.VecDuplicate(P, velocity_next), L.VecDuplicate(P, pressure)
+    keep_best() = (L.VecCopy(P, velocity_next, best_velocity); L.VecCopy(P, pressure, best_pressure))
+    keep_best()
     for k in 1:max_iterations-1
-        s.uzawa_residual > s.m.uzawa_residual_tolerance || break
+        s.uzawa_residual > max(s.m.uzawa_residual_tolerance, 2floor_residual) || break    # what is left can not be reduced
         if k == 1
             L.VecCopy(P, s.zk_vec2, s.sk_vec)
         else
@@ -466,7 +509,14 @@ function uzawa!(s, velocity_next, pressure, scale, max_iterations)
         L.VecAYPX(P, s.rk_vec2, -alpha, s.rk_vec)
         s.uzawa_iterations = k; s.uzawa_residual = residual()
         monitor && println("  uzawa ", k, ": residual ", s.uzawa_residual)
+        s.uzawa_residual < best && (best = s.uzawa_residual; keep_best())
+        s.uzawa_residual > UZAWA_DIVERGENCE * best && break
     end
+    if s.uzawa_residual > UZAWA_DIVERGENCE * best || isnan(s.uzawa_residual)
+        L.VecCopy(P, best_velocity, velocity_next); L.VecCopy(P, best_pressure, pressure)
+        s.uzawa_residual = best
+    end
+    L.VecDestroy(P, best_velocity); L.VecDestroy(P, best_pressure)
     monitor && (println("  uzawa: ", s.uzawa_iterations, " iterations, ", round(MPI.Wtime() - start; digits = 1), " s"); flush(stdout))
     s.uzawa_residual > s.m.uzawa_residual_tolerance && MPI.Comm_rank(MPI.COMM_WORLD) == 0 &&
         @warn "Uzawa stopped before reaching the tolerance" s.uzawa_residual
