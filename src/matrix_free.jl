@@ -134,11 +134,11 @@ end
 const NO_NEIGHBOUR = typemin(Int16)
 
 """
-Velocity matrix K with exactly the entries of the elements (DMCreateMatrix with the stencil of width 2 of the periodic
-mesh would store 2.8 or 4.6 times more, all zero) and the operator that fills it and applies it on the GPU.
+Velocity matrix K with exactly the entries of the elements: DMCreateMatrix with the stencil of width 2 of the periodic mesh
+would store 2.8 or 4.6 times more, all zero, which cost memory and make the aggregates of the GAMG worse. Also returns
+where the entries of each node are, for the MatrixFreeOperator. It is used with and without a GPU.
 """
-function matrix_free_matrix(m, da)
-    DM_VEC_TYPE[] == "cuda" && isfile(GPU_LIBRARY) || error("-matrix_free needs -dm_vec_type cuda and the CUDA kernels (csrc/build.jl)")
+function element_entries_matrix(m, da)
     q = MatrixFreeGrid(m, da); D = Int(q.D)
     LibPETSc.DMSetMatrixPreallocateSkip(P, da, LibPETSc.PETSC_TRUE)
     K = LibPETSc.DMCreateMatrix(P, da)
@@ -189,9 +189,16 @@ function matrix_free_matrix(m, da)
     for f in (:MatSeqAIJSetPreallocationCSR, :MatMPIAIJSetPreallocationCSR)   # PETSc ignores the one of the other type
         petsc_check(ccall(dlsym_petsc(f), Cint, (Ptr{Cvoid}, Ptr{PInt}, Ptr{PInt}, Ptr{Float64}), K.ptr, ia, ja, C_NULL))
     end
-    nel = prod(Int.(q.ne))
-    return K, MatrixFreeOperator(q, start_a, width_a, start_b, width_b, position, Float64[], Cint[], zeros(nel), zeros(nel), zeros(nel),
-        zeros(Cint, nodes), ntuple(_ -> C_NULL, 6))
+    return K, (; grid = q, start_a, width_a, start_b, width_b, position)
+end
+
+"K, and the operator that fills it and applies it on the GPU."
+function matrix_free_matrix(m, da)
+    DM_VEC_TYPE[] == "cuda" && isfile(GPU_LIBRARY) || error("-matrix_free needs -dm_vec_type cuda and the CUDA kernels (csrc/build.jl)")
+    K, entries = element_entries_matrix(m, da)
+    nel = prod(Int.(entries.grid.ne))
+    return K, MatrixFreeOperator(entries..., Float64[], Cint[], zeros(nel), zeros(nel), zeros(nel),
+        zeros(Cint, length(entries.start_a)), ntuple(_ -> C_NULL, 6))
 end
 petsc_check(e) = e == 0 || error("PETSc error $e in the matrix-free operator")
 
