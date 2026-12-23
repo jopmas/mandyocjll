@@ -72,7 +72,7 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   GPU applies it from the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`).
   mandyocjll then also sets the options that keep the matrix products of the GAMG on the CPU, or PETSc would copy the
   matrix to the GPU: `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu
-  -mat_product_algorithm_backend_cpu -veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu`. On a 6 GB RTX 4050, model2
+  -mat_product_algorithm_backend_cpu -veloc_pc_gamg_square_N_mat_product_algorithm_backend_cpu` (N from 0 to 3). On a 6 GB RTX 4050, model2
   with 201 x 21 x 41 nodes and 20 steps took 1215 s and 1.0 GB, against 1730 s and 5.8 GB with the matrix on the GPU, and
   a synthetic Stokes solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
 - This works with several ranks, `periodic_boundary` and refined meshes, and in 2D (box or annulus) with `-matrix_free`:
