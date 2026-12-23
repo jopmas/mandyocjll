@@ -1,4 +1,4 @@
-// Matrix-free product of the velocity matrix K (-matrix_free, src/matrix_free.jl): K stays on the CPU, for the setup of
+// Matrix-free product of the velocity matrix K (src/matrix_free.jl): K stays on the CPU, for the setup of
 // the GAMG, and MatMult(K, x, y) runs here with the element matrices, so the GPU does not hold the entries of K. 2D (D = 2,
 // 8 x 8 element matrices) and 3D (D = 3, 24 x 24), closed or periodic in x, with any number of ranks.
 // Same operator as the assembled matrix: y = sum_e (visc[e] Ke[shape[e]] + FSSA and Winkler spring on the vertical diagonal) x
@@ -105,7 +105,7 @@ static PetscErrorCode mf_mult(Mat A, Vec x, Vec y)
 }
 
 // Gives the data (device pointers that belong to Julia) and the product to K. Call it after every assembly of K.
-extern "C" PetscErrorCode mandyoc_matrix_free_set(Mat A, DM dm, const Grid *grid, const double *ke, const int *shape,
+extern "C" PetscErrorCode mandyoc_matrix_free_operator(Mat A, DM dm, const Grid *grid, const double *ke, const int *shape,
     const int *free, const double *visc, const double *fssa, const double *spring)
 {
     PetscContainer container;

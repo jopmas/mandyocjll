@@ -1,9 +1,10 @@
-# Matrix-free product of the velocity matrix on the GPU (-matrix_free, csrc/matrix_free.cu), in 2D and 3D, closed or
-# periodic, box or annulus, with any number of ranks. Included by stokes.jl.
+# Matrix-free product of the velocity matrix on the GPU (csrc/matrix_free.cu), in 2D and 3D, closed or
+# periodic, box or annulus, with any number of ranks. Included by stokes.jl. It is the default in 3D on
+# the GPU (choose_matrix_free!): -no_matrix_free stores K, and -matrix_free asks for it also in 2D.
 #
 # K stays in the memory of the host, for the setup of the GAMG, and MatMult(K, x, y) runs on the GPU with the element
 # matrices: the same operator, without its 18 (2D) or 81 (3D) entries per row on the GPU. The matrix products of the GAMG
-# must run on the CPU (-matptap_backend_cpu etc., docs/running.md), or PETSc copies K to the GPU.
+# must run on the CPU (MATRIX_FREE_OPTIONS), or PETSc copies K to the GPU.
 #
 # Each node gathers its (up to 4 or 8) elements, on the GPU and in the values of K, so there are no write conflicts.
 # The elements are those that touch an owned node: also elements of the neighbour ranks, whose fields are in the ghosts.
@@ -27,7 +28,53 @@ gpu_to_device!(d::Ptr{T}, h::Vector{T}) where {T} =
 gpu_device(v::Vector{T}) where {T} = (d = gpu_alloc(T, length(v)); gpu_to_device!(d, v); d)
 
 # ---- mesh of the operator ---------------------------------------------------------------------------------------------
-const MATRIX_FREE = Ref(false)           # set in run_scenario
+const MATRIX_FREE = Ref(false)
+# The matrix products of the GAMG must run on the CPU, or PETSc copies K to the GPU.
+const MATRIX_FREE_OPTIONS = ("-matptap_backend_cpu", "-matmatmult_backend_cpu", "-mattransposematmult_backend_cpu",
+    "-mat_product_algorithm_backend_cpu", ("-veloc_pc_gamg_square_$(i)_mat_product_algorithm_backend_cpu" for i in 0:3)...)
+
+"Value of an option in the PETSc database (command line, PETSC_OPTIONS or .petscrc), or nothing."
+function petsc_option(name)
+    text, set = zeros(UInt8, 256), Ref(Cint(0))                      # PetscBool: 1 or 4 bytes, depending on PETSc
+    e = ccall(dlsym_petsc(:PetscOptionsGetString), Cint, (Ptr{Cvoid}, Cstring, Cstring, Ptr{UInt8}, Csize_t, Ptr{Cint}),
+        C_NULL, C_NULL, name, text, length(text), set)
+    e == 0 || error("PetscOptionsGetString: PETSc error $e")
+    return set[] == 0 ? nothing : GC.@preserve text unsafe_string(pointer(text))
+end
+
+"Why the velocity matrix has to be stored on the GPU, or nothing if its product can be matrix-free."
+function matrix_free_obstacle(m, ranks; mat_type = petsc_option("-mat_type"), pc_type = petsc_option("-veloc_pc_type"))
+    pc_type == "gamg" || return "-veloc_pc_type is not gamg"
+    mat_type in ("aijcusparse", ranks == 1 ? "seqaijcusparse" : "mpiaijcusparse") || return "-mat_type is not aijcusparse"
+    ASSEMBLY_SETVALUES[] && return "-assembly_setvalues"
+    ASSEMBLY_CPU[] && return "-assembly_cpu"
+    has_kernel = isfile(GPU_LIBRARY) && Libdl.dlsym(Libdl.dlopen(GPU_LIBRARY), :mandyoc_matrix_free_operator; throw_error = false) !== nothing
+    return has_kernel ? nothing : "csrc/libmandyoc_gpu.so has no matrix-free kernel (run make)"
+end
+
+"""
+Sets MATRIX_FREE and the PETSc options it needs, before the matrices are created. request: true (-matrix_free), false
+(-no_matrix_free) or nothing (on the GPU, matrix-free in 3D if nothing prevents it, and stored in 2D).
+"""
+function choose_matrix_free!(m, ranks, request, say)
+    MATRIX_FREE[] = false
+    if DM_VEC_TYPE[] != "cuda"
+        request === true && error("-matrix_free needs -dm_vec_type cuda")
+        return
+    end
+    request === nothing && m.dimensions != 3 && return
+    reason = request === false ? "-no_matrix_free" : matrix_free_obstacle(m, ranks)
+    if reason !== nothing
+        request === true && error("-matrix_free can not be used: $reason")
+        return say("velocity matrix: stored on the GPU ($reason)")
+    end
+    MATRIX_FREE[] = true
+    for name in MATRIX_FREE_OPTIONS
+        petsc_option(name) === nothing || continue
+        petsc_check(ccall(dlsym_petsc(:PetscOptionsSetValue), Cint, (Ptr{Cvoid}, Cstring, Cstring), C_NULL, name, "true"))
+    end
+    say("velocity matrix: applied on the GPU without being stored there (-no_matrix_free stores it)")
+end
 
 """
 Mesh seen by a rank, with the directions (x, z, -) in 2D and (x, y, z) in 3D (same layout in csrc/matrix_free.cu). The
@@ -198,7 +245,7 @@ function matrix_free_assemble!(A::MatrixFreeOperator, K, da, elements, terms, sh
     end
     finish_matrix(K)
     ke, element_shapes, free, visc, fssa, spring = A.device
-    petsc_check(ccall(dlsym_gpu(:mandyoc_matrix_free_set), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{MatrixFreeGrid}, Ptr{Cvoid}, Ptr{Cvoid},
+    petsc_check(ccall(dlsym_gpu(:mandyoc_matrix_free_operator), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{MatrixFreeGrid}, Ptr{Cvoid}, Ptr{Cvoid},
         Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), K.ptr, da.ptr, Ref(q), ke, element_shapes, free, visc, fssa, spring))
 end
 
