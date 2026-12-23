@@ -21,6 +21,7 @@ julia --project=. test/mpirun.jl 4 test_thermal3d.jl
 julia --project=. test/mpirun.jl 4 test_stokes3d.jl
 julia --project=. test/mpirun.jl 4 test_surface.jl
 julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
+julia --project=. test/mpirun.jl 3 test_volume_balance.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
@@ -37,6 +38,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_open_boundary.jl` | particles leaving at an open boundary | exact count, positions 1e-10 m |
 | `test_particle_control.jl` | particles per element and layers after adding and removing | within the limits, same hash for any number of ranks |
 | `test_refined_mesh.jl` | refined meshes: transient diffusion and the free-slip mode on meshes stretched in x and z (spacing varying by 3), two-layer heat conduction and Couette flow on a mesh with a refined zone (interface at a node), particles on a mesh refined in x and z | order 2 (errors 2.29, 0.571, 0.143 and 0.0171, 0.00427, 0.00107); 2e-11 and 2e-14 (exact at the nodes); all particles in their element and rank, with 1 and 4 ranks |
+| `test_volume_balance.jl` | net flux of the prescribed velocity in a closed box (2D, 3D, periodic, annulus) and in an open one; Uzawa with the inflow 0.1% too small | flux exact to 1e-12; the iterations stop, and the velocity is within 1e-3 of the balanced one, on 1 and 3 ranks |
 | `test_surface.jl` | surface moved by a prescribed velocity (uniform horizontal, vertical varying in x and y) in 2D and 3D, against the exact height; steady river profile of FastScape with uniform uplift, in the 2D strip and on a 3D grid, against the exact discrete profile | surface within 30 m of an uplift of 3 km (interpolation in space), the same in 2D and 3D and with 1, 2 and 4 ranks; river profile 5e-15 |
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_stokes3d.jl` (assembly) | 3D matrix by COO against `MatSetValuesLocal` with Winkler foundation, FSSA and variable viscosity, closed and periodic | velocity within 1e-12 (relative) |

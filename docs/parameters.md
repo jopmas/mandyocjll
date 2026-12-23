@@ -59,6 +59,11 @@ element size (a warning is printed above 1e-10 times the square of the smallest 
 `nondimensionalization = True` uses veloc0·h0 in 2D and veloc0·h0² in 3D.
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
 
+In a box with the normal velocity fixed on its whole boundary, the prescribed velocity has to conserve volume on the mesh:
+what is left over puts a lower bound on the residual, and below it the Uzawa iterations grow without limit. The run warns
+if the net flux is above 1e-6 of the inflow and tells whether `denok` can still be reached; when the residual grows, the
+iterations stop at the best velocity found. `tools/refined_mesh.py` corrects the vertical velocity of the top.
+
 `dt_legacy` is new (benchmark_annulus branch): `True` reproduces the time step of the C++ code, which divides by the element size along
 the component of the other velocity extreme (bug 36 of `docs/bugs_mandyoc_cpp`). Uniform meshes only; for comparisons with Mandyoc
 when the CFL condition limits the step.
