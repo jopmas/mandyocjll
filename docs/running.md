@@ -95,6 +95,9 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   | 1537 x 257, 10 | 38 s, 1.2 GB | 58 s, 2.1 GB | 47 s |
   | 3073 x 513, 5 | 86 s, 4.1 GB | 182 s, 5.9 GB | 290 s |
 
+  A continental rift with 1601 x 301 nodes gained much less: about 1.25 times per nonlinear iteration, measured with the
+  matrix on the GPU, and it stopped at the limit of nonlinear iterations. Compare a new 2D rift with a CPU run first.
+
 Times and checks for the model2 rift: `docs/desempenho/gpu_model2.md`.
 
 ## What is printed
