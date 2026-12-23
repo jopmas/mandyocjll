@@ -13,7 +13,6 @@ function main()
     fails(m, ranks, request) = try choose(m, ranks, request); false; catch e; e isa ErrorException; end
     report(!choose(m, 1, nothing) && isempty(said) && fails(m, 1, true), "CPU vectors: nothing changes, and -matrix_free stops")
     DM_VEC_TYPE[] = "cuda"
-    report(!choose(ModelParameters(), 1, nothing) && isempty(said), "2D: nothing changes")
     built = matrix_free_obstacle(m, 1) === nothing                   # false without the CUDA library
     report(built || occursin("make", matrix_free_obstacle(m, 1)), "3D, 1 rank, GAMG: " * (built ? "matrix-free" : "only the CUDA library is missing"))
     report(choose(m, 1, nothing) == built && length(said) == 1, "the default follows it: " * only(said))
@@ -25,7 +24,8 @@ function main()
     for (name, model, ranks) in (("more than one rank", m, 2), ("periodic boundary", model(periodic_boundary = true), 1))
         report(choose(model, ranks, nothing) == built, "$name: as with 1 rank and a closed box")
     end
-    report(built ? choose(ModelParameters(), 1, true) : fails(ModelParameters(), 1, true), "2D with -matrix_free: " * (built ? "matrix-free" : "stops without the library"))
+    report(choose(ModelParameters(), 1, nothing) == built, "2D: as in 3D")
+    report(built || fails(ModelParameters(), 1, true), "2D with -matrix_free: " * (built ? "matrix-free" : "stops without the library"))
     for (options, name) in (((; pc_type = nothing), "pc_type"), ((; pc_type = "lu"), "pc_type"), ((; mat_type = nothing), "mat_type"))
         report(occursin(name, matrix_free_obstacle(m, 1; options...)), "$options: stored")
     end
