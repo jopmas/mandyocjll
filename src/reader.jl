@@ -86,7 +86,8 @@ function ModelParameters(d::Dict{String, String}; overrides...)
         velocity_bc_back_normal = b("back_normal_velocity", true), velocity_bc_back_tangential = b("back_tangential_velocity", false), overrides...)
 end
 
-function read_interfaces(file, m::ModelParameters)
+"interfaces.txt; `d` (param.txt) has the parameters of the metamorphic reactions, whose tables are in the same folder."
+function read_interfaces(file, m::ModelParameters, d = Dict{String, String}())
     rows = Dict{String, Vector{Float64}}(); data = Vector{Float64}[]
     for line in eachline(file)
         t = split(line); isempty(t) && continue
@@ -102,7 +103,7 @@ function read_interfaces(file, m::ModelParameters)
         layer_friction_angle_min = haskey(rows, "friction_angle_min") ? deg2rad.(rows["friction_angle_min"]) : fill(0.034906, n),
         layer_friction_angle_max = haskey(rows, "friction_angle_max") ? deg2rad.(rows["friction_angle_max"]) : fill(0.261799, n),
         layer_weakening_seed = get_row("weakening_seed", -1.0), layer_thermal_conductivity = get_row("k", m.thermal_diffusivity),
-        interface_depths = depths)
+        interface_depths = depths, reactions = read_reactions(rows, d, dirname(file), m))
 end
 
 "ASCII field of Mandyoc (4 header lines; lines starting with P are skipped)."

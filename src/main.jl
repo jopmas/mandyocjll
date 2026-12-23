@@ -119,7 +119,10 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     denok_warning = m.dimensions == 3 ? 1e-10 * min_element_dz(m)^2 : 1e-10
     m.uzawa_residual_tolerance > denok_warning && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14 in 2D", m.uzawa_residual_tolerance))
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
-    layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
+    layers = read_interfaces(joinpath(dir, "interfaces.txt"), m, d)
+    layers.reactions === nothing || say("metamorphic reactions in the layers " * join((l - 1 for l in eachindex(layers.layer_density) if
+        has_reaction(layers.reactions, l, layers.layer_density[l])), ", ") * (any(!isnothing, layers.reactions.layer_table) ?
+        @sprintf(" (mantle of the tables: %g kg/m3)", layers.reactions.reference_density) : ""))
     three = m.dimensions == 3
     OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
     if is_annulus(m)

@@ -24,6 +24,9 @@ Rows `C`, `rho`, `H`, `A`, `n`, `Q`, `V` (required) and `cohesion_min`, `cohesio
 `friction_angle_max` (degrees), `weakening_seed` and `k` (thermal diffusivity per layer), with one column per layer
 from the bottom. Then one line per x node with the depth of each interface. The number of lines must be `nx`.
 
+Two optional rows (2D only) make the density of a layer depend on its temperature and pressure, as in the branch
+`metamorphism` of mandyoc_jpm; see [Metamorphic reactions](#metamorphic-reactions).
+
 ## param.txt
 
 Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in `rename_table.csv`):
@@ -91,6 +94,29 @@ it twice (half of the Airy compensation). The vertical velocity of the base in `
 The keys of the former kinematic correction (`c_winkler`, `theta_winkler`, `N_basal_vel_smooth`, `wink_layer_n`,
 `wink_visc_factor`) stop the run. The C++ code has the same condition in the branch `winkler` of `jopmas/mandyoc_jpm`
 (2D, 2D periodic and 3D; the C++ code has no periodic boundary in 3D). It is not available with `geometry = annulus`.
+
+## Metamorphic reactions
+
+Rows of `interfaces.txt` with one value per layer (2D, box or annulus). A layer uses one of them, or none (0):
+
+- `rho_eclogite`: density after the transformation to eclogite. The density goes linearly from `rho` to `rho_eclogite` as the
+  pressure crosses the line `P = eclogite_pressure + eclogite_clapeyron (T - eclogite_temperature)`.
+- `density_table`: number N of the table of the layer, read from `density_table_N.txt`. After the comments (`#`), the first
+  line has `nT nP Tmin Tmax Pmin Pmax` (oC and Pa); each of the next nT x nP lines, T varying faster, starts with the density
+  of the rock **minus the density of the mantle at the same T and P** (kg/m3), and other columns are ignored. The density of the
+  layer is this difference plus `density_table_reference`, and it receives the thermal expansion as the other layers. Outside the
+  table, the value at its border. The tables can be computed with MAGEMin (`MAGEMin_C`), and are the same as those of the C++ code.
+
+| Key of `param.txt` | Default | |
+|---|---|---|
+| `eclogite_temperature_min` | 400 | oC; below it the rock does not react (both rows) |
+| `eclogite_pressure`, `eclogite_temperature` | 1.5e9, 600 | point of the line, with half of the rock transformed (Pa, oC) |
+| `eclogite_clapeyron` | 1.5e6 | slope of the line (Pa/K) |
+| `eclogite_pressure_width` | 0.5e9 | width of the transformation (Pa) |
+| `density_table_reference` | `density_mantle` | density of the mantle for the tables (kg/m3) |
+
+The density is a function of the local T and P: the reactions are reversible, and change only the density (no latent heat, volume
+change, water or change of rheology).
 
 ## Refined mesh
 

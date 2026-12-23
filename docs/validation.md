@@ -24,6 +24,7 @@ julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
 julia --project=. test/mpirun.jl 3 test_volume_balance.jl
 julia --project=. test/test_options.jl
 julia --project=. test/test_runge_kutta_4.jl
+julia --project=. test/test_metamorphism.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -46,6 +47,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_stokes3d.jl` (assembly) | 3D matrix by COO against `MatSetValuesLocal` with Winkler foundation, FSSA and variable viscosity, closed and periodic | velocity within 1e-12 (relative) |
 | `test_matrix_free.jl` (CUDA), `test_matrix_free_default.jl` | matrix-free product of the 3D velocity matrix against the assembled one; when it is the default and when the matrix is stored | 5e-16; the choice of each case |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
+| `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
 ## Comparisons with the C++ code
@@ -62,6 +64,13 @@ with it. The full model (`test/compare_cpp_model.jl`, relative L2 norm):
 | rift, with particle control | 30 | 8.0e-7 | strain 1.4e-6 | - |
 
 The rift gives the same result with 1 and 4 ranks.
+
+Metamorphic reactions: the tests `eclogite_box` and `density_table_box` of the branch `metamorphism` of mandyoc_jpm (41 × 31, periodic,
+2 steps, no perturbation of the particles) give the density within 0.005 kg/m3 (the resolution of the text files of the C++ code) and
+the velocity within 1.3e-6 (relative L2 norm), as `periodic_box`, without reactions; 1, 2 and 4 ranks differ by less than 1e-7.
+A slab of 150 km in an annulus of 90 degrees (401 × 148, 60 Myr, crust with a MAGEMin table) subducts in both codes: the tip of the cold
+anomaly is at 421 km at 27 Myr in both, and at 60 Myr at 1164 km in C++ and at 1244 and 1044 km in Julia with two random draws of the
+particles. The draw changes with the version of Julia (`hash`), so compare runs made with the same version.
 
 ## Examples of Mandyoc
 
