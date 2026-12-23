@@ -501,7 +501,9 @@ A pressão de cada nó é a média dos elementos vizinhos, com `i>0` e `i<Nx-1` 
 
 **Evidência:** no anel completo com magmatismo (reologia 19), o mesmo modelo com o afinamento em x = Lx/2 e em x = 0 (sobre a emenda), girado de meio anel: no passo 0, `Phi` diferia em 2e-3 (1,5% do máximo) e `vx` em 0,5%, só nas colunas da emenda; a temperatura era idêntica.
 
-**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: os nós da emenda somam também o elemento do outro lado (os ghosts `-2` e `Nx` do DMDA periódico), e o nó `Nx-1` sai da média do topo. **Julia:** repetia; corrigido igual, também em 3D.
+Também em caixa, na `main`: no cenário `periodic_box`, os dois valores do mesmo ponto diferem em até 340 MPa, junto a um degrau na superfície.
+
+**Corrigido** no `mandyoc_jpm`, branches `spherical_shell`, `annulus` e `fix_periodic_particles`: os nós da emenda somam também o elemento do outro lado (os ghosts `-2` e `Nx` do DMDA periódico), e o nó `Nx-1` sai da média do topo. **Julia:** repetia; corrigido igual, também em 3D.
 
 # 34. Com contorno periódico, `Phi`, `dPhi` e `X_depletion` ficam pela metade na emenda
 
@@ -511,7 +513,9 @@ Com `periodic_boundary`, os campos das partículas nos nós 0 e `Nx-1` são soma
 
 **Evidência:** anel completo com magmatismo, 1001 × 71 nós: `X_depletion` = 0,4995 nas colunas 0 e 1000 do C++, 1,0 no Julia (diferença de 0,5, só nessas colunas).
 
-**Corrigido** no `mandyoc_jpm`, branch `spherical_shell`: os três campos são somados como os outros. **Julia:** já somava.
+Também em caixa, na `main`: com uma anomalia quente sobre a emenda, `Phi` = 0,10 nela e 0,20 no mesmo modelo deslocado de meia caixa; depois da correção, os dois dão 0,20 (diferença de 3e-9).
+
+**Corrigido** no `mandyoc_jpm`, branches `spherical_shell`, `annulus` e `fix_periodic_particles`: os três campos são somados como os outros. **Julia:** já somava.
 
 # 35. No anel completo com deslizamento livre, o nó fixo recebe a velocidade do passo anterior
 
@@ -559,7 +563,7 @@ A posição inicial parte das coordenadas da malha do PETSc. Numa malha periódi
 
 Depois de 4 passos, o C++ corrigido e o girado diferem em até 5e-7. **Correção (branches `annulus` e `fix_periodic_particles` do C++):** com contorno periódico, a posição parte do índice do elemento. **Julia:** já usa o índice do elemento.
 
-O cenário `periodic_box` do `make test`, nos dois branches, cobre este item e o 39.
+O cenário `periodic_box` do `make test`, nos dois branches, cobre este item e o 39. No `fix_periodic_particles`, que tem magmatismo no cenário, cobre também o 33 e o 34.
 
 # 39. `sticky_blanket_air` depende do número de processos
 
