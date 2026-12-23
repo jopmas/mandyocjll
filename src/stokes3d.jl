@@ -54,7 +54,7 @@ mutable struct StokesSolver3D{D, V, M, K}
     local_density_variation::V
     local_fssa_density_variation::V
     coo_values::Vector{Float64}          # values of the COO assembly (empty: pattern not set yet)
-    gpu::Any                             # GPUAssembly3 with the CUDA kernels (nothing: values made on the CPU)
+    gpu::Any                             # GPUAssembly3 or MatrixFreeOperator (nothing: values made on the CPU)
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
     # >>> WINKLER (stokes.jl)
@@ -98,10 +98,11 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     end
     element = ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz)))
     G = gradient_matrix3(m, da_Veloc, element)                       # before K: its full pattern is freed first
+    K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) : (LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)
     s = StokesSolver3D(m, element, da_Veloc, da_Thermal,
-        LibPETSc.DMCreateMatrix(P, da_Veloc), G, ksp,
+        K, G, ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0,
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], matrix_free, 0, 0.0,
         zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
@@ -127,11 +128,7 @@ function gradient_matrix3(m, da_Veloc, element)
         el = element_at(element, element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))
         LibPETSc.MatSetValuesLocal(P, full, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
-    finish_matrix(full)
-    LibPETSc.MatEliminateZeros(P, full, LibPETSc.PETSC_FALSE)
-    G = LibPETSc.MatDuplicate(P, full, LibPETSc.MAT_COPY_VALUES)     # only the entries in use are allocated
-    LibPETSc.MatDestroy(P, full)
-    return G
+    return without_zeros(full)
 end
 
 """
@@ -228,127 +225,18 @@ const ASSEMBLY_SETVALUES = Ref(false)
 const ASSEMBLY_CPU = Ref(false)
 
 # ---- element blocks on the GPU (csrc/gpu_kernels.cu, built by csrc/build.jl) ----------------------------------------
-const GPU_LIBRARY = joinpath(@__DIR__, "..", "csrc", "libmandyoc_gpu.so")
-const GPU_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
-function dlsym_gpu(s)
-    GPU_HANDLE[] == C_NULL && (GPU_HANDLE[] = Libdl.dlopen(GPU_LIBRARY))
-    Libdl.dlsym(GPU_HANDLE[], s)
-end
-gpu_check(e, what) = e == 0 || error("CUDA error $e in $what")
-function gpu_alloc(T, n)
-    p = Ref{Ptr{Cvoid}}(C_NULL)
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_alloc), Cint, (Ptr{Ptr{Cvoid}}, Csize_t), p, max(n, 1) * sizeof(T)), "cudaMalloc")
-    return Ptr{T}(p[])
-end
-gpu_to_device!(d::Ptr{T}, h::Vector{T}) where {T} =
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_to_device), Cint, (Ptr{T}, Ptr{T}, Csize_t), d, h, sizeof(h)), "cudaMemcpy")
-gpu_device(v::Vector{T}) where {T} = (d = gpu_alloc(T, length(v)); gpu_to_device!(d, v); d)
-
 "With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
 use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
 
-# ---- matrix-free product on the GPU (csrc/matrix_free.cu) -----------------------------------------------------------
-# -matrix_free (set in run_scenario): with -dm_vec_type cuda and 1 rank, K stays on the CPU (for the GAMG setup) and
-# MatMult(K, x, y) runs on the GPU with the element matrices. Same operator, without the 81 entries per row on the GPU.
-# The matrix products of the GAMG must run on the CPU (-matptap_backend_cpu etc.), or PETSc copies K to the GPU.
-const MATRIX_FREE = Ref(false)
-
-"Device arrays of the matrix-free product."
-struct MatrixFree3
-    ke::Ptr{Float64}; size::Ptr{Cint}; free::Ptr{Cuint}; visc::Ptr{Float64}; fssa::Ptr{Float64}
-    spring::Ptr{Float64}                 # Winkler spring of each element (0 above the first layer)
-    visc_host::Vector{Float64}; fssa_host::Vector{Float64}; spring_host::Vector{Float64}
-end
-
-function MatrixFree3(s, C)
-    m, elements = s.m, element_list3(s)
-    element_table3!(s)
-    sizes = collect(keys(s.element.table)); index = Dict(k => i - 1 for (i, k) in enumerate(sizes))
-    ke = reduce(vcat, (vec(permutedims(s.element.table[k].Ke_veloc)) for k in sizes))
-    sizes_of = Cint[index[(element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))] for (ei, ej, ek) in elements]
-    free = map(elements) do (ei, ej, ek)
-        f = Cuint(0)
-        for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3
-            C[c, i, j, k] != 0 && (f |= Cuint(1) << (3(n - 1) + c - 1))
-        end
-        f
-    end
-    nel = length(elements)
-    return MatrixFree3(gpu_device(ke), gpu_device(sizes_of), gpu_device(free), gpu_alloc(Float64, nel), gpu_alloc(Float64, nel),
-        gpu_device(zeros(nel)), zeros(nel), zeros(nel), zeros(nel))
-end
-
-"""
-Values of K written directly in its CSR array, with the Julia threads (1 rank, not periodic). The rows follow the
-natural order of the DMDA and have all the neighbours of the node, sorted, so the position of each entry is known:
-no MatSetValues and no index arrays. Elements of layers ek of the same parity do not share rows.
-"""
-function csr_values3!(s, C, visc, fssa, spring)
-    m, A = s.m, s.velocity_stiffness_matrix
-    Nx, Ny, Nz = m.Nx, m.Ny, m.Nz
-    count(i, N) = 1 + (i > 0) + (i < N - 1)
-    before(i, N) = i == 0 ? 0 : 3i - 1                              # neighbours of the nodes 0..i-1
-    TX, TY = 3Nx - 2, 3Ny - 2
-    r = Ref{Ptr{Float64}}(C_NULL)
-    e = ccall(dlsym_petsc(:MatSeqAIJGetArray), Cint, (Ptr{Cvoid}, Ptr{Ptr{Float64}}), A.ptr, r)
-    e == 0 || error("MatSeqAIJGetArray: PETSc error $e")
-    vals = unsafe_wrap(Array, r[], 9 * TX * TY * (3Nz - 2))
-    element_table3!(s)
-    Threads.@threads for ch in collect(Iterators.partition(eachindex(vals), 1 << 22)); fill!(view(vals, ch), 0.0); end
-    for parity in 0:1
-        Threads.@threads for ek in parity:2:Nz-2
-            for ej in 0:Ny-2, ei in 0:Nx-2
-                q = 1 + ei + (Nx - 1) * (ej + (Ny - 1) * ek)
-                Ke = s.element.table[(element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))].Ke_veloc
-                v = visc[ei, ej, ek]
-                for n in 0:7
-                    i, j, k = ei + (n & 1), ej + ((n >> 1) & 1), ek + (n >> 2)
-                    cx, cy, cz = count(i, Nx), count(j, Ny), count(k, Nz)
-                    first = 9 * (before(k, Nz) * TX * TY + cz * (before(j, Ny) * TX + cy * before(i, Nx)))
-                    for c in 0:2
-                        C[c+1, i, j, k] != 0 || continue
-                        row = first + 3 * c * cx * cy * cz
-                        a = 3n + c + 1
-                        for b in 0:7
-                            di = ei + (b & 1) - i + (i > 0); dj = ej + ((b >> 1) & 1) - j + (j > 0); dk = ek + (b >> 2) - k + (k > 0)
-                            o = row + 3 * (di + cx * (dj + cy * dk))
-                            for d in 1:3; vals[o+d] += v * Ke[a, 3b+d]; end
-                        end
-                        c == 2 && (vals[row+3*((i > 0)+cx*((j > 0)+cy*(k > 0)))+3] += fssa[q] + (n < 4 ? spring[q] : 0.0))
-                    end
-                end
-            end
-        end
-    end
-    for k in 0:Nz-1, j in 0:Ny-1, i in 0:Nx-1, c in 0:2             # 1 on the diagonal of the fixed rows
-        C[c+1, i, j, k] == 0 || continue
-        cx, cy, cz = count(i, Nx), count(j, Ny), count(k, Nz)
-        row = 9 * (before(k, Nz) * TX * TY + cz * (before(j, Ny) * TX + cy * before(i, Nx))) + 3 * c * cx * cy * cz
-        vals[row+3*((i > 0)+cx*((j > 0)+cy*(k > 0)))+c+1] = 1.0
-    end
-    ccall(dlsym_petsc(:MatSeqAIJRestoreArray), Cint, (Ptr{Cvoid}, Ptr{Ptr{Float64}}), A.ptr, r)
-    finish_matrix(A)
-end
-
+"Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
 function matrix_free_assemble3!(s, C, visc, D0, dt)
-    m, elements = s.m, element_list3(s)
-    (MPI.Comm_size(MPI.COMM_WORLD) == 1 && !m.periodic_boundary && DM_VEC_TYPE[] == "cuda") ||
-        error("-matrix_free needs 1 rank, -dm_vec_type cuda and no periodic boundary")
-    s.gpu === nothing && (s.gpu = MatrixFree3(s, C))
-    g = s.gpu
-    Threads.@threads for q in eachindex(elements)
-        ei, ej, ek = elements[q]
-        g.visc_host[q] = visc[ei, ej, ek]
-        g.fssa_host[q] = m.free_surface_stabilization ?
-            fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, element_dx(m, ei), element_dy(m, ej)) : 0.0
-        g.spring_host[q] = winkler_spring3(m, ek, dt, element_dx(m, ei), element_dy(m, ej))
-    end
-    gpu_to_device!(g.visc, g.visc_host); gpu_to_device!(g.fssa, g.fssa_host)
-    m.winkler_foundation && gpu_to_device!(g.spring, g.spring_host)
-    csr_values3!(s, C, visc, g.fssa_host, g.spring_host)
-    e = ccall(dlsym_gpu(:mandyoc_matrix_free_set), Cint, (Ptr{Cvoid}, Cint, Cint, Cint, Ptr{Float64}, Ptr{Cint}, Ptr{Cuint},
-        Ptr{Float64}, Ptr{Float64}, Ptr{Float64}), s.velocity_stiffness_matrix.ptr, m.Nx, m.Ny, m.Nz, g.ke, g.size, g.free, g.visc, g.fssa, g.spring)
-    e == 0 || error("mandyoc_matrix_free_set: PETSc error $e")
+    m = s.m
+    matrix_free_assemble!(s.gpu, s.velocity_stiffness_matrix, s.da_Veloc, s.element,
+        (ei, ex, ej, ek) -> (visc[ei, ej, ek],
+            m.free_surface_stabilization ?
+                fssa_term3(m, map(n -> D0[n...], element_nodes3(ei, ej, ek)), dt, element_dx(m, ex), element_dy(m, ej)) : 0.0,
+            winkler_spring3(m, ek, dt, element_dx(m, ex), element_dy(m, ej))),
+        (ex, ej, ek) -> (element_dx(m, ex), element_dy(m, ej), element_dz(m, ek)), (c, i, j, k) -> C[c, i, j, k])
 end
 
 "Device arrays of the GPU assembly; the ones of the pattern, the element sizes and the boundary mask are set once."

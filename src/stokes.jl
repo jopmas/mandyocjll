@@ -3,6 +3,8 @@
 # of its lower left node of da_Veloc, as in Mandyoc.
 # The matrices have the 1/4 Jacobian that Mandyoc leaves out; the solution is the same.
 
+include("matrix_free.jl")
+
 struct StokesElement
     Ke_veloc::Matrix{Float64} # Ke_veloc for unit viscosity
     VCe::Vector{Float64}     # VCe: pressure gradient
@@ -61,6 +63,7 @@ mutable struct StokesSolver{D, V, M, K}
     winkler_displacement::Vector{Float64}  # h of each node of the base (m, up), the same on all ranks
     winkler_reference_pressure::Float64    # p0 = total weight / Lx (Pa); NaN until the first assembly
     # <<< WINKLER
+    matrix_free::Any                       # MatrixFreeOperator (-matrix_free), or nothing
 end
 
 "mask = (i, k) -> (u, w) replaces the boundary conditions of the parameters."
@@ -88,11 +91,13 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
+    K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) : (LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)
     s = StokesSolver(m, ElementSizes{StokesElement, 3}((dx, dz, zb) -> StokesElement(m, ElementMatrices(m, dx, dz, zb))), da_Veloc, da_Thermal,
-        LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
+        K, LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), 0, 0.0,
-        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
+        zeros(winkler_basal_nodes(m)), NaN,                          # WINKLER: h and p0
+        matrix_free)
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     assemble_gradient!(s)
@@ -100,6 +105,14 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
 end
 
 local_row(da) = ((gx, gz, _, gm, _, _) = Int.(LibPETSc.DMDAGetGhostCorners(P, da)); (i, k, c) -> 2((i - gx) + (k - gz) * gm) + c)
+"Finishes a matrix that has many zeros stored, and returns it only with its nonzero entries."
+function without_zeros(full)
+    finish_matrix(full)
+    LibPETSc.MatEliminateZeros(P, full, LibPETSc.PETSC_FALSE)
+    A = LibPETSc.MatDuplicate(P, full, LibPETSc.MAT_COPY_VALUES)     # only the entries in use are allocated
+    LibPETSc.MatDestroy(P, full)
+    return A
+end
 finish_matrix(A) = (LibPETSc.MatAssemblyBegin(P, A, LibPETSc.MAT_FINAL_ASSEMBLY); LibPETSc.MatAssemblyEnd(P, A, LibPETSc.MAT_FINAL_ASSEMBLY))
 function element_nodes(m, ei, ek)        # nodes of the equations: Nx instead of Nx-1 at the periodic boundary
     right = m.periodic_boundary && ei == m.Nx - 2 ? m.Nx : ei + 1
@@ -116,7 +129,7 @@ function assemble_gradient!(s)
         el = element_at(s.element, element_shape(s.m, ei, ek)...)
         LibPETSc.MatSetValuesLocal(P, G, PInt(8), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
-    finish_matrix(G)
+    MATRIX_FREE[] ? (s.pressure_gradient_matrix = without_zeros(G)) : finish_matrix(G)
 end
 
 # FSSA term (Kaus et al., 2010) added to the diagonal of the w entries of the element. `density_variation`
@@ -216,9 +229,21 @@ end
 report_winkler_p0(p0, area) = MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("Winkler foundation: p0 = ", p0, " Pa (total weight / ", area, ")")
 # <<< WINKLER
 
+"Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
+function matrix_free_assemble2!(s, C, visc, D0, dt)
+    m = s.m
+    spring(ex) = m.winkler_theta * m.winkler_delta_rho * m.gravity_acceleration * dt * element_dx(m, ex) / 2    # WINKLER
+    matrix_free_assemble!(s.matrix_free, s.velocity_stiffness_matrix, s.da_Veloc, s.element,
+        (ei, ex, ek, _) -> (visc[ei, ek],
+            m.free_surface_stabilization ?
+                fssa_term(m, (D0[ei, ek], D0[ei+1, ek], D0[ei, ek+1], D0[ei+1, ek+1]), dt, element_arc_dx(m, ex, ek)) : 0.0,
+            m.winkler_foundation && ek == 0 ? spring(ex) : 0.0),
+        (ex, ek, _) -> element_shape(m, ex, ek), (c, i, k, _) -> C[c, i, k])
+end
+
 function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)  # build_veloc
-    m, A = s.m, s.velocity_stiffness_matrix
-    LibPETSc.MatZeroEntries(P, A)
+    m, A, stored = s.m, s.velocity_stiffness_matrix, s.matrix_free === nothing
+    stored && LibPETSc.MatZeroEntries(P, A)
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     global_to_local(s.da_Veloc, pressure, s.local_pressure)
     global_to_local(s.da_Thermal, viscosity_factor, s.local_viscosity_factor)
@@ -235,7 +260,9 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
         r, r2, one_value = PInt[0], PInt[0], [0.0]
         put(a, b, x) = (r[1] = a; r2[1] = b; one_value[1] = x;
             LibPETSc.MatSetValuesLocal(P, A, PInt(1), r, PInt(1), r2, one_value, LibPETSc.ADD_VALUES))
+        stored || matrix_free_assemble2!(s, C, visc, D0, dt)
         for k in sk:sk+mk-1, i in si:si+mi-1, n in 0:1
+            stored || break                                        # K is already done
             if m.periodic_boundary && i == m.Nx - 1
                 put(row(i, k, n), row(i, k, n), 1.0); put(row(i, k, n), row(m.Nx, k, n), -1.0)
             else
@@ -271,8 +298,10 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
                 rows[2n-1] = row(i, k, 0); rows[2n] = row(i, k, 1)
                 free[2n-1] = C[1, i, k] != 0; free[2n] = C[2, i, k] != 0
             end
-            for a in 1:8, b in 1:8; values[8(a-1)+b] = free[a] ? Ke[a, b] : 0.0; end
-            LibPETSc.MatSetValuesLocal(P, A, PInt(8), rows, PInt(8), rows, values, LibPETSc.ADD_VALUES)
+            if stored
+                for a in 1:8, b in 1:8; values[8(a-1)+b] = free[a] ? Ke[a, b] : 0.0; end
+                LibPETSc.MatSetValuesLocal(P, A, PInt(8), rows, PInt(8), rows, values, LibPETSc.ADD_VALUES)
+            end
             for a in 1:8
                 PC[1, ei, ek] += el.VCe[a]^2 / Ke[a, a]
                 fe[a] = -el.VCe[a] * Pr[1, ei, ek]
@@ -299,7 +328,7 @@ function assemble_velocity!(s, velocity, pressure, viscosity_factor, density_var
             end
         end
     end
-    finish_matrix(A)
+    stored && finish_matrix(A)
     for (l, g) in ((s.local_pressure_rhs, s.velocity_rhs_pressure), (s.local_uzawa_preconditioner, s.uzawa_preconditioner))
         LibPETSc.VecZeroEntries(P, g)
         LibPETSc.DMLocalToGlobal(P, s.da_Veloc, l, LibPETSc.ADD_VALUES, g)
