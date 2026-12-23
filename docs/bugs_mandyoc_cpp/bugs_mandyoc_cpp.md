@@ -533,13 +533,13 @@ O passo de tempo é 10% do tempo para cruzar um elemento: `0.1*dh/max|v|`, com `
 
 **Sugestão** (não executada): trocar os dois índices (`VecMax(Veloc_fut,&ind_v_max,&max_v)` e `VecMin(Veloc_fut,&ind_v_min,&min_v)`). **Julia:** usa a regra pretendida; `dt_legacy = True` (só malha uniforme) reproduz a do C++, para comparar rodadas limitadas pelo CFL.
 
-# 37. No anel periódico, uma partícula em x = Lx encerra a rodada
+# 37. Com contorno periódico, uma partícula em x = Lx encerra a rodada
 
-**Onde:** `get_i` em `src/DMSwarm_move.cpp`, com `periodic_boundary = True`.
+**Onde:** `moveSwarm` em `src/DMSwarm_move.cpp`, com `periodic_boundary = True` (caixa e anel completo; também na `main`).
 
-Uma partícula que atravessa a emenda para a esquerda por menos que a precisão de `Lx` (por exemplo, `x = -1e-10` com `Lx = 6283 km`) recebe `x + Lx`, que arredonda para `Lx`. `get_i` devolve então `Nx-1` e o programa termina com `weird i=... get_i cx = ...`. O ponto é a própria emenda, e `get_rx` já aceita esse arredondamento.
+Uma partícula que atravessa a emenda para a esquerda por menos que a precisão de `Lx` (por exemplo, `x = -1e-10` com `Lx = 6283 km`) recebe `x + Lx`, que arredonda para `Lx`. Se fica um arredondamento abaixo de `Lx`, a partícula passa pela checagem `cx>=Lx`, e `(int)(cx/dx_const)` pode devolver `Nx-1`, um elemento que não existe: o programa termina com `weird i=...`. Isso depende da largura e do número de nós: com 81 nós, acontece com `lx = 6283185.30718` e não com 800 km.
 
-**Evidência:** anel completo de 315 × 71 nós, raio de 1000 km, reologia 19 e magmatismo, 2 processos: a rodada parou nos primeiros passos. **Correção (branch `annulus` do C++):** `get_i` usa o último elemento quando `x` passa de `Lx` só pelo arredondamento. **Julia:** não tem o problema, porque limita `x` a `Lx - epsilon_x` antes de procurar o elemento.
+**Evidência:** anel completo de 315 × 71 nós, raio de 1000 km, reologia 19 e magmatismo, 2 processos: a rodada parou nos primeiros passos. Colocando uma partícula de propósito em x = -1e-9 m, a rodada para em caixa e no anel. **Correção (branches `annulus` e `fix_periodic_particles` do C++):** depois de atravessar a emenda, `x` é limitado a `Lx - epsilon_x`. A primeira correção do `annulus`, só em `get_i`, era incompleta: a mesma partícula parava a rodada em `Swarm_add_remove_2d`. **Julia:** não tem o problema, porque limita `x` a `Lx - epsilon_x` antes de procurar o elemento.
 
 # 38. Com contorno periódico, as partículas nascem deslocadas em relação aos elementos
 
@@ -557,7 +557,9 @@ A posição inicial parte das coordenadas da malha do PETSc. Numa malha periódi
 | C++ × Julia, antes | 4e-6 | 1e-2 | 4e-3 |
 | C++ × Julia, depois | 0 | 4e-5 | 7e-5 |
 
-Depois de 4 passos, o C++ corrigido e o girado diferem em até 5e-7. **Correção (branch `annulus` do C++):** com contorno periódico, a posição parte do índice do elemento. **Julia:** já usa o índice do elemento.
+Depois de 4 passos, o C++ corrigido e o girado diferem em até 5e-7. **Correção (branches `annulus` e `fix_periodic_particles` do C++):** com contorno periódico, a posição parte do índice do elemento. **Julia:** já usa o índice do elemento.
+
+O cenário `periodic_box` do `make test`, nos dois branches, cobre este item e o 39.
 
 # 39. `sticky_blanket_air` depende do número de processos
 
@@ -565,7 +567,7 @@ Depois de 4 passos, o C++ corrigido e o girado diferem em até 5e-7. **Correçã
 
 O laço vai até `sx+mmx-1` (e `sz+mmz-1`), então cada processo pula o seu último elemento em cada direção, e o que ele escreve no vizinho da direita, já em outro processo, se perde. Com a superfície plana o efeito some, porque o elemento pulado recebe o valor do vizinho da esquerda.
 
-**Evidência:** setor de 30° com 159 × 71 nós, média harmônica da viscosidade e um degrau de 15 km na superfície sobre a fronteira entre os processos: a velocidade com 2 processos difere em 7e-3 da de 1 processo; depois da correção, em 1e-8. Com 1 processo o resultado não muda. **Correção (branch `annulus` do C++):** cada processo altera só os seus elementos e lê a densidade dos vizinhos, também através da emenda. **Julia:** em 2D já faz assim, exceto através da emenda (o elemento 0 não olha o elemento `Nx-2`).
+**Evidência:** setor de 30° com 159 × 71 nós, média harmônica da viscosidade e um degrau de 15 km na superfície sobre a fronteira entre os processos: a velocidade com 2 processos difere em 7e-3 da de 1 processo; depois da correção, em 1e-8. Com 1 processo o resultado não muda. **Correção (branches `annulus` e `fix_periodic_particles` do C++):** cada processo altera só os seus elementos e lê a densidade dos vizinhos, também através da emenda. **Julia:** em 2D já faz assim, exceto através da emenda (o elemento 0 não olha o elemento `Nx-2`).
 
 # Observações a confirmar
 
