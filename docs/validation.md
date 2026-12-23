@@ -115,6 +115,10 @@ Besides `test_surface.jl`, full runs:
   temperature within 7e-4 (relative L2 norm, each row in y). The first extracted volume, per unit length in y, is
   5.71e9 m2 (5.72e9 m2 in 2D); the run was made with the C++ rule (sum on the nodes), which with 3 nodes in y gave
   3/2 of it, and the integral (trapezoidal rule) was adopted after it.
+- 2D periodic models (and the full annulus) store the velocity matrix without the zeros of the stencil of width 2. Against
+  the version that stored them, on the CPU: annulus 769 x 129, 5 steps on one process, GMRES + GAMG 60 s and 217 iterations
+  instead of 82 s and 296; MUMPS 45 s and 2.1 GB instead of 57 s and 2.8 GB. Velocity within 1e-6 with GMRES (its
+  tolerance) and 3e-13 with MUMPS. The 3D matrix, made by COO, never had these zeros.
 - Periodic boundary: van Keken case 1a (41 × 41, `periodic_boundary = True`) against its extrusion in y, 5 steps:
   velocity within 2-3% (particles in different positions), the velocity at x = 0 and x = Lx equal to 1e-16, vy 1e-4
   of vx.
