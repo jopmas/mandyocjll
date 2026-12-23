@@ -20,6 +20,7 @@ that `main` had before that commit, and not what came later.
 | `winkler` | Winkler foundation, without the GPU code | 966a332 |
 | `netcdf_output` | NetCDF-4 outputs, on top of the annulus | a07d3fc |
 | `feat/anel-winkler-netcdf-gpu` | the three above together with the GPU code | merged in `main` by the pull request 4 |
+| `gpu/matriz-k-livre` | 3D velocity matrix applied on the GPU without storing it (`-matrix_free`), pressure gradient matrix without zeros | d068a1b |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
   the 3D magmatism.

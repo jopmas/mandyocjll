@@ -27,7 +27,7 @@ petsc_cuda = any(includes) do d
     f = joinpath(d, "petscconf.h"); isfile(f) && occursin("#define PETSC_HAVE_CUDA 1", read(f, String))
 end
 if !Sys.isapple() && nvcc !== nothing && petsc_cuda
-    run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $gpu_library $(joinpath(@__DIR__, "gpu_kernels.cu"))`)
+    run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $gpu_library $(joinpath(@__DIR__, "gpu_kernels.cu")) $(joinpath(@__DIR__, "matrix_free.cu")) $("-I" .* includes) -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path))`)
     println(gpu_library)
 else
     rm(gpu_library; force = true)
