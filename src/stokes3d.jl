@@ -96,14 +96,15 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
-        LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
+    element = ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz)))
+    G = gradient_matrix3(m, da_Veloc, element)                       # before K: its full pattern is freed first
+    s = StokesSolver3D(m, element, da_Veloc, da_Thermal,
+        LibPETSc.DMCreateMatrix(P, da_Veloc), G, ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
         lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0,
         zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
     m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
-    assemble_gradient3!(s)
     return s
 end
 
@@ -112,17 +113,25 @@ function local_row3v(da)
     return (i, j, k, c) -> 3((i - gx) + (j - gy) * gm + (k - gz) * gm * gn) + c
 end
 
-function assemble_gradient3!(s)
-    G, row = s.pressure_gradient_matrix, local_row3v(s.da_Veloc)
+"""
+Pressure gradient matrix. DMCreateMatrix stores the 81 entries per row of the velocity stencil, and G has at most 8: the
+zeros are removed, or G would take as much memory as K, on the CPU and on the GPU.
+"""
+function gradient_matrix3(m, da_Veloc, element)
+    full, row = LibPETSc.DMCreateMatrix(P, da_Veloc), local_row3v(da_Veloc)
     rows, col = zeros(PInt, 24), zeros(PInt, 1)
-    xs, ys, zs = element_ranges3(s.m, s.da_Veloc)
+    xs, ys, zs = element_ranges3(m, da_Veloc)
     for ek in zs, ej in ys, ei in xs
-        for (n, (i, j, k)) in enumerate(equation_nodes3(s.m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
+        for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
         col[1] = row(ei, ej, ek, 0)
-        el = element_at(s.element, element_dx(s.m, ei), element_dy(s.m, ej), element_dz(s.m, ek))
-        LibPETSc.MatSetValuesLocal(P, G, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
+        el = element_at(element, element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))
+        LibPETSc.MatSetValuesLocal(P, full, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
-    finish_matrix(G)
+    finish_matrix(full)
+    LibPETSc.MatEliminateZeros(P, full, LibPETSc.PETSC_FALSE)
+    G = LibPETSc.MatDuplicate(P, full, LibPETSc.MAT_COPY_VALUES)     # only the entries in use are allocated
+    LibPETSc.MatDestroy(P, full)
+    return G
 end
 
 """
