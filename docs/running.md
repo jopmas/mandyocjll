@@ -44,15 +44,15 @@ particles and the temperature stay on the CPU, with Julia threads:
 ```bash
 JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   -mat_type aijcusparse -dm_vec_type cuda -use_gpu_aware_mpi 0 \
-  -veloc_ksp_type gmres -veloc_pc_type gamg -veloc_pc_gamg_threshold 0.02 \
-  -mat_cusparse_spgemm_lowmem
+  -veloc_ksp_type gmres -veloc_pc_type gamg -veloc_pc_gamg_threshold 0.02
 ```
 
 - Use 1 rank: several ranks sharing one GPU make the solve several times slower.
 - `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (without magmatism) and of the assembly.
   `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
   the threads.
-- The matrix products of the GAMG setup (the Galerkin product is repeated at every assembly) run on the GPU. The
+- When the matrix is stored on the GPU (below), the matrix products of the GAMG setup (the Galerkin product is repeated
+  at every assembly) run there. The
   `cusparseSpGEMMreuse` that PETSc uses keeps buffers that grow with all the intermediate products: 8.5 GB kept and a
   16 GB peak for 0.5 million velocity unknowns. `-mat_cusparse_spgemm_lowmem` comes from the PETSc patch
   `tools/petsc_spgemm_lowmem.patch` (PETSc 3.24): `cusparseSpGEMM` with `CUSPARSE_SPGEMM_ALG3`, by chunks of
@@ -68,13 +68,18 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
   After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
   error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
-- `-matrix_free` keeps the 3D velocity matrix in the host memory, only for the GAMG setup, and applies it on the GPU from
-  the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`). It needs 1 rank and
-  a closed box in x, and the matrix products of the GAMG on the CPU, or PETSc copies the matrix to the GPU:
-  `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu -mat_product_algorithm_backend_cpu
-  -veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu` (without `-mat_cusparse_spgemm_lowmem`). On a 6 GB RTX 4050,
-  model2 with 201 x 21 x 41 nodes and 20 steps took 1215 s and 1.0 GB, against 1730 s and 5.8 GB, and a synthetic Stokes
-  solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
+- By default the GPU does not store the 3D velocity matrix: it stays in the host memory, only for the GAMG setup, and the
+  GPU applies it from the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`).
+  mandyocjll then also sets the options that keep the matrix products of the GAMG on the CPU, or PETSc would copy the
+  matrix to the GPU: `-matptap_backend_cpu -matmatmult_backend_cpu -mattransposematmult_backend_cpu
+  -mat_product_algorithm_backend_cpu -veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu`. On a 6 GB RTX 4050, model2
+  with 201 x 21 x 41 nodes and 20 steps took 1215 s and 1.0 GB, against 1730 s and 5.8 GB with the matrix on the GPU, and
+  a synthetic Stokes solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
+- The matrix is still stored on the GPU with more than one rank, a periodic boundary, `-veloc_pc_type` other than `gamg`
+  (as the direct solver), `-mat_type` other than `aijcusparse`, `-assembly_cpu`, `-assembly_setvalues` or a
+  `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores
+  the matrix, for comparisons or to use `-mat_cusparse_spgemm_lowmem`; `-matrix_free` stops the run where the matrix-free
+  product can not be used, instead of storing the matrix.
 - `-assembly_setvalues` assembles the 3D velocity matrix element by element with `MatSetValuesLocal`, as before the
   COO assembly (for comparisons).
 - The gain comes from the velocity solve. With a loose `denok` the Uzawa loop barely iterates and the GPU is only

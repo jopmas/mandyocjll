@@ -248,10 +248,57 @@ gpu_device(v::Vector{T}) where {T} = (d = gpu_alloc(T, length(v)); gpu_to_device
 use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
 
 # ---- matrix-free product on the GPU (csrc/matrix_free.cu) -----------------------------------------------------------
-# -matrix_free (set in run_scenario): with -dm_vec_type cuda and 1 rank, K stays on the CPU (for the GAMG setup) and
-# MatMult(K, x, y) runs on the GPU with the element matrices. Same operator, without the 81 entries per row on the GPU.
-# The matrix products of the GAMG must run on the CPU (-matptap_backend_cpu etc.), or PETSc copies K to the GPU.
+# With -dm_vec_type cuda and 1 rank, K stays on the CPU (for the GAMG setup) and MatMult(K, x, y) runs on the GPU with
+# the element matrices. Same operator, without the 81 entries per row on the GPU. It is the default where it works
+# (choose_matrix_free!, called by run_scenario); -no_matrix_free stores K, -matrix_free stops the run where it does not work.
 const MATRIX_FREE = Ref(false)
+# The matrix products of the GAMG must run on the CPU, or PETSc copies K to the GPU.
+const MATRIX_FREE_OPTIONS = ("-matptap_backend_cpu", "-matmatmult_backend_cpu", "-mattransposematmult_backend_cpu",
+    "-mat_product_algorithm_backend_cpu", "-veloc_pc_gamg_square_0_mat_product_algorithm_backend_cpu")
+
+"Value of an option in the PETSc database (command line, PETSC_OPTIONS or .petscrc), or nothing."
+function petsc_option(name)
+    text, set = zeros(UInt8, 256), Ref(Cint(0))                      # PetscBool: 1 or 4 bytes, depending on PETSc
+    e = ccall(dlsym_petsc(:PetscOptionsGetString), Cint, (Ptr{Cvoid}, Cstring, Cstring, Ptr{UInt8}, Csize_t, Ptr{Cint}),
+        C_NULL, C_NULL, name, text, length(text), set)
+    e == 0 || error("PetscOptionsGetString: PETSc error $e")
+    return set[] == 0 ? nothing : GC.@preserve text unsafe_string(pointer(text))
+end
+
+"Why the 3D velocity matrix has to be stored on the GPU, or nothing if its product can be matrix-free."
+function matrix_free_obstacle(m, ranks; mat_type = petsc_option("-mat_type"), pc_type = petsc_option("-veloc_pc_type"))
+    ranks == 1 || return "more than one rank"
+    m.periodic_boundary && return "periodic boundary"
+    pc_type == "gamg" || return "-veloc_pc_type is not gamg"
+    mat_type in ("aijcusparse", "seqaijcusparse") || return "-mat_type is not aijcusparse"
+    ASSEMBLY_SETVALUES[] && return "-assembly_setvalues"
+    ASSEMBLY_CPU[] && return "-assembly_cpu"
+    has_kernel = isfile(GPU_LIBRARY) && Libdl.dlsym(Libdl.dlopen(GPU_LIBRARY), :mandyoc_matrix_free_set; throw_error = false) !== nothing
+    return has_kernel ? nothing : "csrc/libmandyoc_gpu.so has no matrix-free kernel (run make)"
+end
+
+"""
+Sets MATRIX_FREE and the PETSc options it needs, before the matrices are created. request: true (-matrix_free), false
+(-no_matrix_free) or nothing (matrix-free in 3D on the GPU, if nothing prevents it).
+"""
+function choose_matrix_free!(m, ranks, request, say)
+    MATRIX_FREE[] = false
+    on_gpu = m.dimensions == 3 && DM_VEC_TYPE[] == "cuda"
+    request === true && !on_gpu && error("-matrix_free needs a 3D model and -dm_vec_type cuda")
+    on_gpu || return
+    reason = request === false ? "-no_matrix_free" : matrix_free_obstacle(m, ranks)
+    if reason !== nothing
+        request === true && error("-matrix_free can not be used: $reason")
+        return say("3D velocity matrix: stored on the GPU ($reason)")
+    end
+    MATRIX_FREE[] = true
+    for name in MATRIX_FREE_OPTIONS
+        petsc_option(name) === nothing || continue
+        e = ccall(dlsym_petsc(:PetscOptionsSetValue), Cint, (Ptr{Cvoid}, Cstring, Cstring), C_NULL, name, "true")
+        e == 0 || error("PetscOptionsSetValue: PETSc error $e")
+    end
+    say("3D velocity matrix: applied on the GPU without being stored there (-no_matrix_free stores it)")
+end
 
 "Device arrays of the matrix-free product."
 struct MatrixFree3

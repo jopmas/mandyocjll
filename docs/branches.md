@@ -21,6 +21,7 @@ that `main` had before that commit, and not what came later.
 | `netcdf_output` | NetCDF-4 outputs, on top of the annulus | a07d3fc |
 | `feat/anel-winkler-netcdf-gpu` | the three above together with the GPU code | merged in `main` by the pull request 4 |
 | `gpu/matriz-k-livre` | 3D velocity matrix applied on the GPU without storing it (`-matrix_free`), pressure gradient matrix without zeros | d068a1b |
+| `gpu/k-livre-padrao` | the matrix-free product as the default in 3D on the GPU (`-no_matrix_free` turns it off) | on top of `gpu/matriz-k-livre` |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
   the 3D magmatism.
