@@ -1,5 +1,6 @@
 # Rheology (calc_visc.cpp, moveSwarm, Swarm2Mesh_2d, veloc_total, calc_pressure_2d, shift_pressure_2d).
 # Include after stokes.jl. Dimensional only.
+include("metamorphism.jl")
 
 "Properties of each layer (interfaces.txt), from the deepest to the shallowest."
 Base.@kwdef struct LayerProperties
@@ -17,6 +18,7 @@ Base.@kwdef struct LayerProperties
     layer_weakening_seed::Vector{Float64} = fill(-1.0, length(layer_density))          # weakening_seed
     layer_thermal_conductivity::Vector{Float64} = fill(1.0e-6, length(layer_density))  # conductivity (it is a diffusivity, m2/s)
     interface_depths::Matrix{Float64} = zeros(0, 0)                                    # interfaces [node in x, interface]
+    reactions::Union{Nothing, MetamorphicReactions} = nothing                          # rho_eclogite and density_table (metamorphism.jl)
 end
 
 "Viscosity range in use (it changes during the initial ramp of Gerya)."
@@ -228,25 +230,31 @@ end
 MeshFields(da) = MeshFields((v = LibPETSc.DMCreateGlobalVector(P, da); LibPETSc.VecZeroEntries(P, v); v) for _ in 1:10)
 MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 
-function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
+"""
+Particles -> mesh. The local temperature and pressure (ghosts updated) are used only by the metamorphic reactions,
+which change the density of the particles.
+"""
+function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_temperature, local_pressure_thermal_mesh)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
     L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
     harmonic = m.use_viscosity_harmonic_mean
-    PETSc.with_local_array!(L...) do arrays...
-        R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view(da_Thermal, a), arrays)
+    write = (ntuple(_ -> true, 11)..., false, false)
+    PETSc.with_local_array!(L..., local_temperature, local_pressure_thermal_mesh; write) do arrays...
+        R, H, S, W, Vi, Ka, N, E, XD, PH, DP, T, Pn = map(a -> local_view(da_Thermal, a), arrays)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
         with_field(swarm, "strain_rate_fac", Float64) do rate
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
+            density = particle_density(layers, T, Pn)
             for p in eachindex(layer)
                 (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
-                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1
+                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1; rho = density(n, i, k, rx, rz)
                 h = layers.layer_radiogenic_heat[n]
-                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
+                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / rho)
                 for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
-                    R[ii, kk] += w * layers.layer_density[n]; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
+                    R[ii, kk] += w * rho; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
                     melt === nothing || (XD[ii, kk] += w * melt[1][p]; PH[ii, kk] += w * melt[2][p]; DP[ii, kk] += w * melt[3][p])
                 end
                 kap = layers.layer_thermal_conductivity[n]
@@ -270,6 +278,18 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
         end
     end
     foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
+end
+
+"Density of a particle of layer n (1-based) in the element (i, k), with the reactions at its temperature and pressure."
+function particle_density(layers, T, Pn)
+    reactions, layer_density = layers.reactions, layers.layer_density
+    reactions === nothing && return (n, i, k, rx, rz) -> layer_density[n]
+    at(A, i, k, rx, rz) = linear_interpolation(rx, rz, A[i, k], A[i+1, k], A[i, k+1], A[i+1, k+1])
+    return function (n, i, k, rx, rz)
+        rho = layer_density[n]
+        has_reaction(reactions, n, rho) || return rho
+        return reacted_density(reactions, n, rho, at(T, i, k, rx, rz), at(Pn, i, k, rx, rz))
+    end
 end
 
 "Air: zero temperature where the density is low; viscous layer (sticky_blanket_air) at the interface with the air."
@@ -449,7 +469,11 @@ function linear_solve!(s::Model)
     s.first_velocity_computed = true
     particles!(s, 0.0)
     three = s.m.dimensions == 3
-    (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+    if three
+        particles_to_mesh3!(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+    else                                 # particles! has just updated the local temperature and pressure
+        particles_to_mesh!(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields, s.local_temperature, s.local_pressure_thermal_mesh)
+    end
     (three ? air_corrections3! : air_corrections!)(s.m, s.da_Thermal, s.fields, s.temperature)
     calc_density_variation!(s.m, s.fields.density_variation, s.temperature, s.fields.density_field)
     stokes_solve!(s.stokes, s.velocity_next, s.pressure, s.velocity, s.fields.viscosity_factor, s.fields.density_variation, s.time_step_seconds)

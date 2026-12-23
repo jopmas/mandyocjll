@@ -22,6 +22,7 @@ julia --project=. test/mpirun.jl 4 test_stokes3d.jl
 julia --project=. test/mpirun.jl 4 test_surface.jl
 julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
 julia --project=. test/test_runge_kutta_4.jl
+julia --project=. test/test_metamorphism.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -39,6 +40,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_surface.jl` | surface moved by a prescribed velocity (uniform horizontal, vertical varying in x and y) in 2D and 3D, against the exact height; steady river profile of FastScape with uniform uplift, in the 2D strip and on a 3D grid, against the exact discrete profile | surface within 30 m of an uplift of 3 km (interpolation in space), the same in 2D and 3D and with 1, 2 and 4 ranks; river profile 5e-15 |
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
+| `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
 ## Comparisons with the C++ code
@@ -55,6 +57,13 @@ with it. The full model (`test/compare_cpp_model.jl`, relative L2 norm):
 | rift, with particle control | 30 | 8.0e-7 | strain 1.4e-6 | - |
 
 The rift gives the same result with 1 and 4 ranks.
+
+Metamorphic reactions: the tests `eclogite_box` and `density_table_box` of the branch `metamorphism` of mandyoc_jpm (41 × 31, periodic,
+2 steps, no perturbation of the particles) give the density within 0.005 kg/m3 (the resolution of the text files of the C++ code) and
+the velocity within 1.3e-6 (relative L2 norm), as `periodic_box`, without reactions; 1, 2 and 4 ranks differ by less than 1e-7.
+A slab of 150 km in an annulus of 90 degrees (401 × 148, 60 Myr, crust with a MAGEMin table) subducts in both codes: the tip of the cold
+anomaly is at 421 km at 27 Myr in both, and at 60 Myr at 1164 km in C++ and at 1244 and 1044 km in Julia with two random draws of the
+particles. The draw changes with the version of Julia (`hash`), so compare runs made with the same version.
 
 ## Examples of Mandyoc
 
