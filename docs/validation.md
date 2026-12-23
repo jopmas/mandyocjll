@@ -76,6 +76,7 @@ Short runs of the examples in `examples/`:
 | the same with `basal_heat = 0.03` W/m2 | C++, 4 steps, 1 rank | temperature 2.0e-6 (bottom row 72.7 K above the next one in both), velocity 3.6e-6 |
 | `continental_rift_non_dimensional/model2` in 3D (41 × 5 × 11, SI units) | C++, 3 steps, 1 and 2 ranks (`fssa_legacy`) | velocity 1.2e-6, temperature 2.2e-6, strain 1.2e-6; 30 steps with particle addition and removal: velocity 1e-3, strain 2e-2 (different random choices); Julia identical with 1 and 4 ranks |
 | `continental_rift_non_dimensional/model1` (161 × 31), `nondimensionalization = True` | C++ in the nondimensional mode, 4 steps, 1 rank, fields converted with the scales (`fssa_legacy`, large `dt_max`, no random strain) | velocity 6.9e-5, temperature 2.2e-5, pressure 7.7e-7; without the option, the Julia solution is identical |
+| annulus, `nondimensionalization = True`: full ring with convection (Davies 2.2, 193 × 33, 60 steps) and 30 degree segment with rheology 19, magmatism, surface diffusion, shear heating and `k` per layer (159 × 71) | the same in SI units (2 ranks), and C++ with bug 27 fixed | Julia: temperature identical, velocity 2e-14 (ring, step 60) and 9e-12 (segment, step 2); C++ × Julia, both nondimensional: velocity 3e-14 in the ring |
 
 The punch does not converge in either code: the nonlinear iterations stop at 700 with `Xi` around 1e-8 (C++: 8e-9),
 above `Xi_min = 1e-12`, so the differences are at the level of the last iterations.
