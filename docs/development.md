@@ -23,6 +23,7 @@
 | `bin/image.jl`, `build/` | compiled image (PackageCompiler) |
 | `csrc/` | C shim that fills `cell_dm->ops` for the DMSwarm location (option `shim`) |
 | `tools/zarr2nc.py`, `tools/use_petsc.jl` | zarr to NetCDF; choice of PETSc and MPI |
+| `src/options.jl` | names of the options of `param.txt` and `interfaces.txt`, for the warning about the unknown ones: add each new option there |
 | `tools/refined_mesh.py` | nodes of a refined mesh from zones, and a uniform scenario interpolated on them |
 | `docs/apostila/` | handbook (Portuguese): LaTeX source `apostila_mandyocjll.tex` (built by `build_apostila.py`) and Markdown version `apostila_mandyocjll.md`, `scripts/make_figures.py` the figures |
 | `test/` | tests and comparisons with the C++ code |

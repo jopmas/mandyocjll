@@ -23,6 +23,7 @@ that `main` had before that commit, and not what came later.
 | `gpu/matriz-k-livre` | velocity matrix applied on the GPU without storing it (`-matrix_free`; first 3D with 1 rank, then also 2D, periodic, annulus and several ranks), pressure gradient matrix without zeros | d068a1b, 886a0b1 |
 | `gpu/k-livre-padrao` | the matrix-free product as the default in 3D on the GPU (`-no_matrix_free` turns it off); the default in 2D came later, in `gpu/matriz-k-livre` | on top of `gpu/matriz-k-livre` |
 | `perf/k-periodica-sem-zeros` | 2D velocity matrix of periodic models (and of the full annulus) without the zeros of the wide stencil, on the CPU too | on top of `main` 9b2e7d9 |
+| `feat/unknown-options` | warning about unknown options in `param.txt` and `interfaces.txt` | on top of `main` d7acb71 |
 | `fix/volume-balance` | boundary velocity that does not conserve volume: corrected in `tools/refined_mesh.py`, warned at the start of a run, and the Uzawa iterations stop when they diverge | on top of `main` 0d0a76d |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
