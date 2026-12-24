@@ -384,7 +384,7 @@ A fusão usa `L = tp*dS/c_heat_capacity`, com `tp` em °C. O calor latente usa `
 
 **Evidência:** no rift de teste com `magmatism_Ts0 = 970`, os 2,26e8 m² do primeiro passo foram extrudidos em x = 0 nos dois códigos.
 
-**Sugestão** (não executada): guardar a posição da partícula mais rasa com fusão desde a última extração (ou no passo inteiro), e não extrudir se não houver. **Julia:** repete o C++, mas desempata pelo menor x (profundidades a menos de 1 cm são empate), e o resultado não depende do número de processos.
+**Correção:** guardar a posição da partícula mais rasa com fusão desde a última extração, e não extrudir se não houver (o volume espera a próxima extração). No C++ está no branch `fix_magma_position` do fork `jopmas/mandyoc_jpm` (commit fc68415), ainda fora da `main`. **Julia:** corrigido do mesmo modo, em 2D e 3D (`fix/magma-position`); o empate (profundidades a menos de 1 cm) vai para o menor x, e o resultado não depende do número de processos.
 
 # 26. `calc_magmatic_extraction` não retorna valor
 
