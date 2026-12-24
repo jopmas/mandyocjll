@@ -320,9 +320,9 @@ O teste `p < milocal - 1` compara o índice global `p` (de `si` a `si+milocal-1`
 
 Cada processo guarda os pontos com `z_bottom <= pz <= z_top`, sendo `z_top` o último nó local. Entre `z_top` de um processo e `z_bottom` do processo de cima há um elemento inteiro (`dz`) que nenhum processo cobre, e os pontos com a interface nessa faixa não são criados. Com mais de um processo em z, a superfície pode ter buracos, que a interpolação depois preenche com uma reta.
 
-**Evidência:** só lido.
+**Evidência:** confirmado na `main` do ggciag: com 2 processos em z, um modelo com a superfície nessa faixa ficou sem pontos e a rodada caiu (SEGV).
 
-**Sugestão** (não executada): usar `pz < z_bottom + mjlocal * dz_const` (ou `pz <= z_top` só no último processo em z). **Julia:** resolvido; a superfície é um vetor replicado em todos os processos e nenhum ponto se perde.
+**Corrigido** no `mandyoc_jpm`, branches `fix_surface_points_lost_in_z` (`de2249d`, a partir da `main` do ggciag) e `refined_mesh` (`724195d`): cada ponto pertence ao processo cuja faixa de elementos o contém. **Julia:** resolvido; a superfície é um vetor replicado em todos os processos e nenhum ponto se perde.
 
 # 20. Com mais de um processo em z, a reamostragem duplica pontos
 
@@ -330,9 +330,9 @@ Cada processo guarda os pontos com `z_bottom <= pz <= z_top`, sendo `z_top` o ú
 
 Cada processo com pontos locais (`nlocal > 0`) reamostra a sua faixa `si..si+milocal` em x. Se dois processos da mesma coluna têm pontos (a superfície atravessa a divisa em z), os dois geram os mesmos `px`, e a superfície remontada tem pontos repetidos e um tamanho que muda com a partição.
 
-**Evidência:** só lido.
+**Evidência:** confirmado na `main` do ggciag: com 2 processos em z e um degrau que atravessa a divisa, 482 pontos em vez de 241; depois a rodada caiu.
 
-**Sugestão** (não executada): reamostrar só no processo 0 a partir de `seq_array` e redistribuir, ou escolher um único dono por coluna. **Julia:** resolvido; a reamostragem é a mesma em todos os processos.
+**Corrigido** no `mandyoc_jpm`, branches `fix_surface_points_repeated_in_z` (`efed92c`, a partir da `main` do ggciag) e `refined_mesh` (`724195d`): os pontos ficam só na linha de processos mais baixa em z, e a advecção usa todos os pontos. O branch já contém a correção do item 21. **Julia:** resolvido; a reamostragem é a mesma em todos os processos.
 
 # 21. Partículas não são atualizadas nos processos sem pontos da superfície
 
@@ -340,9 +340,9 @@ Cada processo com pontos locais (`nlocal > 0`) reamostra a sua faixa `si..si+mil
 
 O laço é `for (p = 0; seq_surface_size && p < nlocal; p++)`, com `seq_surface_size` igual ao tamanho **local** do swarm da superfície. Um processo sem pontos da superfície (por exemplo, abaixo dela em z, mas com partículas de ar ou rocha perto da divisa depois da sedimentação ou erosão) não troca ar por sedimento nem rocha por ar. O índice `i = px/sp_dx` também lê `seq_array[2*i+3]` sem conferir o fim do vetor.
 
-**Evidência:** só lido.
+**Evidência:** confirmado na `main` do ggciag: com 2 processos em z, 3.600 partículas passaram de ar a sedimento, em vez de 4.320.
 
-**Sugestão** (não executada): usar o tamanho do vetor sequencial completo e limitar `i` a `global_surface_size - 2`. **Julia:** resolvido; todos os processos atualizam as suas partículas com a superfície completa. Com 1 e 4 processos, os resultados de Julia são iguais (superfície 4e-3 m, densidade 4e-6).
+**Corrigido** no `mandyoc_jpm`, branches `fix_surface_particles_all_ranks` (`0e46df1`, a partir da `main` do ggciag) e `refined_mesh` (`724195d`): todos os processos atualizam as suas partículas com a superfície completa. **Julia:** resolvido; todos os processos atualizam as suas partículas com a superfície completa. Com 1 e 4 processos, os resultados de Julia são iguais (superfície 4e-3 m, densidade 4e-6).
 
 # 22. O dPhi do calor latente é só o último incremento das iterações
 

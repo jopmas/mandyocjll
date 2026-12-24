@@ -82,7 +82,7 @@ while i < len(L):
 
 tex = r"""\documentclass[10pt]{article}
 \usepackage[a4paper,margin=2.2cm]{geometry}
-\usepackage{fontspec,longtable,booktabs,array,fancyvrb,titlesec,needspace}
+\usepackage{fontspec,amsmath,longtable,booktabs,array,fancyvrb,titlesec,needspace}
 \setmainfont{Helvetica Neue}\setmonofont[Scale=0.82]{Menlo}
 \setlength{\parindent}{0pt}\setlength{\parskip}{5pt}\raggedbottom\emergencystretch=3em
 \titleformat{\section}{\needspace{6\baselineskip}\large\bfseries}{}{0pt}{}

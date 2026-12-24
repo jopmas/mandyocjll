@@ -16,20 +16,20 @@
 \begin{document}
 \begin{titlepage}\centering
 \vspace*{5cm}{\huge\bfseries Anel 2D no Mandyoc:\\[3mm] placas, metamorfismo e mudanças de fase\par}\vspace{8mm}
-{\Large Implementações em C++ e Julia, cenários e resultados\par}\vspace{14mm}{\large João Macedo\par}\vspace{4mm}{23 de dezembro de 2026\par}
+{\Large Implementações em C++ e Julia, cenários e resultados\par}\vspace{14mm}{\large João Macedo\par}\vspace{4mm}{24 de dezembro de 2026\par}
 \vfill{\small Mandyoc (C++): \cod{jopmas/mandyoc_jpm}\quad\quad mandyocjll (Julia): \cod{jopmas/mandyocjll}\par}
 \end{titlepage}
 \tableofcontents
 
 \chapter{Resumo}
-Esta apostila reúne o que foi implementado e simulado entre a noite de 22 e o dia 23 de dezembro de 2026: correções no anel e no contorno periódico, reações metamórficas da crosta oceânica, transições de fase do manto, calor latente e malha refinada, nos dois códigos. Os cenários aparecem por nomes descritivos; as pastas correspondentes estão no Apêndice \ref{ap:pastas}.
+Esta apostila reúne o que foi implementado e simulado entre 22 e 24 de dezembro de 2026: correções no anel e no contorno periódico, reações metamórficas da crosta oceânica, transições de fase do manto, calor latente e malha refinada, nos dois códigos. Os cenários aparecem por nomes descritivos; as pastas correspondentes estão no Apêndice \ref{ap:pastas}.
 
 \textbf{O que os modelos mostram até agora}
 \begin{itemize}
 \item \textbf{A subducção não começou sozinha.} Sem um pedaço de placa já mergulhado, a margem ficou parada por 60 Myr, mesmo com atrito baixo. Com 150 km de placa inicial, ela se sustenta sozinha se a crosta oceânica virar eclogito, e para se não virar.
 \item \textbf{A espessura da crosta oceânica importa mais que a composição.} Com 24,3 km, a placa chega ao manto inferior em cerca de 25 Myr, com crosta atual ou arqueana. Com 15 km, isso leva uns 45 Myr.
-\item \textbf{A malha parece mudar muito o resultado.} Com crosta de 15 km, fases e calor latente, a ponta está a 1130 km aos 20 Myr na malha refinada, contra 301 km na malha grossa. A primeira rodou em Julia e a segunda em C++; as rodadas que separam o efeito do código estão na fila (Seção \ref{sec:andamento}).
-\item \textbf{Com crosta oceânica de 7 km, próxima da atual, a placa também subducta}, com até 5 cm/ano, e se rompe perto de 38 Myr.
+\item \textbf{A malha muda muito o resultado; o código, não.} Com crosta de 15 km, fases e calor latente, a ponta está a cerca de 1130 km aos 20 Myr na malha refinada, contra 301 km na malha grossa. Em cada malha, C++ e Julia dão quase o mesmo (Seção \ref{sec:codigo}).
+\item \textbf{Com crosta oceânica de 7 km, próxima da atual, a placa também subducta}, com 5 a 7 cm/ano no pico, e a convergência para entre 30 e 41 Myr, conforme as fases e o calor latente.
 \item \textbf{Nos anéis de convecção sem placas, transições de fase realistas quase não mudam a circulação.} Só uma transição de 660 km exagerada ($-10$ MPa/K) separa parcialmente o manto em camadas.
 \end{itemize}
 \textbf{Cuidado principal:} as comparações entre crostas, fases e calor latente nas placas foram feitas na malha grossa, em que a crosta de 15 km cabe em menos de um elemento. Como a malha refinada deu uma placa muito mais rápida, essas conclusões precisam ser refeitas nela antes de qualquer uso em publicação.
@@ -42,7 +42,10 @@ Adimensionalização no anel & \cod{annulus}: \cod{b03a20b} & já funcionava\\
 Partículas no contorno periódico; \cod{sticky_blanket_air} & \cod{annulus}: \cod{169b482}, \cod{cd80594}\newline \cod{fix_periodic_particles}: \cod{cc53fb1} & sem mudança\\
 Eclogito por uma reta (\cod{rho_eclogite}) e tabelas de densidade (\cod{density_table}) & \cod{metamorphism}: \cod{e1c4c1e} & \cod{metamorphism}: \cod{d6417be}\\
 Calor latente (\cod{latent_heat}) & \cod{metamorphism}: \cod{9e220cd} & \cod{metamorphism}: \cod{9cd7bda}\\
-Malha refinada (\cod{mesh_from_ascii}) & \cod{refined_mesh} & já existia\\\bottomrule
+Malha refinada (\cod{mesh_from_ascii}) & \cod{refined_mesh}: \cod{3f3592e} & já existia\\
+Magmatismo e superfície na malha refinada & \cod{refined_mesh}: \cod{ef91cee} & já existia\\
+Superfície com mais de um processo em $z$ & \cod{refined_mesh}: \cod{724195d}\newline sobre a \cod{main} do ggciag: Seção \ref{sec:supz} & não tinha o erro\\
+Volume de fusão na emenda do anel refinado & não tinha o erro & \cod{spherical_shell}: \cod{6ea398a}\newline \cod{metamorphism}: \cod{b4b10f2}\\\bottomrule
 \end{tabular}\end{table}
 
 \section{Contorno periódico e anel completo (C++)}
@@ -78,7 +81,22 @@ com $T$ em kelvin e $X$ a fração transformada. A linha \cod{entropy_table} esc
 \section{Malha refinada, agora também em C++}
 Com \cod{mesh_from_ascii = True}, os nós vêm de \cod{x_nodes.txt} e \cod{z_nodes.txt} (em metros), no mesmo formato do mandyocjll. A mesma pasta de entradas roda nos dois códigos, em caixa e em anel. As matrizes dos elementos, as partículas, o calor latente, a rotação média do anel e o passo de tempo (agora pelo menor elemento) usam o tamanho de cada elemento.
 
-\textbf{Limites no C++:} só 2D; exige \cod{temperature_from_ascii = True}; não funciona com \cod{sp_surface_tracking} nem com magmatismo. Nesses casos, a rodada para com uma mensagem de erro.
+O rastreamento da superfície (\cod{sp_surface_tracking}) e o magmatismo também funcionam na malha refinada. O volume de fusão extraído passa a ser a integral da fração de fusão com o tamanho de cada elemento.
+
+\textbf{Limites no C++:} só 2D, e exige \cod{temperature_from_ascii = True}.
+
+\textbf{Correção no Julia.} No anel completo com malha refinada, a coluna da emenda contava só metade do primeiro elemento e perdia metade do último no volume de fusão. Num caso com fusão bem na emenda, faltavam 15\% do volume. Malha uniforme e setores não eram afetados.
+
+\section{Superfície com mais de um processo em z (C++)}\label{sec:supz}
+Três erros apareciam quando a malha era dividida entre processos também em $z$. Eles já existiam na \cod{main} do ggciag, e há um branch para cada um, a partir dela, no fork \cod{jopmas/mandyoc_jpm}:
+\begin{table}[H]\centering\small\caption{Erros da superfície com 2 processos em $z$ (numeração da lista de bugs).}
+\begin{tabular}{L{0.05\linewidth}L{0.45\linewidth}L{0.40\linewidth}}\toprule
+\textbf{Nº} & \textbf{O que acontecia} & \textbf{Branch}\\\midrule
+19 & pontos entre as faixas de dois processos não eram criados; no teste, a rodada caiu & \cod{fix_surface_points_lost_in_z}: \cod{de2249d}\\
+20 & a reamostragem repetia pontos (482 em vez de 241), e a rodada caiu & \cod{fix_surface_points_repeated_in_z}: \cod{efed92c}\\
+21 & processos sem pontos da superfície não atualizavam as suas partículas (3600 trocas de ar por sedimento, em vez de 4320) & \cod{fix_surface_particles_all_ranks}: \cod{0e46df1}\\\bottomrule
+\end{tabular}\end{table}
+O branch do erro 20 já contém a correção do 21. Para juntar na \cod{main}, o 21 deve entrar antes do 20; o 19, a qualquer momento. Com as três correções, 1 processo dá o mesmo que antes, e com 2 processos em $z$ a superfície difere no máximo 4 m.
 
 \chapter{Verificações}
 \begin{table}[H]\centering\small\caption{Malha refinada em C++. Diferenças relativas máximas, exceto onde indicado.}\label{tab:malha}
@@ -92,7 +110,20 @@ Placas em malha refinada (7 × 3,5 km), solução inicial, C++ contra Julia & ve
 2 e 4 processos (anel); 1 e 4 processos (caixa) & até $6\times10^{-6}$\\
 Cinco cenários automáticos em caixa, um deles novo (\cod{refined_mesh_box}) & 100 de 100\\\bottomrule
 \end{tabular}\end{table}
-\textbf{O que falta:} a suíte completa do C++ (\cod{make test}) ainda estava rodando quando este texto foi fechado, e a subducção completa em malha refinada ainda não rodou em C++.
+A subducção completa em malha refinada também rodou nos dois códigos, com o mesmo resultado (Seção \ref{sec:codigo}).
+
+\textbf{Suíte completa do C++ (\cod{make test}).} No Mac mini, 177 testes passam e 36 falham com a malha refinada (\cod{3f3592e}), em quatro cenários. Nesses quatro, a versão nova repete a anterior em até $1{,}8\times10^{-6}$. Na \cod{main} do ggciag falham 44, com ou sem as três correções da superfície. \textbf{O que falta:} rodar a suíte de novo com os dois últimos commits do \cod{refined_mesh} e criar um teste permanente de magmatismo e superfície em malha refinada.
+
+\begin{table}[H]\centering\small\caption{Magmatismo e superfície em malha refinada, C++ contra Julia, 2 processos.}
+\begin{tabular}{L{0.46\linewidth}rr}\toprule
+\textbf{Teste} & \textbf{Superfície (maior diferença)} & \textbf{Velocidade}\\\midrule
+Setor & 4 cm & $3\times10^{-7}$\\
+Caixa & 2,9 m & até 15\%\\
+Anel completo & 19 m & $7\times10^{-8}$\\
+Anel com fusão na emenda, Julia sem a correção & 1,6 km & até 140\%\\
+Anel com fusão na emenda, Julia corrigido & 120 m & até 48\%\\\bottomrule
+\end{tabular}\end{table}
+No último caso, o volume de fusão inicial é de $2{,}722\times10^8$ m² no C++ e $2{,}724\times10^8$ m² no Julia corrigido. Logo após a extração, a superfície difere em 12 m, num relevo de 7,9 km. \textbf{Em aberto:} depois da extração, o resultado depende um pouco do número de processos, mesmo só no C++ (até 71 m na superfície e 18\% na velocidade do anel). A causa não foi confirmada.
 
 \textbf{Observação sobre caixas periódicas.} Com topo e base livres, a caixa inteira pode deslizar na horizontal sem resistência, e essa translação sai diferente conforme o número de processos. Isso já acontecia com malha uniforme na versão anterior. Descontada a translação, a solução inicial coincide ($10^{-12}$ entre números de processos; $3\times10^{-4}$ entre C++ e Julia). Convém fixar a base nesses modelos. O anel não tem o problema, porque a rotação média é removida.
 
@@ -177,9 +208,9 @@ Composição arqueana fina; basalto atual grosso & separar composição de espes
 Placa com fases & ver se 660 km segura a placa & crosta de 15 e 24,3 km\\
 Placa com fases e calor latente & medir o efeito do calor latente & idem, com \cod{latent_heat}\\\midrule
 \multicolumn{3}{l}{\textbf{Malha refinada} (fácies do MAGEMin)}\\*
-Crosta de 15 km refinada & efeito da malha & fases e calor latente\\
+Crosta de 15 km refinada & efeito da malha e do código & fases e calor latente; C++ e Julia\\
 Crosta de 7 km refinada & espessura atual da crosta oceânica & fases e calor latente\\
-Crosta de 7 km, só fases; e sem fases & separar fases e calor latente & em andamento\\\midrule
+Crosta de 7 km, só fases; e sem fases & separar fases e calor latente & 410 e 660 km ligadas ou não\\\midrule
 \multicolumn{3}{l}{\textbf{Anel completo com placas} (previsto: 200 Myr)}\\*
 Quatro fossas, malha grossa & interação entre subducções & interrompido em 19 Myr\\
 Quatro fossas, malha refinada & idem, com a crosta mais bem resolvida & em andamento\\
@@ -280,25 +311,47 @@ O que acelera a placa arqueana é a espessura. Com 24,3 km, as duas composiçõe
 \item \textbf{A transição de 660 km não a segura} com $-2{,}5$ MPa/K.
 \item \textbf{O calor latente atrasa a placa.} Ao cruzar 410 km, a rocha libera calor, aquece e perde parte do peso extra.
 \end{itemize}
-Essas diferenças valem na malha grossa e ainda não foram confirmadas na refinada.
+Essas diferenças valem na malha grossa. Na refinada, só a crosta de 7 km foi testada: a aceleração inicial e o atraso pelo calor latente se repetem (Capítulo \ref{cap:ref}).
 \quadro{g_fases}{Fases e calor latente, com crosta de 15 e de 24,3 km.}{gfases}
 \quadro{setor_fases15}{Placa \textbf{com fases}, crosta de 15 km.}{f15}
 \quadro{setor_latente15}{Placa \textbf{com fases e calor latente}, crosta de 15 km.}{l15}
 \quadro{setor_fases24}{Placa \textbf{com fases}, crosta de 24,3 km.}{f24}
 \quadro{setor_latente24}{Placa \textbf{com fases e calor latente}, crosta de 24,3 km.}{l24}
 
-\chapter{Resultados: malha refinada e crosta de 7 km}
-\begin{table}[H]\centering\small\caption{Ponta da placa em malha grossa e refinada, com fases e calor latente.}
-\begin{tabular}{L{0.23\linewidth}rrrrL{0.24\linewidth}}\toprule
-\textbf{Modelo} & \textbf{20 Myr} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{Conv. máx.} & \textbf{Fim da subducção}\\\midrule
-15 km, grossa (C++) & 301 km & 341 km & 473 km & 1,2 cm/ano & ativa em 60 Myr\\
-15 km, refinada (Julia) & 1130 km & 1816 km & 2119 km & 5,5 cm/ano & para em 24 Myr e rompe em 27 Myr\\
-7 km, refinada (Julia) & 551 km & 1067 km & 2119 km & 5,0 cm/ano & para em 36 Myr e rompe em 38 Myr\\\bottomrule
+\chapter{Resultados: malha refinada e crosta de 7 km}\label{cap:ref}
+\section{Malha ou código?}\label{sec:codigo}
+O modelo com crosta de 15 km, fases e calor latente rodou nas duas malhas e nos dois códigos, com as mesmas entradas em cada malha.
+\begin{table}[H]\centering\small\caption{Ponta da placa (km) e convergência máxima, crosta de 15 km, com fases e calor latente.}
+\begin{tabular}{L{0.24\linewidth}rrrrrL{0.20\linewidth}}\toprule
+\textbf{Modelo} & \textbf{20 Myr} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{59 Myr} & \textbf{cm/ano} & \textbf{Convergência}\\\midrule
+Malha grossa, C++ & 301 & 341 & 473 & 843 & 1,2 & ativa em 60 Myr\\
+Malha grossa, Julia & 301 & 341 & 482 & 843 & 1,1 & ativa em 60 Myr\\
+Malha refinada, C++ & 1126 & 1808 & 2119 & 2314 & 5,4 & para em 24 Myr\\
+Malha refinada, Julia & 1130 & 1816 & 2119 & 2318 & 5,4 & para em 24 Myr\\\bottomrule
 \end{tabular}\end{table}
-Na malha grossa, o elemento de 20 km é mais alto que a crosta, e o canal fraco entre as placas fica mal representado; essa é a explicação provável da diferença. Na refinada, a crosta de 15 km ocupa cerca de quatro elementos e a de 7 km, dois. Entre as duas refinadas, a crosta mais fina atrasa a placa em cerca de 8 Myr.
-\quadro{g_malha}{Malha grossa e refinada.}{gmalha}
-\quadro{setor_ref15}{Crosta de \textbf{15 km, malha refinada}.}{r15}
-\quadro{setor_ref7}{Crosta de \textbf{7 km, malha refinada}.}{r7}
+Entre os códigos, a ponta difere no máximo 12 km na malha grossa e 17 km na refinada, nos tempos comparados. A convergência só se afasta de forma visível em torno de 24 Myr, durante a queda brusca de velocidade, o que uma pequena defasagem explica. Portanto, a placa rápida vem da malha.
+
+Na malha grossa, o elemento de 20 km é mais alto que a crosta, e o canal fraco entre as placas fica mal representado; essa é a explicação provável da diferença. Na refinada, a crosta de 15 km ocupa cerca de quatro elementos e a de 7 km, dois. \textbf{Ainda não se sabe se a malha refinada atual basta:} para isso, falta repetir um caso com elementos menores na fossa.
+\quadro{g_malha}{Malha grossa e refinada, em C++ e Julia. As curvas dos dois códigos quase se sobrepõem.}{gmalha}
+\quadro{setor_ref15}{Crosta de \textbf{15 km, malha refinada} (Julia).}{r15}
+\section{Crosta de 7 km: fases e calor latente}
+\begin{table}[H]\centering\small\caption{Crosta de 7 km em malha refinada (Julia). Ponta da placa (km) e convergência máxima.}
+\begin{tabular}{L{0.24\linewidth}rrrrrL{0.20\linewidth}}\toprule
+\textbf{Modelo} & \textbf{20 Myr} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{59 Myr} & \textbf{cm/ano} & \textbf{Convergência}\\\midrule
+Sem fases & 578 & 1254 & 2125 & 2352 & 7,1 & para em 31 Myr\\
+Fases & 773 & 1323 & 1871 & 2119 & 5,1 & para em 40 Myr\\
+Fases e calor latente & 551 & 1067 & 2119 & 2431 & 5,0 & para em 35 Myr\\\bottomrule
+\end{tabular}\end{table}
+\begin{itemize}
+\item \textbf{As fases adiantam o começo e freiam o meio.} A placa com fases chega antes a 660 km, mas não passa de 5 cm/ano; sem fases, a convergência chega a 7 cm/ano.
+\item \textbf{O calor latente atrasa o começo}, como na malha grossa: aos 20 Myr a ponta está 220 km mais rasa que só com fases.
+\item \textbf{Espessura da crosta.} Com fases e calor latente, a crosta de 7 km atrasa a placa em cerca de 8 Myr em relação à de 15 km.
+\end{itemize}
+Cada caso teve um só sorteio de partículas.
+\quadro{g_7km}{Crosta de 7 km: efeito das fases e do calor latente.}{g7}
+\quadro{setor_ref7_sem}{Crosta de 7 km, \textbf{sem fases}.}{r7s}
+\quadro{setor_ref7_fase}{Crosta de 7 km, \textbf{com fases}.}{r7f}
+\quadro{setor_ref7}{Crosta de 7 km, \textbf{com fases e calor latente}.}{r7}
 \section{Zoom na fossa}
 A altura é medida em relação à superfície no centro da janela.
 \quadro{zoom_lat_grossa}{Crosta de 15 km, \textbf{malha grossa}, em 10, 20 e 40 Myr.}{zg}
@@ -306,16 +359,11 @@ A altura é medida em relação à superfície no centro da janela.
 \quadro{zoom_ref7}{Crosta de 7 km, \textbf{malha refinada}, em 9, 20 e 30 Myr.}{z7}
 
 \chapter{Resultados parciais: anel completo com placas}
-O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as quatro pontas perto de 300 km, para dar lugar à versão refinada. Esta estava em 7,6 Myr quando o texto foi fechado.
+O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as quatro pontas perto de 300 km, para dar lugar à versão refinada. Esta estava em 34 Myr quando o texto foi fechado. As quatro placas descem quase ao mesmo tempo e, aos 34 Myr, já se soltaram da superfície e afundam no manto inferior.
 \quadro{anel_placas_grossa.jpg}{Quatro fossas, \textbf{malha grossa}, em 0 e 19 Myr.}{a360g}
-\quadro{anel_placas_ref.jpg}{Quatro fossas, \textbf{malha refinada}, no início e na última saída gravada (6 Myr).}{a360r}
+\quadro{anel_placas_ref.jpg}{Quatro fossas, \textbf{malha refinada}, em 0, 15 e 34 Myr.}{a360r}
 
-\section{Rodadas em andamento}\label{sec:andamento}
-\begin{itemize}
-\item \textbf{Malha ou código?} A crosta de 15 km está na fila em Julia com a malha grossa e em C++ com a refinada, com as mesmas entradas dos casos já prontos.
-\item \textbf{Crosta de 7 km}, em malha refinada: só com fases (38 de 60 Myr) e sem fases (29 de 60 Myr).
-\item \textbf{Anel completo com placas}, malha refinada, previsto para 200 Myr.
-\end{itemize}
+\textbf{Em andamento:} só esta rodada, prevista para 200 Myr.
 
 \chapter{Limitações e próximos passos}
 \begin{itemize}
@@ -325,7 +373,8 @@ O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as qua
 \item As transições de fase são iguais em todas as rochas. Na Terra, a crosta oceânica se transforma em profundidades diferentes e fica mais leve que o manto logo abaixo de 660 km.
 \item Falta o calor latente das reações da crosta, que depende da entropia calculada pelo MAGEMin.
 \item Uma coluna com velocidade tangencial fixa e não nula nas laterais saiu 19 a 28\% errada nos dois códigos. A causa não foi investigada; nenhum cenário daqui usa essa condição.
-\item Próximo passo natural: repetir em malha refinada as comparações de crostas, fases e calor latente.
+\item Falta testar uma malha ainda mais fina na fossa, para saber se o resultado já não depende dela.
+\item Próximo passo natural: repetir em malha refinada as comparações entre crostas de composição e espessura diferentes.
 \end{itemize}
 
 \appendix
@@ -347,9 +396,9 @@ Proterozoico; Arqueano & \cod{prot_s1}, \cod{prot_s2}, \cod{video_prot}; \cod{ar
 Composição arqueana, 15 km; basalto atual, 24,3 km & \cod{arq_15}; \cod{morb_24}\\
 Fases, 15 km; 24,3 km & \cod{fase_s1}, \cod{fase_s2}; \cod{fase_24}\\
 Fases e calor latente, 15 km; 24,3 km & \cod{lat_s1}; \cod{lat_24}\\
-Malha refinada, 15 km: Julia; C++ (na fila) & \cod{ref15_lat}; \cod{cref15_lat}\\
+Malha refinada, 15 km: Julia; C++ & \cod{ref15_lat}; \cod{cref15_lat}\\
 Malha refinada, 7 km: fases e calor latente; só fases; sem fases & \cod{ref7_lat}; \cod{ref7_fase}; \cod{ref7_sem}\\
-Controle em malha grossa, Julia (na fila) & \cod{ctl15_jl}\\
+Controle em malha grossa, 15 km, Julia & \cod{ctl15_jl}\\
 Anel completo com placas: grossa; refinada & \cod{anel360_placas}; \cod{anel360_ref}\\
 \end{longtable}}
 Figuras: \cod{gerar_figuras.sh} (quadros), \cod{tabela.py} (medidas) e \cod{graficos.py} (gráficos), na pasta desta apostila.

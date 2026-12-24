@@ -1,7 +1,7 @@
 """ponta da placa (anomalia fria < -250 C ligada ou nao) e convergencia por posicao, para todos os cenarios de 90 graus"""
 import zarr,numpy as np,json
 from pathlib import Path
-B=Path.home()/"opt/anel_placas"; N="esp_a15 esp_a2 curto50 curto80 curto80_a2 curto150 curto200 slab400 d0_60 d80_30 d80_60 d80_100 t23_80 t23_150 sem_ecl_150 ecl_150 ecl_150_t0 tab_150 tab_150_t0 tab_80 tab2_150 morb_s2 jl_ecl_150 jl_tab_150 jl13_tab_150 prot_s1 prot_s2 arq_s1 arq_s2 morb_24 arq_15 fase_s1 fase_s2 fase_24 lat_s1 lat_24 ref15_lat ref7_lat ref7_fase ref7_sem piloto_d".split(); R={}
+B=Path.home()/"opt/anel_placas"; N="esp_a15 esp_a2 curto50 curto80 curto80_a2 curto150 curto200 slab400 d0_60 d80_30 d80_60 d80_100 t23_80 t23_150 sem_ecl_150 ecl_150 ecl_150_t0 tab_150 tab_150_t0 tab_80 tab2_150 morb_s2 jl_ecl_150 jl_tab_150 jl13_tab_150 prot_s1 prot_s2 arq_s1 arq_s2 morb_24 arq_15 fase_s1 fase_s2 fase_24 lat_s1 lat_24 ref15_lat ref7_lat ref7_fase ref7_sem ctl15_jl cref15_lat piloto_d".split(); R={}
 for r in N:
     G=zarr.open(str(B/r/"temperature.zarr"),mode="r"); V=zarr.open(str(B/r/"velocity.zarr"),mode="r"); t=np.asarray(G["time"],float); x=np.asarray(G["x"],float); z=np.asarray(G["z"],float); m=x[-1]; j=int(np.argmin(abs(z+80e3))); f=z<-210e3; h=(x>.3*m)&(x<.7*m); fr=(z<-60e3-2600e3)
     P=[];C=[]

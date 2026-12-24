@@ -16,7 +16,8 @@ def ponta(arq, casos, titulo, ate=60):
 ponta("g_reacao", [("sem_ecl_150", "sem reação"), ("ecl_150", "eclogito por uma reta P–T"), ("tab2_150", "fácies do MAGEMin")], "Reação da crosta oceânica (placa inicial de 150 km, crosta de 15 km, malha grossa)")
 ponta("g_crostas", [("tab2_150", "basalto atual, 15 km"), ("prot_s1", "Proterozoico, 13,8 km"), ("arq_s1", "Arqueano, 24,3 km"), ("arq_15", "composição arqueana, 15 km"), ("morb_24", "basalto atual, 24,3 km")], "Composição e espessura da crosta oceânica (malha grossa)")
 ponta("g_fases", [("tab2_150", "15 km, sem fases"), ("fase_s1", "15 km, fases"), ("lat_s1", "15 km, fases e calor latente"), ("morb_24", "24,3 km, sem fases"), ("fase_24", "24,3 km, fases"), ("lat_24", "24,3 km, fases e calor latente")], "Transições de 410 e 660 km e calor latente (malha grossa)")
-ponta("g_malha", [("lat_s1", "15 km, malha grossa (C++)"), ("ref15_lat", "15 km, malha refinada (Julia)"), ("ref7_lat", "7 km, malha refinada (Julia)")], "Efeito da malha e crosta oceânica realista (fases e calor latente)")
+ponta("g_malha", [("lat_s1", "malha grossa, C++"), ("ctl15_jl", "malha grossa, Julia"), ("cref15_lat", "malha refinada, C++"), ("ref15_lat", "malha refinada, Julia")], "Efeito da malha e do código (crosta de 15 km, fases e calor latente)")
+ponta("g_7km", [("ref7_sem", "sem fases"), ("ref7_fase", "fases"), ("ref7_lat", "fases e calor latente")], "Crosta oceânica de 7 km (malha refinada, Julia)")
 YR = 3.15576e9; f, a = plt.subplots(1, 2, figsize=(11, 3.9), constrained_layout=True, width_ratios=[1, 1.3])
 for i, (r, n) in enumerate([("sem", "sem fases"), ("fase", "fases (−2,5 MPa/K a 660 km)"), ("latente", "fases e calor latente"), ("forte", "660 km exagerada (−10 MPa/K)")]):
     V = zarr.open(str(Path.home() / f"opt/anel_fases/{r}/velocity.zarr"), mode="r"); t = np.asarray(V["time"], float); j = int(np.argmin(abs(np.asarray(V["z"], float) + 660e3))); w = np.abs(np.asarray(V["vz"][:, j], float))[:, :-1].mean(1) * YR

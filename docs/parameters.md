@@ -73,7 +73,8 @@ be `nx`, `nz` and `ny`, and the inputs on the nodes (`interfaces.txt`, `input_te
 The mesh stays structured (a grid of rows and columns): refining a zone in x refines the whole column of elements,
 and in z the whole row; outside the zones the elements are elongated. `tools/refined_mesh.py` builds the nodes
 from zones (`--x x1 x2 dx`, `--z z1 z2 dz`, the spacing growing by 10% per element between a zone and the coarse
-spacing) and writes a uniform scenario on them. The Mandyoc of C++ has no refined mesh.
+spacing) and writes a uniform scenario on them. The Mandyoc of C++ reads the same
+files in 2D (branch `refined_mesh` of `jopmas/mandyoc_jpm`).
 
 ## Erosion and sedimentation with FastScape
 

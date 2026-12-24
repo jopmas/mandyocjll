@@ -28,5 +28,7 @@ $PY figuras/zoom_ref7.png $P/ref7_lat 10 20 30 --zoom &
 wait
 $PY figuras/zoom_ref15.png $P/ref15_lat 10 20 24 --zoom &
 $PY figuras/zoom_lat_grossa.png $P/lat_s1 10 20 40 --zoom &
-$PY figuras/anel_placas_ref.jpg $P/anel360_ref 0 7 &
+$PY figuras/anel_placas_ref.jpg $P/anel360_ref 0 15 34 &
+$PY figuras/setor_ref7_sem.png $P/ref7_sem 0 20 32 58 &
+$PY figuras/setor_ref7_fase.png $P/ref7_fase 0 20 32 58 &
 wait
