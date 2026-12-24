@@ -44,6 +44,7 @@ Eclogito por uma reta (\cod{rho_eclogite}) e tabelas de densidade (\cod{density_
 Calor latente (\cod{latent_heat}) & \cod{metamorphism}: \cod{9e220cd} & \cod{metamorphism}: \cod{9cd7bda}\\
 Malha refinada (\cod{mesh_from_ascii}) & \cod{refined_mesh}: \cod{3f3592e} & já existia\\
 Magmatismo e superfície na malha refinada & \cod{refined_mesh}: \cod{ef91cee} & já existia\\
+Teste permanente de magmatismo e superfície na malha refinada & \cod{refined_mesh}: \cod{19dc915} & --\\
 Superfície com mais de um processo em $z$ & \cod{refined_mesh}: \cod{724195d}\newline sobre a \cod{main} do ggciag: Seção \ref{sec:supz} & não tinha o erro\\
 Volume de fusão na emenda do anel refinado & não tinha o erro & \cod{spherical_shell}: \cod{6ea398a}\newline \cod{metamorphism}: \cod{b4b10f2}\\\bottomrule
 \end{tabular}\end{table}
@@ -112,7 +113,9 @@ Cinco cenários automáticos em caixa, um deles novo (\cod{refined_mesh_box}) & 
 \end{tabular}\end{table}
 A subducção completa em malha refinada também rodou nos dois códigos, com o mesmo resultado (Seção \ref{sec:codigo}).
 
-\textbf{Suíte completa do C++ (\cod{make test}).} No Mac mini, 177 testes passam e 36 falham com a malha refinada (\cod{3f3592e}), em quatro cenários. Nesses quatro, a versão nova repete a anterior em até $1{,}8\times10^{-6}$. Na \cod{main} do ggciag falham 44, com ou sem as três correções da superfície. \textbf{O que falta:} rodar a suíte de novo com os dois últimos commits do \cod{refined_mesh} e criar um teste permanente de magmatismo e superfície em malha refinada.
+\textbf{Suíte completa do C++ (\cod{make test}).} No Mac mini, com todas as mudanças do \cod{refined_mesh} (\cod{724195d}), 177 testes passam e 36 falham, em quatro cenários: os mesmos 36 de antes dos dois últimos commits. Os 12 cenários repetem a rodada anterior em até $4\times10^{-7}$. Essas 36 falhas também aparecem na \cod{main} do ggciag nesta máquina, onde falham 44, com ou sem as três correções da superfície.
+
+\textbf{Teste permanente (\cod{refined_mesh_magmatism_box}, commit \cod{19dc915}).} Caixa com malha refinada em $x$ e $z$, fusão, extração de magma e difusão da superfície, com 2 processos em $z$ e a superfície cruzando a divisa entre eles. Os seus 28 testes passam (205 no total). Sem a correção da superfície em $z$, a rodada aborta: a superfície nasce com 51 dos 338 pontos. Com o mesmo passo de tempo, C++ e Julia diferem no máximo 19 cm na superfície e 0,3\% na velocidade.
 
 \begin{table}[H]\centering\small\caption{Magmatismo e superfície em malha refinada, C++ contra Julia, 2 processos.}
 \begin{tabular}{L{0.46\linewidth}rr}\toprule
@@ -124,6 +127,8 @@ Anel com fusão na emenda, Julia sem a correção & 1,6 km & até 140\%\\
 Anel com fusão na emenda, Julia corrigido & 120 m & até 48\%\\\bottomrule
 \end{tabular}\end{table}
 No último caso, o volume de fusão inicial é de $2{,}722\times10^8$ m² no C++ e $2{,}724\times10^8$ m² no Julia corrigido. Logo após a extração, a superfície difere em 12 m, num relevo de 7,9 km. \textbf{Em aberto:} depois da extração, o resultado depende um pouco do número de processos, mesmo só no C++ (até 71 m na superfície e 18\% na velocidade do anel). A causa não foi confirmada.
+
+\textbf{Passo de tempo automático.} Em caixas refinadas, os códigos não usam o mesmo passo: o Julia toma o menor elemento só na direção da maior velocidade, e o C++, o menor das duas direções. No teste permanente, o passo do Julia é quase três vezes maior. Isso pode explicar parte da diferença de 15\% na caixa da tabela, mas aquele caso não foi refeito. Para comparar os códigos, convém fixar \cod{dt_max}.
 
 \textbf{Observação sobre caixas periódicas.} Com topo e base livres, a caixa inteira pode deslizar na horizontal sem resistência, e essa translação sai diferente conforme o número de processos. Isso já acontecia com malha uniforme na versão anterior. Descontada a translação, a solução inicial coincide ($10^{-12}$ entre números de processos; $3\times10^{-4}$ entre C++ e Julia). Convém fixar a base nesses modelos. O anel não tem o problema, porque a rotação média é removida.
 
@@ -373,6 +378,7 @@ O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as qua
 \item As transições de fase são iguais em todas as rochas. Na Terra, a crosta oceânica se transforma em profundidades diferentes e fica mais leve que o manto logo abaixo de 660 km.
 \item Falta o calor latente das reações da crosta, que depende da entropia calculada pelo MAGEMin.
 \item Uma coluna com velocidade tangencial fixa e não nula nas laterais saiu 19 a 28\% errada nos dois códigos. A causa não foi investigada; nenhum cenário daqui usa essa condição.
+\item Se nenhuma partícula funde na última iteração, o magma extraído sai em $x=0$, nos dois códigos (item 25 da lista de bugs, em aberto).
 \item Falta testar uma malha ainda mais fina na fossa, para saber se o resultado já não depende dela.
 \item Próximo passo natural: repetir em malha refinada as comparações entre crostas de composição e espessura diferentes.
 \end{itemize}
