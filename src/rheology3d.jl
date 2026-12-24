@@ -117,7 +117,7 @@ at the start and at the end of the step; all from `da_advection`.
 function update_particles3!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
     e_b = m.boundary_offset
-    shallowest = Ref((0.0, 0.0, -m.domain_depth))                   # x_magma_high, y, z_magma_high
+    shallowest = Ref((0.0, 0.0, -Inf))                   # x_magma_high, y, z_magma_high
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view3(da_advection, v, 3), local_view3(da_Thermal, t), local_view3(da_Thermal, pr)
@@ -416,7 +416,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, 0.0, -m.domain_depth))
+        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, no_melt(m))
 end
 
 "Time step in 3D: 10% of the time to cross the element along the component of the largest velocity (Calc_dt_calor)."
