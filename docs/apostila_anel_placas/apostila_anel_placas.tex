@@ -88,6 +88,9 @@ O rastreamento da superfície (\cod{sp_surface_tracking}) e o magmatismo também
 
 \textbf{Correção no Julia.} No anel completo com malha refinada, a coluna da emenda contava só metade do primeiro elemento e perdia metade do último no volume de fusão. Num caso com fusão bem na emenda, faltavam 15\% do volume. Malha uniforme e setores não eram afetados.
 
+\section{Lugar de saída do magma (C++ e Julia)}
+Nos dois códigos, o magma extraído saía em $x=0$ quando nenhuma partícula fundia na última iteração, o que é comum (item 25 da lista de bugs). Agora ele sai acima da partícula mais rasa que fundiu desde a última extração. Se nada fundiu, nada é extraído, e o volume espera a próxima extração. Num teste com a fusão centrada em 260 km, os dois códigos escolhem a mesma partícula, em 244 km, com 1, 2 ou 4 processos no C++; antes, o magma saía em $x=0$. A \cod{main} do ggciag tinha o mesmo erro, corrigido no branch \cod{fix_magma_position}. Os testes de magmatismo e superfície da Tabela \ref{tab:magma} são de antes desta correção.
+
 \section{Superfície com mais de um processo em z (C++)}\label{sec:supz}
 Três erros apareciam quando a malha era dividida entre processos também em $z$. Eles já existiam na \cod{main} do ggciag, e há um branch para cada um, a partir dela, no fork \cod{jopmas/mandyoc_jpm}:
 \begin{table}[H]\centering\small\caption{Erros da superfície com 2 processos em $z$ (numeração da lista de bugs).}
@@ -117,7 +120,7 @@ A subducção completa em malha refinada também rodou nos dois códigos, com o 
 
 \textbf{Teste permanente (\cod{refined_mesh_magmatism_box}, commit \cod{19dc915}).} Caixa com malha refinada em $x$ e $z$, fusão, extração de magma e difusão da superfície, com 2 processos em $z$ e a superfície cruzando a divisa entre eles. Os seus 28 testes passam (205 no total). Sem a correção da superfície em $z$, a rodada aborta: a superfície nasce com 51 dos 338 pontos. Com o mesmo passo de tempo, C++ e Julia diferem no máximo 19 cm na superfície e 0,3\% na velocidade.
 
-\begin{table}[H]\centering\small\caption{Magmatismo e superfície em malha refinada, C++ contra Julia, 2 processos.}
+\begin{table}[H]\centering\small\caption{Magmatismo e superfície em malha refinada, C++ contra Julia, 2 processos.}\label{tab:magma}
 \begin{tabular}{L{0.46\linewidth}rr}\toprule
 \textbf{Teste} & \textbf{Superfície (maior diferença)} & \textbf{Velocidade}\\\midrule
 Setor & 4 cm & $3\times10^{-7}$\\
@@ -378,7 +381,7 @@ O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as qua
 \item As transições de fase são iguais em todas as rochas. Na Terra, a crosta oceânica se transforma em profundidades diferentes e fica mais leve que o manto logo abaixo de 660 km.
 \item Falta o calor latente das reações da crosta, que depende da entropia calculada pelo MAGEMin.
 \item Uma coluna com velocidade tangencial fixa e não nula nas laterais saiu 19 a 28\% errada nos dois códigos. A causa não foi investigada; nenhum cenário daqui usa essa condição.
-\item Se nenhuma partícula funde na última iteração, o magma extraído sai em $x=0$, nos dois códigos (item 25 da lista de bugs, em aberto).
+\item O magma extraído sai num só ponto, acima da partícula mais rasa que fundiu. Se uma fileira inteira funde na mesma profundidade, ele sai sobre a ponta esquerda dela.
 \item Falta testar uma malha ainda mais fina na fossa, para saber se o resultado já não depende dela.
 \item Próximo passo natural: repetir em malha refinada as comparações entre crostas de composição e espessura diferentes.
 \end{itemize}
