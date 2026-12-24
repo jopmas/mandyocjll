@@ -1,5 +1,5 @@
-// The part of CUDA and cuDSS that csrc/cudss_solver.cu uses, on the CPU (CHOLMOD for Cholesky, UMFPACK for LU), so that the
-// logic of the solver can be tested without a GPU. "Device" memory is host memory. Built by test/mock/build.jl.
+// The part of cuDSS that csrc/cudss_solver.cu uses, on the CPU (CHOLMOD for Cholesky, UMFPACK for LU), so that the
+// logic of the solver can be tested without a GPU. Built by test/mock/build.jl.
 #pragma once
 #include <petscvec.h>
 #include <cholmod.h>
@@ -7,26 +7,11 @@
 #include <cstdlib>
 #include <cstring>
 
-typedef int cudaError_t;
-enum { cudaSuccess = 0, cudaMemcpyHostToDevice, cudaMemcpyDeviceToDevice };
-static inline const char *cudaGetErrorString(cudaError_t) { return "mock"; }
-static inline cudaError_t cudaGetLastError() { return 0; }
-static inline cudaError_t cudaDeviceSynchronize() { return 0; }
-static inline cudaError_t cudaMalloc(void **p, size_t n) { *p = malloc(n); return *p == NULL; }
-static inline cudaError_t cudaFree(void *p) { free(p); return 0; }
-static inline cudaError_t cudaMemcpy(void *d, const void *s, size_t n, int) { memcpy(d, s, n); return 0; }
+#include "cuda_mock.h"
 #define VecCUDAGetArrayRead VecGetArrayRead
 #define VecCUDARestoreArrayRead VecRestoreArrayRead
 #define VecCUDAGetArrayWrite VecGetArrayWrite
 #define VecCUDARestoreArrayWrite VecRestoreArrayWrite
-
-#define __global__ static
-#define __restrict__
-struct MockIndex { int x; };
-static MockIndex blockIdx, blockDim, threadIdx;            // the kernel runs one thread after the other
-#define LAUNCH(kernel, blocks, threads, ...) \
-    for (blockDim.x = threads, blockIdx.x = 0; blockIdx.x < (blocks); blockIdx.x++) \
-        for (threadIdx.x = 0; threadIdx.x < (threads); threadIdx.x++) kernel(__VA_ARGS__)
 
 enum cudssStatus_t { CUDSS_STATUS_SUCCESS, CUDSS_STATUS_ALLOC_FAILED };
 enum { CUDSS_R_32I, CUDSS_R_64F, CUDSS_MTYPE_SPD, CUDSS_MTYPE_GENERAL, CUDSS_MVIEW_UPPER, CUDSS_MVIEW_FULL, CUDSS_BASE_ZERO,

@@ -223,7 +223,7 @@ const ASSEMBLY_CPU = Ref(false)
 
 # ---- element blocks on the GPU (csrc/gpu_kernels.cu, built by csrc/build.jl) ----------------------------------------
 "With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
-use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
+use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY[])
 
 "Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
 function matrix_free_assemble3!(s, C, visc, D0, dt)

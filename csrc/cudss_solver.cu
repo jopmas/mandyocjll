@@ -12,19 +12,19 @@
 //
 // The matrix is read in the memory of the host, where mandyocjll fills it, so it also works with the matrix-free product,
 // which never copies K to the GPU. Built by csrc/build.jl in libmandyoc_cudss.so when cuDSS is found.
-// With MANDYOC_CUDSS_MOCK (test/mock) the same code runs without a GPU, with CHOLMOD and UMFPACK in the place of cuDSS.
+// With MANDYOC_CUDA_MOCK (test/mock) the same code runs without a GPU, with CHOLMOD and UMFPACK in the place of cuDSS.
 #include <petsc/private/matimpl.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
-#ifdef MANDYOC_CUDSS_MOCK
+#ifdef MANDYOC_CUDA_MOCK
 #include "cudss_mock.h"
 #else
 #include <cuda_runtime.h>
 #include <cudss.h>
 #endif
 
-#ifndef MANDYOC_CUDSS_MOCK
+#ifndef MANDYOC_CUDA_MOCK
 #define LAUNCH(kernel, blocks, threads, ...) kernel<<<blocks, threads>>>(__VA_ARGS__)
 #endif
 #define SOLVER_NAME "mandyoc_cudss"

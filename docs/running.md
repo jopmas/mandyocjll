@@ -38,8 +38,8 @@ bugs document).
 
 ## On a GPU
 
-With a PETSc built with CUDA, the 3D velocity solve runs on one GPU through PETSc options; the assembly, the
-particles and the temperature stay on the CPU, with Julia threads:
+With a PETSc built with CUDA, the velocity and temperature solves run on one GPU through PETSc options, and so do the particles
+(`csrc/particles.cu`). The assembly of the 2D matrices and of the temperature stays on the CPU, where it is a small part of a step:
 
 ```bash
 JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
@@ -48,6 +48,9 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 ```
 
 - Use 1 rank: several ranks sharing one GPU make the solve several times slower.
+- The particles are updated, moved and summed on the mesh by the GPU, in 2D and 3D, with every `rheology_model`, RK4, magmatism and
+  metamorphic reactions. They come back to the memory of the host only for the particle control, the surface and the outputs. In 3D they
+  need about 80 bytes of the GPU each; if they do not fit, the run warns and does them on the CPU. `-particles_cpu` always does.
 - `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (2D and 3D; the update is serial with magmatism) and of the 3D assembly.
   `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
   the threads.
@@ -66,7 +69,7 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 - When `make` finds `nvcc` and the PETSc has CUDA, it also builds `csrc/libmandyoc_gpu.so`. Then, with
   `-dm_vec_type cuda`, the values of the element blocks of the 3D velocity matrix are made on the GPU and go to
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
-  After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
+  After an update that changes a `csrc/*.cu`, run `make` again: with an older library the run stops with an
   error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
 - By default the GPU does not store the velocity matrix (2D or 3D): it stays in the host memory, only for the GAMG setup, and the
   GPU applies it from the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`).

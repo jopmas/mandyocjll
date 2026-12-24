@@ -28,4 +28,14 @@ that `main` had before that commit, and not what came later.
 | `fix/volume-balance` | boundary velocity that does not conserve volume: corrected in `tools/refined_mesh.py`, warned at the start of a run, and the Uzawa iterations stop when they diverge | on top of `main` 0d0a76d |
 | `fix/particle-draw-2d` | particles added in 2D drawn with a hash, as in 3D, instead of `rand_r`, which differs between macOS and Linux | on top of `main` 74e50d1 |
 | `fix/magma-position` | melt extracted above the shallowest particle that melted since the last extraction, instead of x = 0 when nothing melted in the last particle update; the position is also saved in the checkpoints | on top of `main` 5103ca4 |
+| `feat/fixed-particle-draw` | own function for the pseudorandom numbers of the particles (initial positions, added particles, `random_initial_strain`) instead of `hash` of Julia, which changed in Julia 1.13: every model starts from other particles than before | on top of `main` 5103ca4 |
+| `perf/particulas-2d` | 2D particle loops with the Julia threads, as in 3D, and particle control with sorted elements instead of a dictionary; the same results, bit by bit with one thread | on top of `main` 372f996 |
 | `gpu/cudss-2d` | direct solver of the 2D velocity on the GPU with cuDSS (`csrc/cudss_solver.cu`) | on top of `main` b84f9c0 |
+| `gpu/particulas` | update, move and sums on the mesh of the particles in CUDA, 2D and 3D (`csrc/particles.cu`, `src/gpu_particles.jl`; `-particles_cpu` keeps them in Julia) | on top of `gpu/cudss-2d` and `perf/particulas-2d` |
+
+- The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
+  the 3D magmatism.
+- `netcdf_output` alone crashes in MUMPS with more than one rank on Linux when HDF5_jll is used. `main` has the fix
+  (4704494).
+- A new feature starts from `main` in its own branch and goes back with `git merge --no-ff`, and the branch stays. To
+  change a feature that is already in `main`, bring its branch up to date with `main` first, work there and merge again.

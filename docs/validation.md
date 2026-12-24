@@ -27,8 +27,10 @@ julia --project=. test/test_options.jl
 julia test/test_random_draw.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_metamorphism.jl
-julia --project=. test/mock/build.jl /tmp/mock.so && julia --project=. test/test_cudss.jl /tmp/mock.so     # Linux, PETSc of conda
+julia --project=. test/mock/build.jl cudss /tmp/mock.so && julia --project=. test/test_cudss.jl /tmp/mock.so     # Linux, PETSc of conda
 julia --project=. test/test_cudss.jl                                                                       # on a GPU
+julia --project=. test/mock/build.jl particles /tmp/mock.so && julia --project=. test/test_gpu_particles.jl /tmp/mock.so
+julia --project=. test/test_gpu_particles.jl                                                               # on a GPU
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -42,6 +44,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_stokes.jl` | two-layer Couette flow, closed and periodic; effective weight of the FSSA | 1e-14; FSSA as intended and as in C++ |
 | `test_stokes.jl`, `test_stokes3d.jl` (Winkler) | column at rest with the open base; uniform basal displacement h (pressure shifted by -drho g h, no flow); h = A cos(2 pi x/L) (3D: times cos(2 pi y/Ly)); each closed and periodic in x | p0 = rho g L to 1e-12; velocity 3e-10 (3D: 9e-10) of the scale; pressure 1e-9; w opposite to h and \|w dt/h\| < 1; 2D on 1-2 ranks, 3D on 1, 2 and 4 |
 | `test_open_boundary.jl` | particles leaving at an open boundary | exact count, positions 1e-10 m |
+| `test_gpu_particles.jl` | update, move and sums on the mesh by the kernels of `csrc/particles.cu` against those of Julia: every `rheology_model`, Euler and RK4, periodic, ring, refined, healing, shear heating, reactions, magmatism, 2D and 3D | with the stand-in on the CPU: 1e-15, 3e-9 with magmatism (single precision) |
 | `test_particle_control.jl` | particles per element and layers after adding and removing | within the limits, same hash for any number of ranks |
 | `test_refined_mesh.jl` | refined meshes: transient diffusion and the free-slip mode on meshes stretched in x and z (spacing varying by 3), two-layer heat conduction and Couette flow on a mesh with a refined zone (interface at a node), particles on a mesh refined in x and z | order 2 (errors 2.29, 0.571, 0.143 and 0.0171, 0.00427, 0.00107); 2e-11 and 2e-14 (exact at the nodes); all particles in their element and rank, with 1 and 4 ranks |
 | `test_random_draw.jl` | pseudorandom numbers of the particles against fixed values; distribution and correlation of 10^6 numbers (no PETSc) | same values in any system and version of Julia |

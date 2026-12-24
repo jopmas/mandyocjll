@@ -83,7 +83,7 @@ the result does not depend on the number of ranks. `cpp_order = true` follows th
 candidates for the new particles.
 """
 function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :native, cpp_order = false)
-    coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64)
+    coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64; write = false)
     nx = m.Nx - 1; xs, zs = particle_elements(m, da_Veloc, location)
     own = !isempty(xs) && !isempty(zs)
     buckets = ParticleBuckets(m, coor, own ? first(zs) * nx + first(xs) : nx * (m.Nz - 1), own ? last(zs) * nx + last(xs) : -1)
@@ -127,9 +127,10 @@ function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :na
         end
     end
     # properties of the source particles, read before the removal
-    properties = [(name, T, with_field(a -> a[sources], particle_swarm, name, T)) for (name, T) in
+    properties = [(name, T, with_field(a -> a[sources], particle_swarm, name, T; write = false)) for (name, T) in
         (("layer", PInt), ("geoq_fac", Float64), ("strain_fac", Float64), ("strain_rate_fac", Float64),
         ((name, Float64) for name in melt_field_names(m))...)]
+    isempty(particles_to_remove) && isempty(new_coords) || swarm_to_host!(particle_swarm)
     for p in sort(particles_to_remove; rev = true)
         LibPETSc.DMSwarmRemovePointAtIndex(petsclib, particle_swarm, PInt(p - 1))
     end

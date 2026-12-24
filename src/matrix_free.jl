@@ -11,10 +11,10 @@
 using Libdl
 
 # ---- library of the CUDA kernels (built by csrc/build.jl) -------------------------------------------------------------
-const GPU_LIBRARY = joinpath(@__DIR__, "..", "csrc", "libmandyoc_gpu.so")
+const GPU_LIBRARY = Ref(joinpath(@__DIR__, "..", "csrc", "libmandyoc_gpu.so"))   # the tests replace it (test/mock)
 const GPU_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
 function dlsym_gpu(s)
-    GPU_HANDLE[] == C_NULL && (GPU_HANDLE[] = Libdl.dlopen(GPU_LIBRARY))
+    GPU_HANDLE[] == C_NULL && (GPU_HANDLE[] = Libdl.dlopen(GPU_LIBRARY[]))
     Libdl.dlsym(GPU_HANDLE[], s)
 end
 gpu_check(e, what) = e == 0 || error("CUDA error $e in $what")
@@ -82,7 +82,7 @@ function matrix_free_obstacle(m, ranks; mat_type = petsc_option("-mat_type"), pc
     mat_type in ("aijcusparse", ranks == 1 ? "seqaijcusparse" : "mpiaijcusparse") || return "-mat_type is not aijcusparse"
     ASSEMBLY_SETVALUES[] && return "-assembly_setvalues"
     ASSEMBLY_CPU[] && return "-assembly_cpu"
-    has_kernel = isfile(GPU_LIBRARY) && Libdl.dlsym(Libdl.dlopen(GPU_LIBRARY), :mandyoc_matrix_free_operator; throw_error = false) !== nothing
+    has_kernel = isfile(GPU_LIBRARY[]) && Libdl.dlsym(Libdl.dlopen(GPU_LIBRARY[]), :mandyoc_matrix_free_operator; throw_error = false) !== nothing
     return has_kernel ? nothing : "csrc/libmandyoc_gpu.so has no matrix-free kernel (run make)"
 end
 
@@ -229,7 +229,7 @@ end
 
 "K, and the operator that fills it and applies it on the GPU."
 function matrix_free_matrix(m, da)
-    DM_VEC_TYPE[] == "cuda" && isfile(GPU_LIBRARY) || error("-matrix_free needs -dm_vec_type cuda and the CUDA kernels (csrc/build.jl)")
+    DM_VEC_TYPE[] == "cuda" && isfile(GPU_LIBRARY[]) || error("-matrix_free needs -dm_vec_type cuda and the CUDA kernels (csrc/build.jl)")
     K, entries = element_entries_matrix(m, da)
     nel = prod(Int.(entries.grid.ne))
     return K, MatrixFreeOperator(entries..., Float64[], Cint[], zeros(nel), zeros(nel), zeros(nel),

@@ -1,6 +1,7 @@
 # Rheology (calc_visc.cpp, moveSwarm, Swarm2Mesh_2d, veloc_total, calc_pressure_2d, shift_pressure_2d).
 # Include after stokes.jl. Dimensional only.
 include("metamorphism.jl")
+include("gpu_particles.jl")
 
 "Properties of each layer (interfaces.txt), from the deepest to the shallowest."
 Base.@kwdef struct LayerProperties
@@ -123,9 +124,11 @@ z_magma_high; `no_melt` if none did); returns it updated with the particles that
 """
 function update_particles!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing, shallowest = no_melt(m))
-    shallowest = Ref(shallowest)
+    shallowest = Ref(shallowest); migrate = move
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
+        on_gpu = gpu_update_particles!(m, range, layers, swarm, da_advection, da_Thermal, (v, t, pr, rk...), dt, move, shallowest[])
+        on_gpu === nothing || return (shallowest[], migrate) = on_gpu
         V, T, Pn = local_view(da_advection, v, 2), local_view(da_Thermal, t), local_view(da_Thermal, pr)
         stages = isempty(rk) ? nothing : map(a -> local_view(da_advection, a, 2), rk)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
@@ -137,7 +140,8 @@ function update_particles!(m, range, layers, swarm, da_advection, local_velocity
             shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages; shallowest = shallowest[])
         end end end end end end
     end
-    move && LibPETSc.DMSwarmMigrate(petsclib, swarm, LibPETSc.PETSC_TRUE)
+    migrate && swarm_to_host!(swarm)
+    migrate && LibPETSc.DMSwarmMigrate(petsclib, swarm, LibPETSc.PETSC_TRUE)
     return shallowest[]
 end
 
@@ -305,6 +309,7 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
     harmonic = m.use_viscosity_harmonic_mean
     write = (ntuple(_ -> true, 11)..., false, false)
     PETSc.with_local_array!(L..., local_temperature, local_pressure_thermal_mesh; write) do arrays...
+        gpu_scatter_particles!(m, layers, swarm, da_Thermal, arrays[1:11]; T = arrays[12], Pn = arrays[13]) && return
         T, Pn = local_view(da_Thermal, arrays[12]), local_view(da_Thermal, arrays[13])
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer

@@ -108,8 +108,14 @@ const SWARM_FIELDS = (("itag", LibPETSc.PETSC_INT), ("layer", LibPETSc.PETSC_INT
 const MELT_FIELDS = ("X", "Phi", "dPhi")
 melt_field_names(m) = m.use_magmatism ? MELT_FIELDS : ()
 
-"Calls `f` with the field as a Julia Array and returns it to PETSc, even if `f` throws."
-function with_field(f, swarm, name, ::Type{T}) where {T}
+const GPU_PARTICLES = Ref{Any}(nothing)      # copy of the particles on the GPU (gpu_particles.jl)
+
+"""
+Calls `f` with the field as a Julia Array and returns it to PETSc, even if `f` throws. `write = false`: `f` only reads it, so a copy
+on the GPU remains valid.
+"""
+function with_field(f, swarm, name, ::Type{T}; write = true) where {T}
+    GPU_PARTICLES[] === nothing || field_to_host!(GPU_PARTICLES[], swarm, name, write)
     n = LibPETSc.DMSwarmGetLocalSize(petsclib, swarm)
     bs, type, ptr = LibPETSc.DMSwarmGetField(petsclib, swarm, name)
     try

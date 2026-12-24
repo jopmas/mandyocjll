@@ -92,7 +92,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     ASSEMBLY_CPU[] = "-assembly_cpu" in petsc_options                  # also of mandyocjll (3D GPU, stokes3d.jl)
     # also of mandyocjll (GPU, choose_matrix_free! in matrix_free.jl); nothing: automatic
     matrix_free = "-no_matrix_free" in petsc_options ? false : "-matrix_free" in petsc_options ? true : nothing
-    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues", "-assembly_cpu", "-matrix_free", "-no_matrix_free")), petsc_options)
+    particles_cpu = "-particles_cpu" in petsc_options                  # also of mandyocjll (GPU, gpu_particles.jl)
+    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues", "-assembly_cpu", "-particles_cpu", "-matrix_free", "-no_matrix_free")), petsc_options)
     ivec = findfirst(==("-dm_vec_type"), petsc_options)               # read by mandyocjll (no DMSetFromOptions)
     DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
@@ -135,6 +136,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     m.winkler_foundation && say(@sprintf("Winkler foundation at the base: winkler_delta_rho = %g kg/m3, winkler_theta = %g",
         m.winkler_delta_rho, m.winkler_theta))                       # WINKLER
     choose_matrix_free!(m, np, matrix_free, say)
+    choose_gpu_particles!(m, particles_cpu, say)
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
     T_initial = Int(num("T_initial", 0))

@@ -202,10 +202,12 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location
         end
         n = length(data[2])
     end
+    swarm_to_host!(s.particle_swarm)
     LibPETSc.DMSwarmSetLocalSizes(P, s.particle_swarm, PInt(n), PInt(4))
     for (q, (name, T, _)) in enumerate(fields)
         with_field(a -> (a .= data[q]; nothing), s.particle_swarm, name, T)
     end
+    swarm_to_host!(s.particle_swarm)
     LibPETSc.DMSwarmMigrate(P, s.particle_swarm, LibPETSc.PETSC_TRUE)
     # model state
     s.time = gf("time"); s.time_step_seconds = gf("time_step_seconds"); s.first_velocity_computed = g("first_velocity_computed") == "true"
