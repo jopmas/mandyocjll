@@ -78,6 +78,27 @@ function melt_volume_error()
     return maximum(errs)
 end
 
+"""
+The same with a refined mesh, whose first and last elements have different sizes: the trapezoidal rule in x and z
+with the r/R weight. Phi = 1 (the whole area of the ring) and Phi only at the seam (the columns i = 0 and Nx - 1).
+"""
+function melt_volume_error_refined()
+    errs = map(Iterators.product((true, false), (true, false))) do (ring, everywhere)
+        Lx = (ring ? 2pi : pi / 4) * R; Nx, Nz = 65, 15
+        x_nodes = Lx .* (range(0, 1, length = Nx) .^ 1.5); z_nodes = -D .* (range(1, 0, length = Nz) .^ 1.3)
+        x_nodes[end] = Lx
+        m = M.ModelParameters(; Nx, Nz, Lx, domain_depth = D, geometry = :annulus, outer_radius = R, periodic_boundary = ring,
+            x_nodes, z_nodes)
+        dT = M.create_thermal_mesh(m)
+        Phi = M.fill_field!(M.LibPETSc.DMCreateGlobalVector(M.P, dT), dT, (i, k) -> everywhere || i == 0 || i == Nx - 1 ? 1.0 : 0.0)
+        width = everywhere ? Lx : (x_nodes[2] - x_nodes[1] + x_nodes[end] - x_nodes[end-1]) / 2
+        w(z) = (R + z) / R                       # linear in z: the trapezoidal rule is exact
+        expected = width * D * (w(-D) + w(0.0)) / 2
+        abs(M.melt_volume_annulus(m, dT, Phi) / expected - 1)
+    end
+    return maximum(errs)
+end
+
 function main()
     M.PETSc.initialize(M.P)
     for rk4 in (false, true)
@@ -102,6 +123,8 @@ function main()
         r, dmean, seam))
     e = melt_volume_error()
     report(e < 1e-12, @sprintf("annulus, volume of melt (Phi = 1): relative error %.1e", e))
+    e = melt_volume_error_refined()
+    report(e < 1e-12, @sprintf("annulus with a refined mesh, volume of melt (Phi = 1, and only at the seam): relative error %.1e", e))
     M.PETSc.finalize(M.P)
 end
 main()
