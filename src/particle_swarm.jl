@@ -1,6 +1,7 @@
 using PETSc, MPI, OffsetArrays
 using PETSc: LibPETSc
 include("parameters.jl")
+include("random_draw.jl")
 
 const petsclib = first(l for l in PETSc.petsclibs if PETSc.scalartype(l) === Float64)
 const PInt = PETSc.inttype(petsclib)          # PetscInt: 32 or 64 bits, depending on PETSc
@@ -115,10 +116,6 @@ function with_field(f, swarm, name, ::Type{T}) where {T}
         LibPETSc.DMSwarmRestoreField(petsclib, swarm, name, bs, type)
     end
 end
-
-# pseudorandom number that depends only on the particle: the initial position does not
-# change with the number of ranks (rand_r in Mandyoc depends on the rank)
-unit_random(seed, id, k) = (hash((seed, id, k)) >> 11) * 2.0^-53 - 0.5
 
 function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, init = (x, z, id) -> (id % 7, 1.5id))
     si, sk, _, milocal, mklocal, _ = LibPETSc.DMDAGetCorners(petsclib, da_Veloc)

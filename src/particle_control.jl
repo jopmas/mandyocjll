@@ -10,8 +10,8 @@ function particle_elements(m, da_Veloc, location)
 end
 
 """
-Ten candidate positions for a new particle in element (i, k). As in 3D (`candidate_points3`), they come from a hash
-of the step and of the element, so they do not depend on the number of ranks or on the operating system. With
+Ten candidate positions for a new particle in element (i, k). As in 3D (`candidate_points3`), they come from `unit_random`
+with the step and the element, so they do not depend on the number of ranks or on the operating system. With
 `cpp_order = true`, the sequence of the C++ code with 1 rank: `rand_r` of the C library, which differs between macOS
 and Linux.
 """
