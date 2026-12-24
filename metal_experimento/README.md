@@ -198,3 +198,53 @@ mpiexec -n 10 julia -t 1 --project=$EXP $EXP/mandyocjll_metal.jl -seed 0,2 -stra
 mesmo algoritmo na CPU. Limites: só malhas uniformes, sem `periodic_boundary`. O ambiente deste diretório precisa
 do `LocalPreferences.toml` do mandyocjll (MPI e PETSc do conda `tapioca`). `run_model2.sh` e `run_benchmarks.sh`
 refazem as rodadas desta seção.
+
+## 9. Etapas 2 e 3: partículas na GPU e V-ciclo alimentado por todos os processos (18/12/2026)
+
+**Estado:** código pronto e conferido contra a CPU; **ainda não validado contra o solver direto** e **sem medidas de
+tempo em condições limpas** (ver o fim da seção).
+
+### O que mudou
+
+- **Etapa 3, `metal_pc.jl`:** um perfil por processo (`-log_view :detail.py:ascii_info_detail`) mostrou que, em 10
+  processos, os outros 9 esperavam o processo 0 nas dispersões para a ordem natural e na montagem do multigrid. Agora os
+  processos escrevem o resíduo e leem a correção direto em memória compartilhada do MPI-3 (`MPI_Win_allocate_shared`,
+  todos no mesmo Mac), com uma barreira entre a escrita, o V-ciclo e a leitura; o mesmo vale para a viscosidade, a máscara
+  e a diagonal de K no setup. Custo: 0,1 ms por aplicação, contra ~1,4 ms das dispersões. O resultado é **idêntico bit a
+  bit** ao caminho antigo (conferido no model2, 4 processos). `-metal_mg_gather` volta ao caminho antigo. Como a GPU é uma
+  só, o V-ciclo continua sendo calculado uma vez (no processo 0): repartir a malha entre processos que dividem a mesma
+  GPU não reduz o trabalho dela. Um V-ciclo distribuído com troca de bordas só faz sentido com uma GPU por processo
+  (cluster), e não foi feito.
+- **Setup do pré-condicionador:** medido por fase; fora a primeira chamada (5 a 10 s de compilação, com os outros
+  processos parados), cada setup custa ~60 ms (λmax 27 ms, Cholesky do nível grosso 14 ms, engrossar η 8 ms). `WARM=1`
+  no `run_case.sh` roda o processo 0 com 2 threads e compila o multigrid numa tarefa à parte durante a montagem do
+  modelo (**não testado em rodada completa**).
+- **Etapa 2, `metal_particles.jl` (`-metal_particles`):** a atualização das partículas 3D (T, P, taxa de deformação,
+  viscosidade em logaritmo, movimento de Euler) e a soma das partículas na malha (atômicos em Float32) rodam na GPU, cada
+  processo com as suas partículas. O elemento e a posição dentro dele são calculados em Float64 na CPU; posição e
+  deformação acumulam em Float64 na CPU. Ganchos `PARTICLE_UPDATE_HOOK` e `PARTICLE_MESH_HOOK` no `src/` (sem eles nada
+  muda); fora do caso coberto (malha uniforme, sem periodic_boundary, magmatismo, strain_healing ou RK4, rheology_model
+  0, 9 ou 19) volta à CPU. `-metal_particles_check` compara com a CPU: viscosidade 3e-5 (|Δ ln η| ≤ 1,5e-4, e 3e-5 onde
+  ε̇ > 1e-3 ε̇máx), somas na malha ~1e-6. Com atômicos a ordem das somas muda entre rodadas.
+- **Montagem da matriz de Stokes:** fica na CPU. A GPU do M4 não tem Float64 e K precisa dele no FGMRES externo; calcular
+  as entradas em Float32 e convertê-las custa o mesmo que calculá-las na CPU. É ~4% do tempo no model2.
+
+### Medidas preliminares (model2, 201 × 9 × 41, 20 passos; `run_etapas23.sh`, `analisa_etapas23.py`)
+
+| rodada | total (s) | passos 1–20 (s) | Uzawa | PartAtualiza | PartMove |
+|---|---:|---:|---:|---:|---:|
+| Metal, dispersões para o processo 0, 10 proc. | 68,2 | 31,3 | 35,1 | 3,1 | 5,4 |
+| Metal, memória compartilhada, 10 proc. | 61,9 | 26,8 | 31,9 | 3,0 | 5,1 |
+| + partículas na GPU, 10 proc. | 58,3 | 25,6 | 28,1 | 6,4* | 1,7 |
+| Metal, memória compartilhada, 1 proc. | 128,5 | 86,7 | 23,7 | 21,8 | 34,8 |
+| + partículas na GPU, 1 proc. | 112,6 | 79,3 | 37,8 | 8,0 | 9,2 |
+
+\* inclui ~4 s de compilação dos núcleos na primeira chamada. Campos no passo 20 contra o GAMG em 10 processos: vx
+8e-4 a 1,2e-3, vz 8e-3 a 1,1e-2, pressão 1,3e-5, a mesma ordem da diferença entre GAMG em 1 e em 10 processos.
+
+**Ressalvas:** a rodada de referência do GAMG desta série falhou, e a partir das 16h40 de 18/12 outras rodadas do
+mandyocjll (14 processos) ocuparam o Mac; as de 4 processos ficaram inválidas e não estão na tabela, e as de 10 e 1
+processo podem ter sofrido alguma interferência (a mesma rodada "dispersões, 10 proc." deu 58,5 s em 16/12 e 68,2 s aqui).
+**Falta:** (1) validação contra o solver direto (`-veloc_ksp_type gmres -veloc_pc_type lu
+-veloc_pc_factor_mat_solver_type mumps`; com `preonly` o PETSc recusa o chute inicial não nulo); (2) repetir
+`run_etapas23.sh` com o Mac livre, incluindo o GAMG e 4 processos; (3) testar `WARM=1`.

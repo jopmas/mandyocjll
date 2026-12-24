@@ -12,7 +12,7 @@
 #   -metal_mg_check            na primeira montagem, compara K*x do PETSc com o operador do multigrid (deve dar ~1e-16)
 #   -metal_mg_log ARQUIVO      CSV com uma linha por solução de velocidade (iterações e tempo)
 
-using KernelAbstractions, Metal, LinearAlgebra, Printf, MPI
+using KernelAbstractions, Metal, LinearAlgebra, Printf, MPI, Random
 const KA = KernelAbstractions
 include(joinpath(@__DIR__, "MetalMG.jl"))
 using .MetalMG
@@ -46,6 +46,7 @@ Base.@kwdef mutable struct MetalPC
     shared::Bool = true
     shm::Any = nothing
     t_feed::Float64 = 0.0
+    warmup::Any = nothing          # tarefa que compila o multigrid no processo 0 enquanto o modelo é montado
 end
 const STATE = Ref{MetalPC}()
 
@@ -131,6 +132,7 @@ end
 
 function setup!(st::MetalPC, s)
     t0 = time()
+    st.warmup === nothing || (fetch(st.warmup); st.warmup = nothing)
     m = s.m; D = m.dimensions
     m.periodic_boundary && error("-metal_mg: periodic_boundary não é suportado")
     MJ.uniform_mesh(m) || error("-metal_mg: só malhas uniformes")
@@ -245,6 +247,24 @@ function pc_apply(pc::Ptr{Cvoid}, xptr::Ptr{Cvoid}, yptr::Ptr{Cvoid})::Cint
 end
 const APPLY_PTR = Ref{Ptr{Cvoid}}(C_NULL)
 
+"""
+Compila os núcleos do multigrid num problema pequeno (3D), numa tarefa à parte no processo 0: com `julia -t 2` nesse
+processo, a compilação (~5 s) acontece enquanto o modelo é montado, e não no primeiro setup, com os outros parados.
+"""
+function warmup(st::MetalPC)
+    nodes = (17, 5, 9); h = (1.0, 1.0, 1.0)
+    eta = 1 .+ rand(MersenneTwister(0), 16, 4, 8); msk = ones(3, nodes...)
+    msk[:, 1, :, :] .= 0
+    mg = build_mg(st.backend, st.T, nodes, h, eta, msk; cheb = st.cheb, min_dofs = 200)
+    views = st.backend isa MetalBackend ?
+        (g -> (vec(unsafe_wrap(Array, g.levels[1].b)), vec(unsafe_wrap(Array, g.levels[1].x)))) : (g -> (vec(g.levels[1].b), vec(g.levels[1].x)))
+    p = MGPrec(mg, msk; host_views = views)
+    r = randn(length(msk)); z = similar(r)
+    precondition!(z, p, r)
+    empty!(MetalMG.TIMES)
+    return nothing
+end
+
 "Liga o pré-condicionador ao mandyocjll; options = as opções da linha de comando (as -metal_mg* são retiradas)."
 function install_metal_pc!(options)
     rest = String[]; st = MetalPC(); on = false; i = 1
@@ -265,6 +285,7 @@ function install_metal_pc!(options)
     APPLY_PTR[] = @cfunction(pc_apply, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}))
     STATE[] = st
     MJ.VELOCITY_PC_HOOK[] = s -> setup!(st, s)
+    rank0() && Threads.nthreads() > 1 && (st.warmup = Threads.@spawn warmup(st))
     return rest, st
 end
 

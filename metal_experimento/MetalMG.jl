@@ -75,7 +75,7 @@ struct SymCSR
 end
 Base.size(A::SymCSR) = (A.n, A.n); Base.size(A::SymCSR, i) = A.n; Base.eltype(::SymCSR) = Float64
 function LinearAlgebra.mul!(y::AbstractVector, A::SymCSR, x::AbstractVector)
-    Threads.@threads :static for r in 1:A.n
+    Threads.@threads for r in 1:A.n
         s = 0.0
         @inbounds for p in A.rowptr[r]:A.rowptr[r+1]-1; s += A.val[p] * x[A.col[p]]; end
         @inbounds y[r] = s
@@ -99,7 +99,7 @@ function assemble_csr(nodes::NTuple{N, Int}, eta, Kref, mask, extra = nothing) w
     end
     rowptr = [1; 1 .+ cumsum(count)]
     col = zeros(Int32, rowptr[end] - 1); val = zeros(rowptr[end] - 1)
-    Threads.@threads :static for C in CartesianIndices(nodes)
+    Threads.@threads for C in CartesianIndices(nodes)
         I = Tuple(C)
         loc = zeros(D, ntuple(_ -> 3, N)...)
         for c in 1:D
@@ -583,10 +583,10 @@ end
 LinearAlgebra.mul!(z::AbstractVector, P::MGPrec, r::AbstractVector) = precondition!(z, P, r)
 
 function to_prec!(h, r, fixed, s)
-    Threads.@threads :static for i in eachindex(h); @inbounds h[i] = fixed[i] ? zero(eltype(h)) : eltype(h)(s * r[i]); end
+    Threads.@threads for i in eachindex(h); @inbounds h[i] = fixed[i] ? zero(eltype(h)) : eltype(h)(s * r[i]); end
 end
 function finish_prec!(z, r, fixed, h, s)
-    Threads.@threads :static for i in eachindex(z); @inbounds z[i] = fixed[i] ? r[i] : s * Float64(h[i]); end
+    Threads.@threads for i in eachindex(z); @inbounds z[i] = fixed[i] ? r[i] : s * Float64(h[i]); end
 end
 
 end # module

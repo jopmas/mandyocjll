@@ -9,5 +9,10 @@ d=$RUNS/$name; rm -rf $d; mkdir -p $d
 cp $RUNS/model2_base/*.txt $d/
 sed -i '' "s/^step_max = .*/step_max = $steps/" $d/param.txt
 [ -n "$PRINT" ] && sed -i '' "s/^step_print = .*/step_print = $PRINT/" $d/param.txt    # PRINT=N: saídas a cada N passos
-cd $d && $MPIEXEC -n $np julia -t 1 --project=$EXP $EXP/mandyocjll_metal.jl -seed 0,2 -strain_seed 0.0,1.0 -log_view "$@" > run.log 2>&1
+J="julia --project=$EXP $EXP/mandyocjll_metal.jl -seed 0,2 -strain_seed 0.0,1.0 -log_view"
+if [ -n "$WARM" ] && [ $np -gt 1 ]; then   # WARM=1: o processo 0 com 2 threads (compila o multigrid em paralelo)
+  cd $d && $MPIEXEC -n 1 julia -t 2 ${J#julia} "$@" : -n $((np-1)) julia -t 1 ${J#julia} "$@" > run.log 2>&1
+else
+  cd $d && $MPIEXEC -n $np julia -t 1 ${J#julia} "$@" > run.log 2>&1
+fi
 echo "$name: $(grep 'tempo total' run.log)"

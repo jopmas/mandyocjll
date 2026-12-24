@@ -143,7 +143,7 @@ function upload_local!(g, name, be, da, vec, dof, scale)
     d = ensure_field!(g, name, be, Float32, dims)
     MJ.PETSc.with_local_array!(vec; write = false) do a
         h = host(d)
-        Threads.@threads :static for q in eachindex(a); @inbounds h[q] = Float32(scale * a[q]); end
+        Threads.@threads for q in eachindex(a); @inbounds h[q] = Float32(scale * a[q]); end
     end
     return d, (gx, gy, gz)
 end
@@ -174,7 +174,7 @@ function gpu_update_particles3!(m, range, layers, swarm, da_advection, local_vel
     MJ.with_field(swarm, MJ.PIC_COORDINATES, Float64) do coor
         MJ.with_field(swarm, "layer", MJ.PInt) do layer
         MJ.with_field(swarm, "strain_fac", Float64) do strain
-            Threads.@threads :static for p in 1:n
+            Threads.@threads for p in 1:n
                 @inbounds begin
                     i, j, k, rx, ry, rz, z = MJ.locate3(m, coor[3p-2], coor[3p-1], coor[3p])   # em Float64, como na CPU
                     hc[1, p] = rx; hc[2, p] = ry; hc[3, p] = rz; hc[4, p] = z
@@ -194,7 +194,7 @@ function gpu_update_particles3!(m, range, layers, swarm, da_advection, local_vel
     MJ.with_field(swarm, "geoq_fac", Float64) do viscosity
     MJ.with_field(swarm, "strain_fac", Float64) do strain
     MJ.with_field(swarm, "strain_rate_fac", Float64) do strain_rate
-        Threads.@threads :static for p in 1:n
+        Threads.@threads for p in 1:n
             @inbounds begin
                 e2 = iv * Float64(he[p])
                 strain[p] += dt * e2; strain_rate[p] = e2
@@ -279,7 +279,7 @@ function gpu_particles_to_mesh3!(m, layers, swarm, da_Thermal, L)
         rmax = n == 0 ? 0.0 : maximum(abs, rate)
         rs[] = MPI.Allreduce(rmax, max, MPI.COMM_WORLD); rs[] = rs[] > 0 ? rs[] : 1.0
         ir = 1 / rs[]; iv = 1 / vs
-        Threads.@threads :static for p in 1:n
+        Threads.@threads for p in 1:n
             @inbounds begin
                 i, j, k, rx, ry, rz, z = MJ.locate3(m, coor[3p-2], coor[3p-1], coor[3p])   # em Float64, como na CPU
                 hc[1, p] = rx; hc[2, p] = ry; hc[3, p] = rz; hc[4, p] = z
@@ -299,7 +299,7 @@ function gpu_particles_to_mesh3!(m, layers, swarm, da_Thermal, L)
     MJ.PETSc.with_local_array!(L...) do arrays...
         for q in 1:8
             a = arrays[q]; sq = scale[q]
-            Threads.@threads :static for c in eachindex(a); @inbounds a[c] = sq * Float64(hS[q, c]); end
+            Threads.@threads for c in eachindex(a); @inbounds a[c] = sq * Float64(hS[q, c]); end
         end
         for q in 9:11; fill!(arrays[q], 0.0); end
     end
