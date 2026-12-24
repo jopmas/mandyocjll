@@ -33,6 +33,20 @@ The image is tied to the code, the packages and the PETSc/MPI preferences (a che
 `bin/mandyocjll.stamp`). After a change of `src/`, of `Project.toml`/`Manifest.toml` or of `LocalPreferences.toml`,
 `mandyocjll` warns that the image is out of date and runs without it; run `make image` again.
 
+## cuDSS
+
+The direct solver on the GPU needs [cuDSS](https://developer.nvidia.com/cudss) 1.0 or newer, for the CUDA of PETSc, besides `nvcc` and a
+PETSc with CUDA. Any of these works, and then `make shim`:
+
+```bash
+conda install -c conda-forge libcudss-dev                       # found in the active environment
+pip download --no-deps nvidia-cudss-cu12 -d /tmp/cudss          # or cu13: unzip the wheel and give its folder
+unzip /tmp/cudss/*.whl -d ~/opt/cudss
+CUDSS_DIR=$HOME/opt/cudss/nvidia/cu12 make shim
+```
+
+`make` prints `csrc/libmandyoc_cudss.so` when it was built. `test/test_cudss.jl` checks it.
+
 ## Using the PETSc and the MPI of conda
 
 The MPICH that comes with MPI.jl on macOS uses TCP only: a 1 MB message between two processes takes about 1260 µs,

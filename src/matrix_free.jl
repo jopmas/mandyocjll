@@ -2,7 +2,7 @@
 # periodic, box or annulus, with any number of ranks. Included by stokes.jl. It is the default on
 # the GPU (choose_matrix_free!): -no_matrix_free stores K.
 #
-# K stays in the memory of the host, for the setup of the GAMG, and MatMult(K, x, y) runs on the GPU with the element
+# K stays in the memory of the host, for the setup of the GAMG or the factorization of cuDSS, and MatMult(K, x, y) runs on the GPU with the element
 # matrices: the same operator, without its 18 (2D) or 81 (3D) entries per row on the GPU. The matrix products of the GAMG
 # must run on the CPU (MATRIX_FREE_OPTIONS), or PETSc copies K to the GPU.
 #
@@ -42,9 +42,43 @@ function petsc_option(name)
     return set[] == 0 ? nothing : GC.@preserve text unsafe_string(pointer(text))
 end
 
+# ---- direct solver on the GPU (cuDSS, csrc/cudss_solver.cu) -----------------------------------------------------------
+const CUDSS_LIBRARY = Ref(joinpath(@__DIR__, "..", "csrc", "libmandyoc_cudss.so"))   # the tests replace it (test/mock)
+const CUDSS_SOLVER = "mandyoc_cudss"                                   # its name in PETSc
+const CUDSS_REGISTERED = Ref(false)
+
+"Adds cuDSS to the solver packages of PETSc; false if its library was not built."
+function register_cudss()
+    CUDSS_REGISTERED[] && return true
+    isfile(CUDSS_LIBRARY[]) || return false
+    petsc_check(ccall(Libdl.dlsym(Libdl.dlopen(CUDSS_LIBRARY[]), :mandyoc_register_cudss), Cint, ()))
+    return CUDSS_REGISTERED[] = true
+end
+
+"""
+Package of the direct solver of the velocity: cuDSS in 2D with the vectors on the GPU and one rank, if it was built; MUMPS (on the
+CPU) otherwise. In 3D the factors seldom fit in the memory of a GPU, so cuDSS is only used there if the options ask for it.
+"""
+direct_solver_package(m, ranks) = m.dimensions == 2 && DM_VEC_TYPE[] == "cuda" && ranks == 1 && register_cudss() ? CUDSS_SOLVER : "mumps"
+
+"Sets the direct solver of the parameters (solver = direct) in the KSP of the velocity; the options may replace it."
+function set_direct_solver!(m, ksp)
+    register_cudss()                                                   # also for the options
+    m.use_direct_solver || return
+    pc = LibPETSc.KSPGetPC(P, ksp)
+    LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, direct_solver_package(m, MPI.Comm_size(MPI.COMM_WORLD)))
+end
+
+"Whether the velocity is solved with cuDSS, from the parameters and the options."
+function uses_cudss(m, ranks; pc_type = petsc_option("-veloc_pc_type"), package = petsc_option("-veloc_pc_factor_mat_solver_type"))
+    something(pc_type, m.use_direct_solver ? "lu" : "") == "lu" || return false
+    default = m.use_direct_solver ? direct_solver_package(m, ranks) : ""
+    return something(package, default) == CUDSS_SOLVER
+end
+
 "Why the velocity matrix has to be stored on the GPU, or nothing if its product can be matrix-free."
 function matrix_free_obstacle(m, ranks; mat_type = petsc_option("-mat_type"), pc_type = petsc_option("-veloc_pc_type"))
-    pc_type == "gamg" || return "-veloc_pc_type is not gamg"
+    pc_type == "gamg" || uses_cudss(m, ranks; pc_type) || return "-veloc_pc_type is not gamg"      # both read K in the host
     mat_type in ("aijcusparse", ranks == 1 ? "seqaijcusparse" : "mpiaijcusparse") || return "-mat_type is not aijcusparse"
     ASSEMBLY_SETVALUES[] && return "-assembly_setvalues"
     ASSEMBLY_CPU[] && return "-assembly_cpu"
@@ -58,6 +92,7 @@ Sets MATRIX_FREE and the PETSc options it needs, before the matrices are created
 """
 function choose_matrix_free!(m, ranks, request, say)
     MATRIX_FREE[] = false
+    uses_cudss(m, ranks) && say("velocity: direct solver on the GPU (cuDSS)")
     if DM_VEC_TYPE[] != "cuda"
         request === true && error("-matrix_free needs -dm_vec_type cuda")
         return
