@@ -83,6 +83,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
     if m.use_direct_solver
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
+        LibPETSc.KSPSetType(P, ksp, "preonly")                     # see single_solve
     end
     s = StokesSolver(m, ElementSizes{StokesElement, 3}((dx, dz, zb) -> StokesElement(m, ElementMatrices(m, dx, dz, zb))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
@@ -251,15 +252,44 @@ end
 # -uzawa_monitor (set in run_scenario): prints the residual of each Uzawa iteration and the iterations of each call
 const UZAWA_MONITOR = Ref(false)
 
+"""
+With the direct solver each solve with K is one forward and backward substitution (KSP preonly). GMRES, the type of
+PETSc when none is given (as in the C++ code), needs three for the same solution: the norm of the right side, the
+initial residual and its only iteration. `-veloc_ksp_type gmres` restores it.
+"""
+single_solve(s) = LibPETSc.KSPGetType(P, s.velocity_ksp) == "preonly"
+
+"""
+One step of iterative refinement of K x = b, once per Stokes problem. The correction measures the error of the
+factorization; if it is larger than rtol, the solves go back to GMRES for the rest of the run.
+"""
+function check_factorization!(s, b, x)
+    L, r, d = LibPETSc, s.gs_vec, s.uk_vec                                 # work vectors, not in use before the iterations
+    L.MatMult(P, s.velocity_stiffness_matrix, x, r)
+    L.VecAYPX(P, r, -1.0, b)                                               # r = b - K x
+    solve_velocity!(s, r, d)
+    L.VecAXPY(P, x, 1.0, d)
+    correction, solution = Float64(L.VecNorm(P, d, L.NORM_2)), Float64(L.VecNorm(P, x, L.NORM_2))
+    UZAWA_MONITOR[] && MPI.Comm_rank(MPI.COMM_WORLD) == 0 && println("  direct solver: relative correction ", correction / solution)
+    correction <= max(s.m.solver_relative_tolerance, 1e-10) * solution && return nothing
+    MPI.Comm_rank(MPI.COMM_WORLD) == 0 && @warn "the direct solver is not accurate enough alone: using GMRES with it" correction / solution
+    L.KSPSetType(P, s.velocity_ksp, "gmres")
+    L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, L.PETSC_TRUE)
+    solve_velocity!(s, b, x)
+    return nothing
+end
+
 "Uzawa conjugate gradients on the pressure (solve_veloc), after the assembly; `scale` converts the residual to Mandyoc."
 function uzawa!(s, velocity_next, pressure, scale, max_iterations)
     L, K, G = LibPETSc, s.velocity_stiffness_matrix, s.pressure_gradient_matrix
     M, mask = s.uzawa_preconditioner, s.velocity_bc_mask
     L.KSPSetOperators(P, s.velocity_ksp, K, K)
     L.KSPSetFromOptions(P, s.velocity_ksp)
-    L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, L.PETSC_TRUE)
+    single = single_solve(s)
+    L.KSPSetInitialGuessNonzero(P, s.velocity_ksp, single ? L.PETSC_FALSE : L.PETSC_TRUE)
     L.KSPSetTolerances(P, s.velocity_ksp, s.m.solver_relative_tolerance, 1e-50, 1e5, PInt(10000))
     solve_velocity!(s, s.velocity_rhs_pressure, velocity_next)             # K V0 = F
+    single && check_factorization!(s, s.velocity_rhs_pressure, velocity_next)
     L.VecPointwiseMult(P, velocity_next, velocity_next, mask)
     L.VecAXPY(P, velocity_next, 1.0, s.velocity_bc_values)
     L.MatMultTranspose(P, G, velocity_next, s.rk_vec2)                     # r0 = G^T V0

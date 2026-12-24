@@ -89,6 +89,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     if m.use_direct_solver
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
+        LibPETSc.KSPSetType(P, ksp, "preonly")                     # see single_solve
     end
     s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
         LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,

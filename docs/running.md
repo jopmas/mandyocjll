@@ -31,7 +31,8 @@ ln -s ~/opt/mandyocjll/bin/mandyocjll ~/.local/bin/
 | `-Px N`, `-Py N`, `-Pz N` | number of ranks in x, y (3D) and z (default: chosen by PETSc) |
 | `-h`, `--help` | help |
 
-Any other option goes to PETSc (e.g. `-log_view`, `-veloc_ksp_view`). `-strain_seed_constant`, accepted by the C++
+Any other option goes to PETSc (e.g. `-log_view`, `-veloc_ksp_view`). With `solver = direct` the velocity is solved with one
+substitution per Uzawa iteration (`-veloc_ksp_type gmres` restores the three of GMRES, with the same solution). `-strain_seed_constant`, accepted by the C++
 code where it has no effect, is ignored. A layer with `weakening_seed` in `interfaces.txt` uses that value instead of
 `-strain_seed`. A layer of `-seed` that does not exist stops the run (the C++ code writes out of the array, see the
 bugs document).
