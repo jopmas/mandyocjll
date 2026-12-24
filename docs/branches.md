@@ -27,6 +27,7 @@ that `main` had before that commit, and not what came later.
 | `feat/unknown-options` | warning about unknown options in `param.txt` and `interfaces.txt` | on top of `main` d7acb71 |
 | `fix/volume-balance` | boundary velocity that does not conserve volume: corrected in `tools/refined_mesh.py`, warned at the start of a run, and the Uzawa iterations stop when they diverge | on top of `main` 0d0a76d |
 | `fix/particle-draw-2d` | particles added in 2D drawn with a hash, as in 3D, instead of `rand_r`, which differs between macOS and Linux | on top of `main` 74e50d1 |
+| `fix/magma-position` | melt extracted above the shallowest particle that melted since the last extraction, instead of x = 0 when nothing melted in the last particle update; the position is also saved in the checkpoints | on top of `main` 5103ca4 |
 | `feat/fixed-particle-draw` | own function for the pseudorandom numbers of the particles (initial positions, added particles, `random_initial_strain`) instead of `hash` of Julia, which changed in Julia 1.13: every model starts from other particles than before | on top of `main` 5103ca4 |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
