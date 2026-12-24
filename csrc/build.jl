@@ -46,7 +46,7 @@ if isfile(gpu_library)
         println("no direct solver on the GPU (cuDSS not found; see docs/installation.md)")
     else
         dir, lib = first(found)
-        run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $cudss_solver $(joinpath(@__DIR__, "cudss_solver.cu")) $("-I" .* includes) -I$(joinpath(dir, "include")) $lib -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path)) -Xlinker -rpath -Xlinker $(dirname(lib))`)
+        run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $cudss_solver $(joinpath(@__DIR__, "cudss_solver.cu")) $("-I" .* includes) -I$(joinpath(dir, "include")) -Xlinker $lib -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path)) -Xlinker -rpath -Xlinker $(dirname(lib))`)
         println(cudss_solver)
     end
 end
