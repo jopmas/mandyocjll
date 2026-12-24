@@ -55,6 +55,13 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
+## Features on the GPU
+
+`python test/gpu_features.py OUT` runs a small rift (201 x 76 nodes, 4 steps) with one feature at a time on the CPU and on the GPU and
+compares the last output: RK4, `variable_bcv`, `multi_velocity`, Winkler, eclogite, surface processes, magmatism with extraction,
+refined mesh (also with 2 ranks), strain healing, `basal_heat`, rheologies 0 and 19, NetCDF and restart. With `--gpu-options ""` it
+compares 1 rank with several on the CPU, without a GPU: all pass, with velocities within 1e-5 (relative L2 norm), and the restarted run is identical.
+
 ## Comparisons with the C++ code
 
 Thermal step of a rift (201 × 51 nodes, with advection, radiogenic and adiabatic heating): maximum difference
