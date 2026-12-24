@@ -27,7 +27,9 @@ petsc_cuda = any(includes) do d
     f = joinpath(d, "petscconf.h"); isfile(f) && occursin("#define PETSC_HAVE_CUDA 1", read(f, String))
 end
 if !Sys.isapple() && nvcc !== nothing && petsc_cuda
-    run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $gpu_library $(joinpath.(@__DIR__, ["gpu_memory.cu", "gpu_kernels.cu", "matrix_free.cu", "particles.cu"])) $("-I" .* includes) -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path))`)
+    # atomicAdd of doubles (particles.cu) needs sm_60; the default of the nvcc of CUDA 12 is sm_52, and CUDA 13 has no sm_60, but a newer default
+    architecture = occursin("compute_60", read(`$nvcc --list-gpu-arch`, String)) ? `-arch=sm_60` : ``
+    run(`$nvcc $architecture -O3 -shared -Xcompiler -fPIC -cudart shared -o $gpu_library $(joinpath.(@__DIR__, ["gpu_memory.cu", "gpu_kernels.cu", "matrix_free.cu", "particles.cu"])) $("-I" .* includes) -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path))`)
     println(gpu_library)
 else
     rm(gpu_library; force = true)
