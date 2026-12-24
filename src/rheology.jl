@@ -104,11 +104,11 @@ Updates the strain rate, the accumulated strain, the viscosity and the melt of t
 if `move`: Euler with `local_velocity`, or RK4 with the local velocities at the start and at the end of the step
 (`runge_kutta_4 = (V0, V1)`); all from `da_advection`. Without `move`, dt only accumulates strain.
 Returns the position (x, z) of the shallowest particle that melted in this call (x_magma_high, z_magma_high),
-or (0, -depth) if none did.
+or (0, -Inf) if none did (`no_melt`).
 """
 function update_particles!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
-    shallowest = Ref((0.0, -m.domain_depth))
+    shallowest = Ref((0.0, -Inf))
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view(da_advection, v, 2), local_view(da_Thermal, t), local_view(da_Thermal, pr)
@@ -159,10 +159,11 @@ end
 # of ranks, does not choose between particles at the same depth (the C++ code takes the first particle of the rank).
 const MELT_TIE_DEPTH = 0.01              # (m)
 shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && x < x0)
+no_melt(m) = m.dimensions == 3 ? (0.0, 0.0, -Inf) : (0.0, -Inf)      # no particle melted
 
 function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing)
     e = m.boundary_offset
-    shallowest_x, shallowest_z = 0.0, -m.domain_depth           # x_magma_high, z_magma_high
+    shallowest_x, shallowest_z = 0.0, -Inf           # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
     for p in eachindex(layer)
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
@@ -383,7 +384,7 @@ mutable struct Model{D, V, S, F, TS, SS}
     time_step_seconds::Float64           # dt_calor_sec
     time::Float64                        # tempo (s)
     nonlinear_iterations::Int
-    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, last particle update)
+    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, since the last extraction)
 end
 
 function Model(m, layers; temperature, velocity, velocity_mask = nothing, location = :native, initial_strain = (x, z, layer) -> 0.0)
@@ -418,7 +419,7 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
+        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, no_melt(m))
 end
 
 function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
@@ -427,13 +428,17 @@ function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
     global_to_local(s.da_Thermal, s.pressure_thermal_mesh, s.local_pressure_thermal_mesh)
     args = (s.m, s.range, s.layers, s.particle_swarm, s.da_advection, s.local_velocity_advection,
         s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt)
-    s.shallowest_melt = if s.m.dimensions == 3
+    melt = if s.m.dimensions == 3
         update_particles3!(args...; move, runge_kutta_4 = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing)
     elseif runge_kutta_4
         update_particles!(args...; move, runge_kutta_4 = runge_kutta_4_velocities!(s))
     else
         update_particles!(args...; move)
     end
+    # the shallowest since the last extraction (extract_melt!), not only of this update: in the last nonlinear
+    # iteration often no particle melts
+    closer = s.m.dimensions == 3 ? shallower3 : shallower
+    melt[end] > -Inf && closer(melt..., s.shallowest_melt...) && (s.shallowest_melt = melt)
 end
 
 "Local Veloc (t_n) and Veloc_fut (t_n+1) on da_advection, for the RK4 stages."

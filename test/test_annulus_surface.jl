@@ -99,6 +99,34 @@ function melt_volume_error_refined()
     return maximum(errs)
 end
 
+mutable struct FakeModel
+    m::M.ModelParameters
+    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}
+end
+
+"""
+Position of the extraction: the shallowest melt of all ranks, a tie (1 cm) won by the smallest x; without melt nothing
+is extracted, and the volume waits for the next extraction.
+"""
+function melt_position_ok()
+    rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
+    m = M.ModelParameters(; Nx = 5, Nz = 5, Lx = 1e5, domain_depth = 1e5)
+    s = FakeModel(m, M.no_melt(m)); ex = M.MeltExtraction(); quiet(_) = nothing
+    waits = M.new_melt!(ex, s, 10.0, "m2", quiet)[1] == 0 && ex.previous_melt_volume == 0
+    # one melt in the last rank only, the others without any
+    rank == np - 1 && (s.shallowest_melt = (4e4, -5e4))
+    volume, position = M.new_melt!(ex, s, 15.0, "m2", quiet)
+    one = volume == 15 && position == (4e4, -5e4) && ex.previous_melt_volume == 15 && s.shallowest_melt == M.no_melt(m)
+    # tie between the ranks
+    s.shallowest_melt = (3e4 + 1e3 * (np - 1 - rank), -5e4 + 1e-3 * rank)
+    tie = M.new_melt!(ex, s, 16.0, "m2", quiet)[2][1] == 3e4
+    # 3D: a tie in x is won by the smallest y
+    m3 = M.ModelParameters(; dimensions = 3, Nx = 5, Ny = 5, Nz = 5, Lx = 1e5, Ly = 1e5, domain_depth = 1e5)
+    s3 = FakeModel(m3, (3e4, 2e4 + 1e3 * (np - 1 - rank), -5e4))
+    three = M.new_melt!(M.MeltExtraction(), s3, 1.0, "m3", quiet) == (1.0, (3e4, 2e4, -5e4)) && s3.shallowest_melt == M.no_melt(m3)
+    return waits && one && tie && three
+end
+
 function main()
     M.PETSc.initialize(M.P)
     for rk4 in (false, true)
@@ -125,6 +153,7 @@ function main()
     report(e < 1e-12, @sprintf("annulus, volume of melt (Phi = 1): relative error %.1e", e))
     e = melt_volume_error_refined()
     report(e < 1e-12, @sprintf("annulus with a refined mesh, volume of melt (Phi = 1, and only at the seam): relative error %.1e", e))
+    report(melt_position_ok(), "extraction of the melt: at the shallowest melt of all ranks since the last extraction, nothing without melt")
     M.PETSc.finalize(M.P)
 end
 main()

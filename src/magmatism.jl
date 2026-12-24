@@ -9,25 +9,50 @@ end
 MeltExtraction() = MeltExtraction(0.0)
 
 """
+Position of the shallowest particle that melted since the last extraction, among all ranks: (x, z), or (x, y, z) in 3D;
+z = -Inf if none melted. A tie (MELT_TIE_DEPTH) is won by the smallest x (then y), also between ranks.
+"""
+function global_shallowest_melt(s)
+    comm = MPI.COMM_WORLD; p = s.shallowest_melt
+    z_high = MPI.Allreduce(p[end], max, comm)
+    z_high == -Inf && return no_melt(s.m)
+    tied = p[end] >= z_high - MELT_TIE_DEPTH
+    x_high = MPI.Allreduce(tied ? p[1] : Inf, min, comm)
+    s.m.dimensions == 3 || return (x_high, z_high)
+    return (x_high, MPI.Allreduce(tied && p[1] == x_high ? p[2] : Inf, min, comm), z_high)
+end
+
+"""
+Volume of melt created since the last extraction. If no particle melted, a positive volume (the volume on the mesh
+changes a little when the particles move) waits for the next extraction. Returns the volume to extract (0: nothing)
+and the position of the shallowest melt.
+"""
+function new_melt!(ex::MeltExtraction, s, total, unit, say)
+    volume = total - ex.previous_melt_volume; melt = global_shallowest_melt(s)
+    say(@sprintf("Volume of magmatism created: %g %s", volume, unit))
+    if volume > 0 && melt[end] == -Inf
+        say("No particle melted since the last extraction: nothing is extracted")
+        return 0.0, melt
+    end
+    ex.previous_melt_volume = total
+    s.shallowest_melt = no_melt(s.m)
+    return max(volume, 0.0), melt
+end
+
+"""
 calc_magmatic_extraction and magmatic_extrusive: the melt created since the last extraction (sum of Phi on the
 mesh nodes times the element area) is added to the surface as a Gaussian (sigma = 10 km) centered on the
-shallowest particle that melted in the last particle update, and the air below the new surface becomes
+shallowest particle that melted since the last extraction, and the air below the new surface becomes
 magmatic_layer. Returns the number of particles that changed layer.
 """
 function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface2D, say)
-    m, comm = s.m, MPI.COMM_WORLD
+    m = s.m
     # uniform mesh: the rule of the C++ code; refined mesh: the integral of Phi (trapezoidal rule)
     total = is_annulus(m) ? melt_volume_annulus(m, s.da_Thermal, s.fields.melt_fraction_field) :
         uniform_x(m) && uniform_z(m) ? LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m) :
         melt_volume2(m, s.da_Thermal, s.fields.melt_fraction_field)
-    volume = total - ex.previous_melt_volume
-    ex.previous_melt_volume = total
-    say(@sprintf("Volume of magmatism created: %g m2", volume))
+    volume, (x_high, z_high) = new_melt!(ex, s, total, "m2", say)
     volume > 0 || return 0
-    x, z = s.shallowest_melt
-    z_high = MPI.Allreduce(z, max, comm)
-    # a tie (MELT_TIE_DEPTH) is won by the smallest x, also between ranks (the C++ code takes the highest rank)
-    x_high = MPI.Allreduce(z >= z_high - MELT_TIE_DEPTH ? x : Inf, min, comm)
     say(@sprintf("x_magma_high: %f\nz_magma_high: %f", x_high, z_high))
     sigma = 10000.0                      # (m) fixed in the C++ code
     amplitude = volume / (sigma * sqrt(2 * 3.14159))
@@ -64,17 +89,10 @@ is added to the surface as a 2D Gaussian (sigma = 10 km, as in 2D) centered on t
 (ties won by the smallest x, then the smallest y).
 """
 function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface3D, say)
-    m, comm = s.m, MPI.COMM_WORLD
+    m = s.m
     total = melt_volume3(m, s.da_Thermal, s.fields.melt_fraction_field)
-    volume = total - ex.previous_melt_volume
-    ex.previous_melt_volume = total
-    say(@sprintf("Volume of magmatism created: %g m3", volume))
+    volume, (x_high, y_high, z_high) = new_melt!(ex, s, total, "m3", say)
     volume > 0 || return 0
-    x, y, z = s.shallowest_melt
-    z_high = MPI.Allreduce(z, max, comm)
-    tied = z >= z_high - MELT_TIE_DEPTH
-    x_high = MPI.Allreduce(tied ? x : Inf, min, comm)
-    y_high = MPI.Allreduce(tied && x == x_high ? y : Inf, min, comm)
     say(@sprintf("x_magma_high: %f\ny_magma_high: %f\nz_magma_high: %f", x_high, y_high, z_high))
     sigma = 10000.0
     amplitude = volume / (2 * 3.14159 * sigma * sigma)

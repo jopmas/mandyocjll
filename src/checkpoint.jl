@@ -96,6 +96,7 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
         data = with_field(copy, s.particle_swarm, name, T)
         write_checkpoint_array(tmp, "particles/r$rank/$name", data, level)
     end
+    melt = global_shallowest_melt(s)      # collective
     if rank == 0
         lines = ["# checkpoint of mandyocjll; restart with: mandyocjll -restart $(basename(final))",
             "step = $step", "time = $(repr(s.time))", "time_step_seconds = $(repr(s.time_step_seconds))",
@@ -107,6 +108,7 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
             "velocity_file = $(state.velocity_file)", "warned_above_top = $(state.warned_above_top)",
             "next_snapshot_time = $(repr(state.next_snapshot_time))",
             "previous_melt_volume = $(extraction === nothing ? 0.0 : repr(extraction.previous_melt_volume))",
+            "shallowest_melt = $(join(repr.(melt), ","))",
             "writer_outputs = $(length(w.times))", "writer_seconds = $(repr(w.seconds))"]
         append!(lines, ["particles_r$(r-1) = $(counts[r])" for r in 1:np])
         if sf !== nothing
@@ -227,6 +229,8 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location
         end
     end
     extraction === nothing || (extraction.previous_melt_volume = gf("previous_melt_volume"))
+    # in every rank: the extraction takes the shallowest of all (checkpoints of older versions do not have it)
+    haskey(d, "shallowest_melt") && (s.shallowest_melt = Tuple(parse.(Float64, split(g("shallowest_melt"), ","))))
     # outputs already written: the next ones are appended after them
     nw = gi("writer_outputs")
     w.times = read_checkpoint_array(dir, "writer/times", Float64, nw); w.steps = read_checkpoint_array(dir, "writer/steps", Int, nw)
