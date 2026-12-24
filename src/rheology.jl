@@ -88,6 +88,19 @@ function particle_viscosity(m::ModelParameters, range::ViscosityRange, l::LayerP
     return range.computed_min_viscosity * exp(f1 * log(eta / m.min_viscosity) / log(m.max_viscosity / m.min_viscosity))
 end
 
+# ---- threads ------------------------------------------------------------------------------
+"f(p) for each p in `range`: with the Julia threads if `threaded` (f must then write only to the entries of p)."
+function foreach_particle(f, threaded, range)
+    if threaded && Threads.nthreads() > 1
+        Threads.@threads for ch in collect(Iterators.partition(range, max(cld(length(range), 8Threads.nthreads()), 1)))
+            for p in ch; f(p); end
+        end
+    else
+        for p in range; f(p); end
+    end
+    return nothing
+end
+
 # ---- moveSwarm: T, P, strain, viscosity and (Euler or RK4) position --------
 "Calls f with the melt fields of the particles (X, Phi, dPhi), or with nothing without the magmatism."
 function with_melt_fields(f, m, swarm)
@@ -167,9 +180,11 @@ shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH &
 function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing;
     shallowest = no_melt(m))
     e = m.boundary_offset
-    shallowest_x, shallowest_z = shallowest                     # x_magma_high, z_magma_high
+    shallowest = Ref(shallowest)                                # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
-    for p in eachindex(layer)
+    # without magmatism each particle is independent: Julia threads (`julia -t N`); with it, `shallowest` is a
+    # reduction over the particles in order, so the loop stays serial
+    foreach_particle(melt === nothing, eachindex(layer)) do p
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
         (i, rx), (k, rz) = locate_x(m, x), locate_z(m, z); dx, dz = element_dx(m, i), element_dz(m, k)
         j = image(i, V, 2); q = image(i, T, 1)
@@ -209,11 +224,11 @@ function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain
         viscosity[p] = particle_viscosity(m, range, layers, layer[p] + 1, Tp, Pp, z, e2, strain[p])
         if melt !== nothing
             dphi = melt_particle!(m, melt, p, Tp, Pp)
-            dphi > 0 && shallower(x, z, shallowest_x, shallowest_z) && ((shallowest_x, shallowest_z) = (x, z))
+            dphi > 0 && shallower(x, z, shallowest[]...) && (shallowest[] = (x, z))
             viscosity[p] *= melt_viscosity_factor(melt[2][p])
         end
     end
-    return shallowest_x, shallowest_z
+    return shallowest[]
 end
 
 # ---- Swarm2Mesh_2d -------------------------------------------------------------
@@ -233,17 +248,64 @@ end
 MeshFields(da) = MeshFields((v = LibPETSc.DMCreateGlobalVector(P, da); LibPETSc.VecZeroEntries(P, v); v) for _ in 1:10)
 MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 
+"Vectors and per-thread sums of particles_to_mesh! and particles_to_mesh3!, made once (with -dm_vec_type cuda a new vector costs a cudaMalloc)."
+struct ScatterBuffers
+    L::NTuple{11, Any}                   # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
+    g::Any; d::Any                       # global vectors of the quotients
+    sums::Vector{NTuple{11, Vector{Float64}}}  # [thread][array]
+end
+const SCATTER_BUFFERS = Dict{Ptr{Cvoid}, ScatterBuffers}()
+
+function scatter_buffers(da_Thermal)
+    get!(SCATTER_BUFFERS, da_Thermal.ptr) do
+        L = ntuple(_ -> LibPETSc.DMCreateLocalVector(P, da_Thermal), 11)
+        n = Int(LibPETSc.VecGetLocalSize(P, L[1]))
+        nt = min(Threads.nthreads(), 16)
+        ScatterBuffers(L, LibPETSc.DMCreateGlobalVector(P, da_Thermal), LibPETSc.DMCreateGlobalVector(P, da_Thermal),
+            nt == 1 ? NTuple{11, Vector{Float64}}[] : [ntuple(_ -> zeros(n), 11) for _ in 1:nt])
+    end
+end
+
+"a = sum of the copies bs, with the Julia threads over the entries."
+function sum_copies!(a, bs::Vector{Vector{Float64}})
+    Threads.@threads for ch in collect(Iterators.partition(eachindex(a), cld(length(a), 4Threads.nthreads())))
+        for n in ch
+            s = 0.0
+            for b in bs; s += b[n]; end
+            a[n] = s
+        end
+    end
+end
+
+"""
+Calls scatter(sums, range) for the particles in `particles`: each Julia thread sums its particles in its own copy of the 11
+`arrays`, and the copies are added at the end. With one thread, the sums go straight to `arrays`.
+"""
+function scatter_with_threads!(scatter, arrays, copies, particles)
+    if isempty(copies)
+        foreach(a -> fill!(a, 0.0), arrays)
+        return scatter(arrays, particles)
+    end
+    ranges = collect(Iterators.partition(particles, max(cld(length(particles), length(copies)), 1)))
+    Threads.@threads for c in eachindex(ranges)
+        foreach(a -> fill!(a, 0.0), copies[c])
+        scatter(copies[c], ranges[c])
+    end
+    for q in eachindex(arrays)           # in parallel over the entries
+        sum_copies!(arrays[q], [copies[c][q] for c in eachindex(ranges)])
+    end
+end
+
 """
 Particles -> mesh. The local temperature and pressure (ghosts updated) are used only by the metamorphic reactions,
 which change the density of the particles.
 """
 function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_temperature, local_pressure_thermal_mesh)
-    lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
-    L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
+    B = scatter_buffers(da_Thermal); L = B.L  # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
     harmonic = m.use_viscosity_harmonic_mean
     write = (ntuple(_ -> true, 11)..., false, false)
     PETSc.with_local_array!(L..., local_temperature, local_pressure_thermal_mesh; write) do arrays...
-        R, H, S, W, Vi, Ka, N, E, XD, PH, DP, T, Pn = map(a -> local_view(da_Thermal, a), arrays)
+        T, Pn = local_view(da_Thermal, arrays[12]), local_view(da_Thermal, arrays[13])
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
@@ -251,21 +313,12 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
             density = particle_density(layers, T, Pn)
-            for p in eachindex(layer)
-                (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
-                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1; rho = density(n, i, k, rx, rz)
-                h = layers.layer_radiogenic_heat[n]
-                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / rho)
-                for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
-                    R[ii, kk] += w * rho; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
-                    melt === nothing || (XD[ii, kk] += w * melt[1][p]; PH[ii, kk] += w * melt[2][p]; DP[ii, kk] += w * melt[3][p])
-                end
-                kap = layers.layer_thermal_conductivity[n]
-                Vi[i, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, k] += harmonic ? 1 / kap : kap; N[i, k] += 1
+            scatter_with_threads!(arrays[1:11], B.sums, eachindex(layer)) do sums, range
+                scatter_particles!(m, layers, da_Thermal, sums, range, density, coor, layer, visc, rate, strain, melt, harmonic)
             end
         end end end end end end
     end
-    g = LibPETSc.DMCreateGlobalVector(P, da_Thermal); d = LibPETSc.DMCreateGlobalVector(P, da_Thermal)
+    g, d = B.g, B.d
     for (num, den, out, inv) in ((L[1], L[4], f.density_field, false), (L[2], L[4], f.radiogenic_heat_field, false),
         (L[3], L[4], f.strain_rate_field, false), (L[8], L[4], f.strain_field, false), (L[5], L[7], f.viscosity_factor, harmonic), (L[6], L[7], f.thermal_diffusivity_field, harmonic),
         (m.use_magmatism ? ((L[9], L[4], f.depletion_field, false), (L[10], L[4], f.melt_fraction_field, false), (L[11], L[4], f.melt_increment_field, false)) : ())...)
@@ -280,7 +333,23 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_t
             end
         end
     end
-    foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
+end
+
+"Sums of the particles in `range` on the nodes and elements of `arrays` (the 11 local arrays of particles_to_mesh!)."
+function scatter_particles!(m, layers, da_Thermal, arrays, range, density, coor, layer, visc, rate, strain, melt, harmonic)
+    R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view(da_Thermal, a), arrays)
+    for p in range
+        (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
+        rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1; rho = density(n, i, k, rx, rz)
+        h = layers.layer_radiogenic_heat[n]
+        m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / rho)
+        for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
+            R[ii, kk] += w * rho; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
+            melt === nothing || (XD[ii, kk] += w * melt[1][p]; PH[ii, kk] += w * melt[2][p]; DP[ii, kk] += w * melt[3][p])
+        end
+        kap = layers.layer_thermal_conductivity[n]
+        Vi[i, k] += harmonic ? 1 / visc[p] : visc[p]; Ka[i, k] += harmonic ? 1 / kap : kap; N[i, k] += 1
+    end
 end
 
 "Density of a particle of layer n (1-based) in the element (i, k), with the reactions at its temperature and pressure."
