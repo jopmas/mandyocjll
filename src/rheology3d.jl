@@ -106,19 +106,6 @@ function runge_kutta_4_velocity3(m, V0, V1, x, y, z, dt)
     return (A .+ 2 .* B .+ 2 .* C .+ D) ./ 6
 end
 
-# ---- threads ------------------------------------------------------------------------------
-"f(p) for each p in `range`: with the Julia threads if `threaded` (f must then write only to the entries of p)."
-function foreach_particle(f, threaded, range)
-    if threaded && Threads.nthreads() > 1
-        Threads.@threads for ch in collect(Iterators.partition(range, cld(length(range), 8Threads.nthreads())))
-            for p in ch; f(p); end
-        end
-    else
-        for p in range; f(p); end
-    end
-    return nothing
-end
-
 # ---- moveSwarm in 3D: T, P, strain, viscosity, melt and (Euler or RK4) position -------
 "Shallower melting particle in 3D: as `shallower` in 2D, ties won by the smallest x, then the smallest y."
 shallower3(x, y, z, x0, y0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && (x < x0 || (x == x0 && y < y0)))
@@ -196,37 +183,8 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
 end
 
 # ---- Swarm2Mesh_3d ----------------------------------------------------------------------
-"Vectors and per-thread sums of particles_to_mesh3!, made once (with -dm_vec_type cuda a new vector costs a cudaMalloc)."
-struct ScatterBuffers3
-    L::NTuple{11, Any}                   # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
-    g::Any; d::Any                       # global vectors of the quotients
-    sums::Vector{NTuple{11, Vector{Float64}}}  # [thread][array]
-end
-const SCATTER_BUFFERS3 = Dict{Ptr{Cvoid}, ScatterBuffers3}()
-
-function scatter_buffers3(da_Thermal)
-    get!(SCATTER_BUFFERS3, da_Thermal.ptr) do
-        L = ntuple(_ -> LibPETSc.DMCreateLocalVector(P, da_Thermal), 11)
-        n = Int(LibPETSc.VecGetLocalSize(P, L[1]))
-        nt = min(Threads.nthreads(), 16)
-        ScatterBuffers3(L, LibPETSc.DMCreateGlobalVector(P, da_Thermal), LibPETSc.DMCreateGlobalVector(P, da_Thermal),
-            nt == 1 ? NTuple{11, Vector{Float64}}[] : [ntuple(_ -> zeros(n), 11) for _ in 1:nt])
-    end
-end
-
-"a = sum of the copies bs, with the Julia threads over the entries."
-function sum_copies!(a, bs::Vector{Vector{Float64}})
-    Threads.@threads for ch in collect(Iterators.partition(eachindex(a), cld(length(a), 4Threads.nthreads())))
-        for n in ch
-            s = 0.0
-            for b in bs; s += b[n]; end
-            a[n] = s
-        end
-    end
-end
-
 function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
-    B = scatter_buffers3(da_Thermal); L = B.L
+    B = scatter_buffers(da_Thermal); L = B.L
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
         with_field(swarm, PIC_COORDINATES, Float64) do coor
@@ -235,19 +193,8 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
         with_field(swarm, "strain_rate_fac", Float64) do rate
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
-            # Julia threads: each one sums its particles in its own copy of the 11 arrays, added at the end
-            nt = max(length(B.sums), 1)
-            ranges = collect(Iterators.partition(eachindex(layer), max(cld(length(layer), nt), 1)))
-            sums = nt == 1 ? [arrays] : B.sums
-            nt == 1 && foreach(a -> fill!(a, 0.0), arrays)
-            Threads.@threads for c in eachindex(ranges)
-                nt > 1 && foreach(a -> fill!(a, 0.0), sums[c])
-                scatter_particles3!(m, layers, da_Thermal, sums[c], ranges[c], coor, layer, visc, rate, strain, melt, harmonic)
-            end
-            if nt > 1                    # the arrays get the sum of the copies, in parallel over the entries
-                for q in 1:11
-                    sum_copies!(arrays[q], [sums[c][q] for c in eachindex(ranges)])
-                end
+            scatter_with_threads!(arrays, B.sums, eachindex(layer)) do sums, range
+                scatter_particles3!(m, layers, da_Thermal, sums, range, coor, layer, visc, rate, strain, melt, harmonic)
             end
         end end end end end end
     end

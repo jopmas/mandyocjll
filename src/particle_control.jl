@@ -29,13 +29,47 @@ function candidate_points(m, step, i, k; cpp_order = false)
     return [point(u(2q), u(2q + 1)) for q in 1:10]
 end
 
+"Particles of the rank grouped by element: those of element (i, k) are order[first[c]:first[c+1]-1], with c = k*nx + i - lo + 1."
+struct ParticleBuckets
+    nx::Int; nz::Int                     # elements of the mesh
+    lo::Int                              # first element, k*nx + i
+    first::Vector{Int}
+    order::Vector{Int}
+end
+
+"Groups the particles in the elements of the ids lo to hi, more if there are particles in others."
+function ParticleBuckets(m, coor, lo, hi)
+    e, nx, n = m.boundary_offset, m.Nx - 1, length(coor) ÷ 2
+    cell = Vector{Int}(undef, n)
+    foreach_particle(true, 1:n) do p
+        x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
+        cell[p] = locate_z(m, z)[1] * nx + locate_x(m, x)[1]
+    end
+    n > 0 && ((a, b) = extrema(cell); lo = min(lo, a); hi = max(hi, b))
+    first = zeros(Int, hi - lo + 2)
+    for c in cell; first[c-lo+2] += 1; end
+    first[1] = 1; cumsum!(first, first)
+    order, next = zeros(Int, n), first[1:end-1]
+    for p in 1:n; c = cell[p] - lo + 1; order[next[c]] = p; next[c] += 1; end
+    return ParticleBuckets(nx, m.Nz - 1, lo, first, order)
+end
+
+"Particles of element (i, k), sorted by `by` (nothing: in the order of the rank)."
+function element_particles(b::ParticleBuckets, i, k, by)
+    c = k * b.nx + i - b.lo + 1
+    0 <= i < b.nx && 0 <= k < b.nz && 1 <= c < length(b.first) || return Int[]
+    members = b.order[b.first[c]:b.first[c+1]-1]
+    return by === nothing ? members : sort!(members; by)
+end
+
 "Indices of the particles of the element or, if it is empty, of the closest neighboring elements."
-function nearby_particles(buckets, i, k)
-    haskey(buckets, (i, k)) && return buckets[(i, k)]
+function nearby_particles(buckets, i, k, by)
+    own = element_particles(buckets, i, k, by)
+    isempty(own) || return own
     for r in 1:5
         near = Int[]
         for kk in k-r:k+r, ii in i-r:i+r
-            max(abs(ii - i), abs(kk - k)) == r && append!(near, get(buckets, (ii, kk), Int[]))
+            max(abs(ii - i), abs(kk - k)) == r && append!(near, element_particles(buckets, ii, kk, by))
         end
         isempty(near) || return near
     end
@@ -49,26 +83,22 @@ the result does not depend on the number of ranks. `cpp_order = true` follows th
 candidates for the new particles.
 """
 function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :native, cpp_order = false)
-    e = m.boundary_offset
     coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64)
-    n = length(coor) ÷ 2
-    buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
-    for p in 1:n
-        x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
-        c = (locate_x(m, x)[1], locate_z(m, z)[1])
-        push!(get!(() -> Int[], buckets, c), p)
-    end
+    nx = m.Nx - 1; xs, zs = particle_elements(m, da_Veloc, location)
+    own = !isempty(xs) && !isempty(zs)
+    buckets = ParticleBuckets(m, coor, own ? first(zs) * nx + first(xs) : nx * (m.Nz - 1), own ? last(zs) * nx + last(xs) : -1)
+    by = cpp_order ? nothing : p -> (coor[2p-1], coor[2p])
     ppe = particles_per_element(m)                                  # particles_per_ele
     max_particles, min_particles = ppe + ppe ÷ 10 + 2, ppe - ppe ÷ 10 - 2
-    xs, zs = particle_elements(m, da_Veloc, location)
-    cells = m.periodic_boundary ? collect(keys(buckets)) : vec([(i, k) for i in xs, k in zs])
-    union!(cells, keys(buckets))
-    sort!(cells; by = reverse)                                      # k outer, i inner
-    cpp_order || foreach(b -> sort!(b; by = p -> (coor[2p-1], coor[2p])), values(buckets))
     particles_to_remove = Int[]                                     # p_remove
     new_coords, sources = NTuple{2, Float64}[], Int[]               # p_add_coor and source particle
-    for (i, k) in cells
-        members = get(buckets, (i, k), Int[]); count = length(members)
+    for c in 1:length(buckets.first)-1                              # k outer, i inner
+        count = buckets.first[c+1] - buckets.first[c]
+        min_particles <= count <= max_particles && continue
+        k, i = divrem(c - 1 + buckets.lo, nx)
+        # an empty element is filled if it belongs to this rank (not in a periodic mesh)
+        count == 0 && (m.periodic_boundary || !(i in xs && k in zs)) && continue
+        members = element_particles(buckets, i, k, by)
         if count > max_particles                                    # remove the one with the closest neighbor
             best, chosen = 1.0e40, 0
             for p in members
@@ -82,7 +112,7 @@ function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :na
             push!(particles_to_remove, chosen); count -= 1
         end
         if count < min_particles                                    # candidate farthest from the existing ones
-            near = nearby_particles(buckets, i, k)
+            near = nearby_particles(buckets, i, k, by)
             isempty(near) && error("element ($i, $k) and its neighbors have no particles")
             best, chosen, source = 0.0, (0.0, 0.0), 0
             for (c, (x, z)) in enumerate(candidate_points(m, step, i, k; cpp_order))

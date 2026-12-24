@@ -48,7 +48,7 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 ```
 
 - Use 1 rank: several ranks sharing one GPU make the solve several times slower.
-- `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (without magmatism) and of the assembly.
+- `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (2D and 3D; the update is serial with magmatism) and of the 3D assembly.
   `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
   the threads.
 - When the matrix is stored on the GPU (below), the matrix products of the GAMG setup (the Galerkin product is repeated
