@@ -199,10 +199,12 @@ mesmo algoritmo na CPU. Limites: só malhas uniformes, sem `periodic_boundary`. 
 do `LocalPreferences.toml` do mandyocjll (MPI e PETSc do conda `tapioca`). `run_model2.sh` e `run_benchmarks.sh`
 refazem as rodadas desta seção.
 
-## 9. Etapas 2 e 3: partículas na GPU e V-ciclo alimentado por todos os processos (18/12/2026)
+## 9. Etapas 2 e 3: partículas na GPU e V-ciclo alimentado por todos os processos (18 e 24/12/2026)
 
-**Estado:** código pronto e conferido contra a CPU; **ainda não validado contra o solver direto** e **sem medidas de
-tempo em condições limpas** (ver o fim da seção).
+**Resumo.** No model2 3D (20 passos), o melhor resultado é o **Metal com as partículas na GPU em 4 processos: 48,3 s,
+contra 101,3 s do GAMG em 10 processos (2,1×)** e 57,1 s do Metal da etapa 1. Em 1 processo, as partículas na GPU
+baixam a rodada de 126 s para 71 s. Contra o solver direto (MUMPS), o multigrid Metal difere 1e-5 na velocidade e, com
+as partículas na GPU, 1e-4; o GAMG difere 4e-3. Medidas de 24/12 com o Mac mini livre.
 
 ### O que mudou
 
@@ -210,41 +212,61 @@ tempo em condições limpas** (ver o fim da seção).
   processos, os outros 9 esperavam o processo 0 nas dispersões para a ordem natural e na montagem do multigrid. Agora os
   processos escrevem o resíduo e leem a correção direto em memória compartilhada do MPI-3 (`MPI_Win_allocate_shared`,
   todos no mesmo Mac), com uma barreira entre a escrita, o V-ciclo e a leitura; o mesmo vale para a viscosidade, a máscara
-  e a diagonal de K no setup. Custo: 0,1 ms por aplicação, contra ~1,4 ms das dispersões. O resultado é **idêntico bit a
-  bit** ao caminho antigo (conferido no model2, 4 processos). `-metal_mg_gather` volta ao caminho antigo. Como a GPU é uma
-  só, o V-ciclo continua sendo calculado uma vez (no processo 0): repartir a malha entre processos que dividem a mesma
-  GPU não reduz o trabalho dela. Um V-ciclo distribuído com troca de bordas só faz sentido com uma GPU por processo
-  (cluster), e não foi feito.
-- **Setup do pré-condicionador:** medido por fase; fora a primeira chamada (5 a 10 s de compilação, com os outros
-  processos parados), cada setup custa ~60 ms (λmax 27 ms, Cholesky do nível grosso 14 ms, engrossar η 8 ms). `WARM=1`
-  no `run_case.sh` roda o processo 0 com 2 threads e compila o multigrid numa tarefa à parte durante a montagem do
-  modelo (**não testado em rodada completa**).
+  e a diagonal de K no setup. Custo: 0,08 ms por aplicação, contra ~0,9 ms das dispersões. O resultado é **idêntico bit
+  a bit** ao caminho antigo. `-metal_mg_gather` volta ao caminho antigo. Como a GPU é uma só, o V-ciclo continua sendo
+  calculado uma vez (no processo 0): repartir a malha entre processos que dividem a mesma GPU não reduz o trabalho dela.
+  Um V-ciclo distribuído com troca de bordas só faz sentido com uma GPU por processo (cluster), e não foi feito.
+- **Setup do pré-condicionador:** fora o primeiro (4 a 9 s de compilação, com os outros processos parados), cada setup
+  custa ~60 ms (λmax 27 ms, Cholesky do nível grosso 14 ms, engrossar η 8 ms). `WARM=1` no `run_case.sh` roda o processo
+  0 com 2 threads e compila o multigrid numa tarefa à parte: o primeiro setup cai para 1,4 s, mas a rodada inteira não
+  ganhou (55,2 s contra 50,3 s), porque a compilação passa a disputar o processo 0 com a montagem do modelo. Fica
+  desligado por padrão.
 - **Etapa 2, `metal_particles.jl` (`-metal_particles`):** a atualização das partículas 3D (T, P, taxa de deformação,
   viscosidade em logaritmo, movimento de Euler) e a soma das partículas na malha (atômicos em Float32) rodam na GPU, cada
   processo com as suas partículas. O elemento e a posição dentro dele são calculados em Float64 na CPU; posição e
   deformação acumulam em Float64 na CPU. Ganchos `PARTICLE_UPDATE_HOOK` e `PARTICLE_MESH_HOOK` no `src/` (sem eles nada
-  muda); fora do caso coberto (malha uniforme, sem periodic_boundary, magmatismo, strain_healing ou RK4, rheology_model
-  0, 9 ou 19) volta à CPU. `-metal_particles_check` compara com a CPU: viscosidade 3e-5 (|Δ ln η| ≤ 1,5e-4, e 3e-5 onde
-  ε̇ > 1e-3 ε̇máx), somas na malha ~1e-6. Com atômicos a ordem das somas muda entre rodadas.
+  muda; a posição do magma, `shallowest`, passa pelo gancho e volta igual). Fora do caso coberto (malha uniforme, sem
+  periodic_boundary, magmatismo, strain_healing ou RK4, rheology_model 0, 9 ou 19) volta à CPU.
+  `-metal_particles_check` compara com a CPU: viscosidade 3e-5 (|Δ ln η| ≤ 1,5e-4, e 3e-5 onde ε̇ > 1e-3 ε̇máx), somas
+  na malha ~1e-6. Com atômicos a ordem das somas muda entre rodadas.
 - **Montagem da matriz de Stokes:** fica na CPU. A GPU do M4 não tem Float64 e K precisa dele no FGMRES externo; calcular
   as entradas em Float32 e convertê-las custa o mesmo que calculá-las na CPU. É ~4% do tempo no model2.
 
-### Medidas preliminares (model2, 201 × 9 × 41, 20 passos; `run_etapas23.sh`, `analisa_etapas23.py`)
+### Validação contra o solver direto (model2, 5 passos, 10 processos)
 
-| rodada | total (s) | passos 1–20 (s) | Uzawa | PartAtualiza | PartMove |
-|---|---:|---:|---:|---:|---:|
-| Metal, dispersões para o processo 0, 10 proc. | 68,2 | 31,3 | 35,1 | 3,1 | 5,4 |
-| Metal, memória compartilhada, 10 proc. | 61,9 | 26,8 | 31,9 | 3,0 | 5,1 |
-| + partículas na GPU, 10 proc. | 58,3 | 25,6 | 28,1 | 6,4* | 1,7 |
-| Metal, memória compartilhada, 1 proc. | 128,5 | 86,7 | 23,7 | 21,8 | 34,8 |
-| + partículas na GPU, 1 proc. | 112,6 | 79,3 | 37,8 | 8,0 | 9,2 |
+Diferença relativa (norma L2) no passo 5 para `-veloc_ksp_type gmres -veloc_pc_type lu -veloc_pc_factor_mat_solver_type
+mumps` (1491 s):
 
-\* inclui ~4 s de compilação dos núcleos na primeira chamada. Campos no passo 20 contra o GAMG em 10 processos: vx
-8e-4 a 1,2e-3, vz 8e-3 a 1,1e-2, pressão 1,3e-5, a mesma ordem da diferença entre GAMG em 1 e em 10 processos.
+| rodada | tempo | vx | vz | pressão | viscosidade (log) | deformação |
+|---|---:|---:|---:|---:|---:|---:|
+| Metal (multigrid na GPU) | 44,5 s | 2,0e-6 | 9,4e-6 | 3,3e-8 | 1,0e-7 | 2,2e-8 |
+| Metal + partículas na GPU | 40,3 s | 2,2e-5 | 9,2e-5 | 7,6e-8 | 7,9e-7 | 3,4e-7 |
+| GAMG (CPU) | 65,2 s | 1,4e-3 | 4,4e-3 | 1,5e-5 | 6,6e-5 | 2,7e-5 |
 
-**Ressalvas:** a rodada de referência do GAMG desta série falhou, e a partir das 16h40 de 18/12 outras rodadas do
-mandyocjll (14 processos) ocuparam o Mac; as de 4 processos ficaram inválidas e não estão na tabela, e as de 10 e 1
-processo podem ter sofrido alguma interferência (a mesma rodada "dispersões, 10 proc." deu 58,5 s em 16/12 e 68,2 s aqui).
-**Falta:** (1) validação contra o solver direto (`-veloc_ksp_type gmres -veloc_pc_type lu
--veloc_pc_factor_mat_solver_type mumps`; com `preonly` o PETSc recusa o chute inicial não nulo); (2) repetir
-`run_etapas23.sh` com o Mac livre, incluindo o GAMG e 4 processos; (3) testar `WARM=1`.
+O multigrid Metal chega mais perto do direto que o GAMG porque o FGMRES dele para no resíduo real; o Float32 das
+partículas acrescenta ~1e-4 na velocidade, ainda 40 vezes menos que a diferença do GAMG.
+
+### Tempos (model2, 201 × 9 × 41, 20 passos; `run_etapas23.sh`, `analisa_etapas23.py`)
+
+| rodada | total (s) | passos 1–20 (s) | Uzawa | PartAtualiza | PartMalha | PartMove |
+|---|---:|---:|---:|---:|---:|---:|
+| GAMG, 10 proc. | 101,3 | 61,2 | 73,7 | 2,9 | 2,2 | 4,7 |
+| Metal, dispersões para o processo 0 (etapa 1), 10 proc. | 57,1 | 25,1 | 30,6 | 2,7 | 2,0 | 4,7 |
+| Metal, memória compartilhada (etapa 3), 10 proc. | 56,7 | 24,7 | 29,5 | 2,7 | 2,0 | 4,5 |
+| + partículas na GPU (etapa 2), 10 proc. | 50,3 | 19,0 | 23,0 | 5,9* | 2,8 | 1,1 |
+| Metal, memória compartilhada, 4 proc. | 65,3 | 34,9 | 26,1 | 6,1 | 3,4 | 10,0 |
+| **+ partículas na GPU, 4 proc.** | **48,3** | 20,5 | 20,4 | 5,6* | 2,7 | 2,0 |
+| Metal, memória compartilhada, 1 proc. | 126,1 | 85,8 | 21,0 | 22,5 | 9,1 | 35,4 |
+| + partículas na GPU, 1 proc. | 71,2 | 38,5 | 20,1 | 6,8* | 3,8 | 5,7 |
+
+\* inclui ~4 s de compilação dos núcleos na primeira chamada. Campos no passo 20 contra o GAMG em 10 processos:
+vx ~9e-4, vz ~9e-3, pressão 1,2e-5 em todas as rodadas, a mesma ordem da diferença entre GAMG em 1 e em 10 processos.
+
+**Leitura.** A memória compartilhada ganha pouco em 10 processos (0,4 s): as dispersões custavam ~0,9 ms por aplicação,
+e o tempo perdido que o perfil mostrou era a compilação do primeiro setup, não o caminho dos dados. As partículas na
+GPU ganham 6 s em 10 processos e 55 s em 1 processo. Com elas, 4 processos bastam: a CPU só cuida da montagem, do
+FGMRES e da migração das partículas. O que sobra é quase todo fixo: ~30 s de compilação e inicialização, que pesam numa
+rodada de 20 passos e somem numa longa.
+
+**Ainda não feito:** rodadas longas e malhas maiores com as partículas na GPU; RK4 e magmatismo no caminho da GPU;
+V-ciclo distribuído para várias GPUs.
