@@ -11,6 +11,9 @@
 # `make` runs it (with --auto when LocalPreferences.toml does not exist; with PETSC_DIR=... PETSC_ARCH=... for a given
 # PETSc), then rebuilds the shim and the image, which depend on it. A PETSc is compatible when it has real double
 # scalars, MUMPS and OpenMPI or MPICH, libpetsc loads, and libmpi and mpiexec are found.
+#
+# The HDF5 of the NetCDF outputs is also taken from the computer (the one of PETSc, then the one of the system):
+# HDF5_jll brings its own MPI, and with two OpenMPI in the process MUMPS crashes with more than one rank on Linux.
 
 using Libdl
 
@@ -37,22 +40,47 @@ function inspect(prefix)
     handle = Libdl.dlopen(realpath(lib); throw_error = false)
     handle === nothing && return "libpetsc does not load"
     Libdl.dlclose(handle)
-    return (; prefix, lib = realpath(lib), abi, libmpi, mpiexec = candidates[i],
+    return (; prefix, lib = realpath(lib), abi, libmpi, mpiexec = candidates[i], hdf5 = find_hdf5(lib, libmpi),
         int = has("PETSC_USE_64BIT_INDICES") ? "Int64" : "Int32")
 end
 
-"libmpi that libpetsc is linked to (otool on macOS, ldd on Linux)."
-function find_libmpi(lib, prefix)
-    text = try
-        Sys.isapple() ? read(`otool -L $lib`, String) : read(`ldd $lib`, String)
+"Libraries that lib is linked to, as text (otool on macOS, ldd on Linux), or nothing."
+function linked_libraries(lib)
+    try
+        return Sys.isapple() ? read(`otool -L $lib`, String) : read(`ldd $lib`, String)
     catch
         return nothing
     end
+end
+
+"libmpi that libpetsc is linked to."
+function find_libmpi(lib, prefix)
+    text = linked_libraries(lib)
+    text === nothing && return nothing
     for line in split(text, '\n')
         m = match(r"(\S*/libmpi\.[0-9.]*(?:so|dylib)[0-9.]*)", line)
         m === nothing && continue
         path = startswith(m[1], "@rpath/") ? joinpath(prefix, "lib", basename(m[1])) : m[1]  # conda: rpath is lib/
         isfile(path) && return realpath(path)
+    end
+    return nothing
+end
+
+"""
+(libhdf5, libhdf5_hl) beside libpetsc, linked to it or of the system, or nothing. A parallel HDF5 is only accepted
+with the same libmpi.
+"""
+function find_hdf5(lib, libmpi)
+    folders = [dirname(lib), dirname(realpath(lib))]
+    m = match(r"(/\S*)/libhdf5\.\S*", something(linked_libraries(lib), ""))
+    m === nothing || push!(folders, m[1])
+    append!(folders, ["/usr/lib/$(Sys.ARCH)-linux-gnu", "/usr/lib64", "/usr/lib"])
+    for folder in unique(folders), name in ("libhdf5", "libhdf5_serial")      # libhdf5_serial: Debian and Ubuntu
+        files = joinpath.(folder, ["$name.$EXT", "$(name)_hl.$EXT"])
+        all(isfile, files) || continue
+        its_mpi = find_libmpi(files[1], dirname(folder))
+        its_mpi === nothing || its_mpi == libmpi || continue
+        return Tuple(files)
     end
     return nothing
 end
@@ -112,8 +140,15 @@ function write_preferences(output, p)
     library_path = "$(p.lib)"
     PetscScalar = "Float64"
     PetscInt = "$(p.int)"
-    """)
+    """ * (p.hdf5 === nothing ? "" : """
+
+    [HDF5]
+    libhdf5 = "$(p.hdf5[1])"
+    libhdf5_hl = "$(p.hdf5[2])"
+    """))
     println("$output: PETSc of $(p.prefix) ($(p.int)), $(p.abi) ($(p.libmpi))")
+    println(p.hdf5 === nothing ? "HDF5 (libhdf5 and libhdf5_hl) not found: using HDF5_jll; see HDF5 in docs/installation.md" :
+        "HDF5: $(p.hdf5[1])")
 end
 
 const DEFAULT_OUTPUT = joinpath(dirname(@__DIR__), "LocalPreferences.toml")

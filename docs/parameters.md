@@ -1,7 +1,8 @@
 # Input files and parameters
 
-mandyocjll reads the input files of Mandyoc. Keys of `param.txt` that it does not use are ignored; keys of features
-that change the result and have not been ported stop the run with the list of them. The C++ code stops at keys it
+mandyocjll reads the input files of Mandyoc. Keys of `param.txt` and rows of `interfaces.txt`
+that it does not know are ignored, with a warning at the start of the run (a misspelled name leaves the default value); so
+are the keys of the C++ code without effect here, which are listed unless they are off. The C++ code stops at keys it
 does not know, such as `fssa_legacy`: remove them before running the same folder with Mandyoc.
 
 ## Files
@@ -23,6 +24,9 @@ Rows `C`, `rho`, `H`, `A`, `n`, `Q`, `V` (required) and `cohesion_min`, `cohesio
 `friction_angle_max` (degrees), `weakening_seed` and `k` (thermal diffusivity per layer), with one column per layer
 from the bottom. Then one line per x node with the depth of each interface. The number of lines must be `nx`.
 
+Two optional rows (2D only) make the density of a layer depend on its temperature and pressure, as in the branch
+`metamorphism` of mandyoc_jpm; see [Metamorphic reactions](#metamorphic-reactions).
+
 ## param.txt
 
 Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in `rename_table.csv`):
@@ -30,11 +34,13 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 | Group | Keys |
 |---|---|
 | Mesh | `dimensions` (2, 3), `nx`, `ny` (3D), `nz`, `lx`, `ly` (3D), `lz`, `periodic_boundary` (periodic in x; in 3D new), `mesh_from_ascii` (new: refined mesh, below) |
+| Geometry (new) | `geometry` (`cartesian`, `annulus`), `outer_radius` (m, default 6371e3), `angular_span` (degrees; sets `lx` = arc length at the outer radius; 360 = full ring, periodic), `remove_net_rotation` (default true; full ring with free slip top and bottom). See [Annulus geometry](#annulus-geometry) |
 | Particles | `particles_per_element`, `particles_perturb_factor`, `random_initial_strain` |
 | Time | `step_max`, `time_max`, `dt_max`, `sub_division_time_step`, `step_print`, `initial_print_step`, `initial_print_max_time` |
 | Stokes solver | `solver` (direct: MUMPS; iterative), `rtol`, `denok`, `Xi_min`, `non_linear_method`, `initial_dynamic_range`, `free_surface_stab`, `theta_FSSA`, `fssa_legacy` |
 | Rheology | `rheology_model` (0-10, 19, 70), `viscosity_reference`, `viscosity_max`, `viscosity_min`, `viscosity_mean_method`, `viscosity_dependence`, `pressure_const`, `plasticity`, `weakening_min`, `weakening_max`, `geoq`, `geoq_fac`, `viscosity_per_element` (must be `constant`), `sticky_blanket_air`, `air_threshold_density`, `strain_healing`, `A_healing`, `k_healing`, `T0_healing` |
 | Thermal | `temperature_difference`, `thermal_diffusivity_coefficient`, `thermal_expansion_coefficient`, `gravity_acceleration`, `density_mantle`, `heat_capacity`, `radiogenic_component`, `adiabatic_component`, `shear_heating`, `Xi_shear`, `basal_heat`, `high_kappa_in_asthenosphere`, `T_initial` (0, 1) |
+| Winkler foundation | `winkler_foundation`, `winkler_delta_rho`, `winkler_theta` (section below) |
 | Boundaries | `top_/bot_/left_/right_temperature`, `top_/bot_/left_/right_normal_velocity`, `..._tangential_velocity`; in 3D also `front_/back_temperature` and `front_/back_normal_velocity`, `..._tangential_velocity` (as in the C++ code, `front` is y = 0 for the temperature and y = Ly for the velocity, bug 30) |
 | Inputs | `interfaces_from_ascii`, `temperature_from_ascii`, `velocity_from_ascii`, `bcv_extern`, `variable_bcv`, `multi_velocity` (`multi_veloc.txt` and `input_velocity_<n>.txt`) |
 | Surface | `sp_surface_tracking`, `sp_surface_processes`, `sp_mode` (`diffusion`, `sedimentation_only`, `sedimentation_rate_limited`, `theunissen_sedimentation`, `fastscape`), `sp_d_c`, `surface_particles_per_element`, `sea_level`, `a2l`, `sp_continental_slope`, `sp_sediment_strain`, `variable_base_level` |
@@ -56,6 +62,61 @@ the scales are written to `dimensional_convertion.txt`, and `denok`, given in th
 element size (a warning is printed above 1e-10 times the square of the smallest dz). The conversion of
 `nondimensionalization = True` uses veloc0·h0 in 2D and veloc0·h0² in 3D.
 `magmatism_dS` is used both in the melting and in the latent heat; the C++ code uses 400 in the latent heat (bug 23).
+
+In a box with the normal velocity fixed on its whole boundary, the prescribed velocity has to conserve volume on the mesh:
+what is left over puts a lower bound on the residual, and below it the Uzawa iterations grow without limit. The run warns
+if the net flux is above 1e-6 of the inflow and tells whether `denok` can still be reached; when the residual grows, the
+iterations stop at the best velocity found. `tools/refined_mesh.py` corrects the vertical velocity of the top.
+
+`dt_legacy` is new (benchmark_annulus branch): `True` reproduces the time step of the C++ code, which divides by the element size along
+the component of the other velocity extreme (bug 36 of `docs/bugs_mandyoc_cpp`). Uniform meshes only; for comparisons with Mandyoc
+when the CFL condition limits the step.
+
+## Winkler foundation
+
+With `winkler_foundation = True` the base is open in the normal direction and feels the pressure of an inviscid
+fluid below it (Gerya 2019, sec. 7.9; Popov & Sobolev 2008): in each basal node the vertical traction is
+`p0 - winkler_delta_rho * g * (h + winkler_theta * dt * w)`, with `h` the vertical displacement accumulated by the
+base (`h += w dt` after each step; its min/mean/max is printed each step) and `p0` the total weight divided by the
+area of the base (`lx`, `lx * ly` in 3D), computed from the density of the first solve. It works in 2D and 3D, with
+`periodic_boundary` (the node at x = Lx is the node at x = 0) and with `nondimensionalization` (solved in SI units). Material enters and leaves through the base as the Stokes solution asks, so the base compensates the loads
+(isostasy) instead of holding them.
+
+| Key | Default | |
+|---|---|---|
+| `winkler_foundation` | `False` | needs `bot_normal_velocity = free` and a free basal w in `bcv_0.txt` |
+| `winkler_delta_rho` | 10.0 | `rho_external - rho_base` (kg/m3), the stiffness of the spring; 0 gives an open base at the constant pressure `p0` |
+| `winkler_theta` | 1.0 | implicit weight of the spring (1: the linearization of Popov & Sobolev) |
+
+The spring uses the contrast `winkler_delta_rho`, not the full density of the external fluid: the mesh is Eulerian,
+so the material that crosses the base already carries its weight inside the box, and the full density would count
+it twice (half of the Airy compensation). The vertical velocity of the base in `input_velocity_0.txt` is set to zero.
+The keys of the former kinematic correction (`c_winkler`, `theta_winkler`, `N_basal_vel_smooth`, `wink_layer_n`,
+`wink_visc_factor`) stop the run. The C++ code has the same condition in the branch `winkler` of `jopmas/mandyoc_jpm`
+(2D, 2D periodic and 3D; the C++ code has no periodic boundary in 3D). It is not available with `geometry = annulus`.
+
+## Metamorphic reactions
+
+Rows of `interfaces.txt` with one value per layer (2D, box or annulus). A layer uses one of them, or none (0):
+
+- `rho_eclogite`: density after the transformation to eclogite. The density goes linearly from `rho` to `rho_eclogite` as the
+  pressure crosses the line `P = eclogite_pressure + eclogite_clapeyron (T - eclogite_temperature)`.
+- `density_table`: number N of the table of the layer, read from `density_table_N.txt`. After the comments (`#`), the first
+  line has `nT nP Tmin Tmax Pmin Pmax` (oC and Pa); each of the next nT x nP lines, T varying faster, starts with the density
+  of the rock **minus the density of the mantle at the same T and P** (kg/m3), and other columns are ignored. The density of the
+  layer is this difference plus `density_table_reference`, and it receives the thermal expansion as the other layers. Outside the
+  table, the value at its border. The tables can be computed with MAGEMin (`MAGEMin_C`), and are the same as those of the C++ code.
+
+| Key of `param.txt` | Default | |
+|---|---|---|
+| `eclogite_temperature_min` | 400 | oC; below it the rock does not react (both rows) |
+| `eclogite_pressure`, `eclogite_temperature` | 1.5e9, 600 | point of the line, with half of the rock transformed (Pa, oC) |
+| `eclogite_clapeyron` | 1.5e6 | slope of the line (Pa/K) |
+| `eclogite_pressure_width` | 0.5e9 | width of the transformation (Pa) |
+| `density_table_reference` | `density_mantle` | density of the mantle for the tables (kg/m3) |
+
+The density is a function of the local T and P: the reactions are reversible, and change only the density (no latent heat, volume
+change, water or change of rheology).
 
 ## Refined mesh
 
@@ -119,3 +180,30 @@ at the middle of the step. Same scheme as `RK4` of mandyoc_jpm (branches `rk4` a
 Not ported:
 `T_initial` other than 0 and 1 (use `temperature_from_ascii`), `binary_output`, and the per-step
 `step_*` text files (the trajectories are in `particles_trajectories.zarr`).
+
+## Annulus geometry
+
+`geometry = annulus` solves the 2D problem in a ring or in a segment of a ring (as StagYY does for the whole mantle),
+with finite elements on the same logical mesh:
+
+- `x` is the arc length measured at the outer radius (0 to `lx`) and `z = r - outer_radius` (`-lz` to 0), so the
+  inner radius is `outer_radius - lz`. The angle is `theta = (x - lx/2)/outer_radius`.
+- `u` is the tangential velocity (towards increasing `x`) and `w` the radial velocity (outwards); gravity is radial.
+  Interfaces, temperature and particles are given in logical coordinates; the physical coordinates are
+  `X = r sin(theta)`, `Z = r cos(theta) - outer_radius`. The zarr metadata has `geometry`, `outer_radius`,
+  `inner_radius` and `angular_span_degrees` (see `examples/plot_annulus.py`).
+- The elements are bilinear in (theta, r); the strain rate has the curvature terms `w/r` and `-u/r`, and the
+  integrals have the weight `r/outer_radius`. Rigid rotation is free of stress.
+- `angular_span = 360` gives the full ring, made periodic. With free slip at the top and the bottom the rigid rotation is
+  a null mode: one node has `u = 0` and the net rotation is removed after each solve (`remove_net_rotation`).
+- Surface (`sp_surface_tracking`, `sp_surface_processes`): the surface is a radial height `z_s(x)` over the arc at the
+  outer radius, as in a box. Its points move with the velocity of the logical coordinates, `(u outer_radius/r, w)`,
+  as the particles. The melt extraction (`magmatism_extraction`) weights the volume of melt by `r/outer_radius`; the
+  Gaussian of the extrusion is along the arc. In the full ring the surface is periodic: the resampling and
+  `sp_mode = diffusion` wrap around; `sedimentation_rate_limited` and `theunissen_sedimentation` (which start at the
+  margins) and `fastscape` (FastScape needs a fixed base level; with all its boundaries cyclic it does not converge)
+  stop with an error. In a segment everything works as in a box, FastScape included.
+- Only in 2D. The 3D spherical shell needs another mesh (yin-yang or cubed sphere) and is not done.
+- Tests: `test/test_annulus.jl` (manufactured solutions, order 2), `test/test_annulus_surface.jl` (surface advection,
+  periodic diffusion, volume of melt). Example: `examples/annulus_mantle_convection`. Comparisons with the C++ code:
+  `annulus_benchmarks/` of `jopmas/mandyoc_jpm` (branch `spherical_shell`).

@@ -31,7 +31,8 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 - **Magmatism**: melt fraction, depletion and last increment of each particle, from a solidus that rises with the
   pressure and the depletion; the viscosity factor of the melt (Lu & Huismans, 2021); the latent heat in the heat
   equation; and, at the output steps, the extraction of the new melt to the surface as a Gaussian (sigma = 10 km)
-  above the shallowest melting particle, as `magmatic_layer` (`magmatic.cpp`). As in the C++ code, the melt is
+  above the shallowest particle that melted since the last extraction, as `magmatic_layer` (`magmatic.cpp`); if
+  no particle melted, a positive change of the volume waits for the next extraction. As in the C++ code, the melt is
   computed at each particle update, with the temperature of the mesh (bug 22).
 - **Inputs over time**: `scale_bcv.txt` (velocity factors) and `multi_velocity` (a new `input_velocity_<n>.txt`,
   also as the boundary values, at each time of `multi_veloc.txt`), both followed by the viscosity ramp if
@@ -49,6 +50,7 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 |---|---|---|
 | FSSA weight | the term is not weighted by `theta_FSSA` as intended (5 times larger with g = 10) and uses the `dRho` of the previous assembly (bugs 7 and 8) | consistent weight and the current `dRho`; `fssa_legacy = True` reproduces the C++ term |
 | Initial positions of the particles | depend on the number of ranks (`rand_r` per rank) | independent of the number of ranks |
+| Candidates for the added particles | `rand_r` of the C library: differ between macOS and Linux | hash of the step and of the element, in 2D and 3D: the same on any system (it changes between Julia 1.12 and 1.13) |
 | Removal of particles | depends on the order of the particles in the rank (bug 15) | sorted by position: independent of the number of ranks |
 | RK4 | `break` stops the advection of the other particles; reads outside the ghosts (bugs 1, 2); `Veloc_fut` in the four stages (corrected in mandyoc_jpm, branch `rk4`) | velocity linear in time from `Veloc` to `Veloc_fut`, stages kept inside the domain, 2D and 3D |
 | Advection mesh | stencil of `da_Veloc` | separate DMDA with stencil 2 |
@@ -60,8 +62,9 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 | Threads | as many OpenMP threads per rank as the BLAS opens | one per rank when `-n` > 1 |
 | Surface | a swarm split among the ranks: steps in the initial surface, lost and duplicated points and particles not updated with more than one rank (bugs 18-21) | an array replicated on every rank: independent of the number of ranks |
 | Melt extraction | at x = 0 if no particle melted in the last update (bug 25); a tie goes to the highest rank | as the C++ code, but a tie (depths within 1 cm) goes to the smallest x: independent of the number of ranks |
+| Initial melt | the first solve of the viscosity ramp starts from zero velocity, gives `Xi = nan` and stops after 1 nonlinear iteration | one more iteration there. Each iteration melts and the melt never freezes, so the total melt is 0.1 to 0.6% larger from step 0, with or without a periodic seam (in a 30 degree segment, `Phi` differs by 4e-3, and by 7e-8 with the same iterations) |
 | Latent heat | `dS = 400` whatever `magmatism_dS` is (bug 23) | `magmatism_dS` |
-| `nondimensionalization` | equations in units of the depth, maximum viscosity, gravity, mantle density and diffusivity; the time step, `time_max` and the times of the input files mix these units with years (bug 27) | equations in SI units (same solution), outputs in SI, scales in `dimensional_convertion.txt` |
+| `nondimensionalization` | equations in units of the depth, maximum viscosity, gravity, mantle density and diffusivity; the time step, `time_max` and the times of the input files mix these units with years (bug 27, fixed in the branch `annulus`) | equations in SI units (same solution), outputs in SI, scales in `dimensional_convertion.txt` |
 | 3D | no diffusivity per layer, shear heating or basal_heat; FSSA without effect (bug 29); particle seeds per rank | as in 2D: diffusivity per layer, shear heating, basal_heat, consistent FSSA; particles independent of the number of ranks |
 | Outputs | text files per step, organized by tapIOca | zarr stores |
 
@@ -121,8 +124,8 @@ initial temperature from a file. In mandyocjll they follow the 2D code:
 
 - **Magmatism**: the melting of the particles (`melt_particle!`, the same function), the latent heat in the heat
   equation and the melt fields on the mesh are those of 2D. The extraction (`extract_melt!` for `Surface3D`) adds
-  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted
-  (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
+  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted since
+  the last extraction (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
   code keeps the rule of the C++ code (sum of Phi on the nodes times the element area).
 - **Periodic boundary** (in x): as in 2D, nodes 0 and Nx-1 are the same point. The mesh is periodic in x with
   stencil 2, the last element in x writes its equations on the node Nx (the image of node 0, `equation_nodes3`),

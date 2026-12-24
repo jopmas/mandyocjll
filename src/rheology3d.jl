@@ -125,12 +125,12 @@ shallower3(x, y, z, x0, y0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE
 
 """
 As update_particles! in 2D: Euler with `local_velocity`, or RK4 with `runge_kutta_4 = (V0, V1)`, the local velocities
-at the start and at the end of the step; all from `da_advection`.
+at the start and at the end of the step; all from `da_advection`. `shallowest` and the value returned are (x, y, z).
 """
 function update_particles3!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
-    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
+    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing, shallowest = no_melt(m))
     e_b = m.boundary_offset
-    shallowest = Ref((0.0, 0.0, -m.domain_depth))                   # x_magma_high, y, z_magma_high
+    shallowest = Ref(shallowest)                                    # x_magma_high, y, z_magma_high
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view3(da_advection, v, 3), local_view3(da_Thermal, t), local_view3(da_Thermal, pr)
@@ -345,8 +345,14 @@ function pressure_to_nodes3!(m, da_Veloc, da_Thermal, pressure, local_pressure, 
             for kk in (k, k - 1), jj in (j, j - 1), ii in (i, i - 1)
                 0 <= ii < m.Nx - 1 && 0 <= jj < m.Ny - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, jj, kk]; c += 1)
             end
+            if m.periodic_boundary && (i == 0 || i == m.Nx - 1)   # the element across the seam, as in 2D
+                ii = i == 0 ? -2 : m.Nx
+                for kk in (k, k - 1), jj in (j, j - 1)
+                    0 <= jj < m.Ny - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, jj, kk]; c += 1)
+                end
+            end
             N[i, j, k] = s / c
-            k == m.Nz - 1 && (top += N[i, j, k]; count += 1)
+            k == m.Nz - 1 && !(m.periodic_boundary && i == m.Nx - 1) && (top += N[i, j, k]; count += 1)
         end
     end
     mean = MPI.Allreduce(top, +, MPI.COMM_WORLD) / MPI.Allreduce(count, +, MPI.COMM_WORLD)
@@ -475,6 +481,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     end
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field3!(zero_vec(dT), dT, temperature); V = fill_field3!(zero_vec(dv), dv, velocity, 3); Vn = zero_vec(dv)
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)  # WINKLER: the base is not prescribed
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
     stokes = StokesSolver3D(m, dv, dT, V; mask = velocity_mask)
@@ -486,7 +493,7 @@ function Model3D(m, layers; temperature, velocity, velocity_mask = nothing, init
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, 0.0, -m.domain_depth))
+        stokes, ThermalSolver3D(m, dT, dv, T), false, 0.0, 0.0, 0, no_melt(m))
 end
 
 "Time step in 3D: 10% of the time to cross the element along the component of the largest velocity (Calc_dt_calor)."

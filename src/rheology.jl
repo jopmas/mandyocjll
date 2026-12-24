@@ -1,5 +1,6 @@
 # Rheology (calc_visc.cpp, moveSwarm, Swarm2Mesh_2d, veloc_total, calc_pressure_2d, shift_pressure_2d).
 # Include after stokes.jl. Dimensional only.
+include("metamorphism.jl")
 
 "Properties of each layer (interfaces.txt), from the deepest to the shallowest."
 Base.@kwdef struct LayerProperties
@@ -17,6 +18,7 @@ Base.@kwdef struct LayerProperties
     layer_weakening_seed::Vector{Float64} = fill(-1.0, length(layer_density))          # weakening_seed
     layer_thermal_conductivity::Vector{Float64} = fill(1.0e-6, length(layer_density))  # conductivity (it is a diffusivity, m2/s)
     interface_depths::Matrix{Float64} = zeros(0, 0)                                    # interfaces [node in x, interface]
+    reactions::Union{Nothing, MetamorphicReactions} = nothing                          # rho_eclogite and density_table (metamorphism.jl)
 end
 
 "Viscosity range in use (it changes during the initial ramp of Gerya)."
@@ -103,12 +105,12 @@ end
 Updates the strain rate, the accumulated strain, the viscosity and the melt of the particles, and moves them
 if `move`: Euler with `local_velocity`, or RK4 with the local velocities at the start and at the end of the step
 (`runge_kutta_4 = (V0, V1)`); all from `da_advection`. Without `move`, dt only accumulates strain.
-Returns the position (x, z) of the shallowest particle that melted in this call (x_magma_high, z_magma_high),
-or (0, -depth) if none did.
+`shallowest` is the position (x, z) of the shallowest particle that melted before this call (x_magma_high,
+z_magma_high; `no_melt` if none did); returns it updated with the particles that melted in this one.
 """
 function update_particles!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
-    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
-    shallowest = Ref((0.0, -m.domain_depth))
+    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing, shallowest = no_melt(m))
+    shallowest = Ref(shallowest)
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view(da_advection, v, 2), local_view(da_Thermal, t), local_view(da_Thermal, pr)
@@ -119,7 +121,7 @@ function update_particles!(m, range, layers, swarm, da_advection, local_velocity
         with_field(swarm, "strain_fac", Float64) do strain
         with_field(swarm, "strain_rate_fac", Float64) do strain_rate
         with_melt_fields(m, swarm) do melt
-            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages)
+            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages; shallowest = shallowest[])
         end end end end end end
     end
     move && LibPETSc.DMSwarmMigrate(petsclib, swarm, LibPETSc.PETSC_TRUE)
@@ -158,11 +160,14 @@ end
 # Depths closer than MELT_TIE_DEPTH are a tie, won by the smallest x: the rounding, which changes with the number
 # of ranks, does not choose between particles at the same depth (the C++ code takes the first particle of the rank).
 const MELT_TIE_DEPTH = 0.01              # (m)
+# position before any particle melts: deeper than any particle, and never the winner of a tie
+no_melt(m) = m.dimensions == 3 ? (Inf, Inf, -Inf) : (Inf, -Inf)
 shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && x < x0)
 
-function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing)
+function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing;
+    shallowest = no_melt(m))
     e = m.boundary_offset
-    shallowest_x, shallowest_z = 0.0, -m.domain_depth           # x_magma_high, z_magma_high
+    shallowest_x, shallowest_z = shallowest                     # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
     for p in eachindex(layer)
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
@@ -170,19 +175,22 @@ function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain
         j = image(i, V, 2); q = image(i, T, 1)
         Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
         Pp = linear_interpolation(rx, rz, Pn[q, k], Pn[q+1, k], Pn[q, k+1], Pn[q+1, k+1])
-        # strain rate at the point
+        # strain rate at the point; in the annulus x is the angle (d/dx -> R_outer/r d/dx) and the polar coordinates
+        # add the curvature terms w/r (e_tt) and -u/r (shear)
         exx = ezz = g = 0.0
+        sm, ir = metric_x(m, z), inverse_radius(m, z)
         for (di, dk) in ((0, 0), (1, 0), (0, 1), (1, 1))
             sx, sz = 2di - 1, 2dk - 1
-            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            Nx = sx * (1 + sz * (2rz - 1)) / 2 / dx * sm; Nz = (1 + sx * (2rx - 1)) * sz / 2 / dz
+            N = (1 + sx * (2rx - 1)) * (1 + sz * (2rz - 1)) / 4
             u, w = V[1, j+di, k+dk], V[2, j+di, k+dk]
-            exx += Nx * u; ezz += Nz * w; g += Nx * w + Nz * u
+            exx += Nx * u + N * ir * w; ezz += Nz * w; g += Nx * w + Nz * u - N * ir * u
         end
         mean = (exx + ezz) / 3
         e2 = sqrt(((exx - mean)^2 + mean^2 + (ezz - mean)^2 + g^2 / 2) / 2)
         if move
             if stages === nothing
-                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1])
+                u = linear_interpolation(rx, rz, V[1, j, k], V[1, j+1, k], V[1, j, k+1], V[1, j+1, k+1]) * sm
                 w = linear_interpolation(rx, rz, V[2, j, k], V[2, j+1, k], V[2, j, k+1], V[2, j+1, k+1])
             else    # RK4 from the position at t_n; T, P and the strain rate stay there, as in Euler
                 u, w = runge_kutta_4_velocity(m, stages..., x, z, dt)
@@ -225,25 +233,31 @@ end
 MeshFields(da) = MeshFields((v = LibPETSc.DMCreateGlobalVector(P, da); LibPETSc.VecZeroEntries(P, v); v) for _ in 1:10)
 MeshFields(g::Base.Generator) = MeshFields(collect(g)...)
 
-function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
+"""
+Particles -> mesh. The local temperature and pressure (ghosts updated) are used only by the metamorphic reactions,
+which change the density of the particles.
+"""
+function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields, local_temperature, local_pressure_thermal_mesh)
     lv() = (v = LibPETSc.DMCreateLocalVector(P, da_Thermal); LibPETSc.VecZeroEntries(P, v); v)
     L = ntuple(_ -> lv(), 11)            # rho, H, strain rate, weight | viscosity, kappa, count | strain | X, Phi, dPhi
     harmonic = m.use_viscosity_harmonic_mean
-    PETSc.with_local_array!(L...) do arrays...
-        R, H, S, W, Vi, Ka, N, E, XD, PH, DP = map(a -> local_view(da_Thermal, a), arrays)
+    write = (ntuple(_ -> true, 11)..., false, false)
+    PETSc.with_local_array!(L..., local_temperature, local_pressure_thermal_mesh; write) do arrays...
+        R, H, S, W, Vi, Ka, N, E, XD, PH, DP, T, Pn = map(a -> local_view(da_Thermal, a), arrays)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
         with_field(swarm, "strain_rate_fac", Float64) do rate
         with_field(swarm, "strain_fac", Float64) do strain
         with_melt_fields(m, swarm) do melt
+            density = particle_density(layers, T, Pn)
             for p in eachindex(layer)
                 (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
-                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1
+                rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); n = layer[p] + 1; rho = density(n, i, k, rx, rz)
                 h = layers.layer_radiogenic_heat[n]
-                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / layers.layer_density[n])
+                m.use_shear_heating && (h += m.shear_heating_scale_factor * 4visc[p] * rate[p]^2 / rho)
                 for (ii, kk, w) in ((i, k, (1 - rx) * (1 - rz)), (i + 1, k, rx * (1 - rz)), (i, k + 1, (1 - rx) * rz), (i + 1, k + 1, rx * rz))
-                    R[ii, kk] += w * layers.layer_density[n]; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
+                    R[ii, kk] += w * rho; H[ii, kk] += w * h; S[ii, kk] += w * rate[p]; E[ii, kk] += w * strain[p]; W[ii, kk] += w
                     melt === nothing || (XD[ii, kk] += w * melt[1][p]; PH[ii, kk] += w * melt[2][p]; DP[ii, kk] += w * melt[3][p])
                 end
                 kap = layers.layer_thermal_conductivity[n]
@@ -267,6 +281,18 @@ function particles_to_mesh!(m, layers, swarm, da_Thermal, f::MeshFields)
         end
     end
     foreach(v -> LibPETSc.VecDestroy(P, v), (L..., g, d))
+end
+
+"Density of a particle of layer n (1-based) in the element (i, k), with the reactions at its temperature and pressure."
+function particle_density(layers, T, Pn)
+    reactions, layer_density = layers.reactions, layers.layer_density
+    reactions === nothing && return (n, i, k, rx, rz) -> layer_density[n]
+    at(A, i, k, rx, rz) = linear_interpolation(rx, rz, A[i, k], A[i+1, k], A[i, k+1], A[i+1, k+1])
+    return function (n, i, k, rx, rz)
+        rho = layer_density[n]
+        has_reaction(reactions, n, rho) || return rho
+        return reacted_density(reactions, n, rho, at(T, i, k, rx, rz), at(Pn, i, k, rx, rz))
+    end
 end
 
 "Air: zero temperature where the density is low; viscous layer (sticky_blanket_air) at the interface with the air."
@@ -319,8 +345,16 @@ function pressure_to_nodes!(m, da_Veloc, da_Thermal, pressure, local_pressure, p
             for (ii, kk) in ((i, k), (i - 1, k), (i, k - 1), (i - 1, k - 1))
                 0 <= ii < m.Nx - 1 && 0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
             end
+            if m.periodic_boundary && (i == 0 || i == m.Nx - 1)
+                # nodes 0 and Nx-1 are the same point: add the element across the seam. With the period of Nx
+                # nodes of the periodic DMDA, element Nx-2 is the ghost -2 and element 0 is the ghost Nx.
+                ii = i == 0 ? -2 : m.Nx
+                for kk in (k, k - 1)
+                    0 <= kk < m.Nz - 1 && (s += E[1, ii, kk]; c += 1)
+                end
+            end
             N[i, k] = s / c
-            k == m.Nz - 1 && (top += N[i, k]; count += 1)
+            k == m.Nz - 1 && !(m.periodic_boundary && i == m.Nx - 1) && (top += N[i, k]; count += 1)
         end
     end
     mean = MPI.Allreduce(top, +, MPI.COMM_WORLD) / MPI.Allreduce(count, +, MPI.COMM_WORLD)
@@ -372,7 +406,7 @@ mutable struct Model{D, V, S, F, TS, SS}
     time_step_seconds::Float64           # dt_calor_sec
     time::Float64                        # tempo (s)
     nonlinear_iterations::Int
-    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, last particle update)
+    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, since the last extraction)
 end
 
 function Model(m, layers; temperature, velocity, velocity_mask = nothing, location = :native, initial_strain = (x, z, layer) -> 0.0)
@@ -397,6 +431,9 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     end
     zero_vec(d) = (v = LibPETSc.DMCreateGlobalVector(P, d); LibPETSc.VecZeroEntries(P, v); v)
     T = fill_field!(zero_vec(dT), dT, temperature); V = fill_field!(zero_vec(dv), dv, velocity, 2); Vn = zero_vec(dv)
+    # >>> WINKLER: the base is not prescribed, and the solve adds Veloc_0 to all the nodes, free ones included
+    m.winkler_foundation && zero_basal_vertical_velocity!(m, dv, V)
+    # <<< WINKLER
     LibPETSc.VecCopy(P, V, Vn)
     pr = zero_vec(dv); pn = zero_vec(dT)
     stokes = StokesSolver(m, dv, dT, V; mask = velocity_mask)
@@ -407,11 +444,11 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
+        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, no_melt(m))
 end
 
 # External particle updates in 3D (e.g. the Metal GPU of metal_experimento): called with the arguments of
-# update_particles3!; returns the shallowest melt point, or nothing to fall back to update_particles3!.
+# update_particles3! (shallowest included); returns the shallowest melt point, or nothing to fall back to update_particles3!.
 const PARTICLE_UPDATE_HOOK = Ref{Any}(nothing)
 
 function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
@@ -422,12 +459,13 @@ function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
         s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt)
     s.shallowest_melt = if s.m.dimensions == 3
         rk = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing
-        r = PARTICLE_UPDATE_HOOK[] === nothing ? nothing : PARTICLE_UPDATE_HOOK[](args...; move, runge_kutta_4 = rk)
-        r === nothing ? update_particles3!(args...; move, runge_kutta_4 = rk) : r
+        r = PARTICLE_UPDATE_HOOK[] === nothing ? nothing :
+            PARTICLE_UPDATE_HOOK[](args...; move, shallowest = s.shallowest_melt, runge_kutta_4 = rk)
+        r === nothing ? update_particles3!(args...; move, shallowest = s.shallowest_melt, runge_kutta_4 = rk) : r
     elseif runge_kutta_4
-        update_particles!(args...; move, runge_kutta_4 = runge_kutta_4_velocities!(s))
+        update_particles!(args...; move, shallowest = s.shallowest_melt, runge_kutta_4 = runge_kutta_4_velocities!(s))
     else
-        update_particles!(args...; move)
+        update_particles!(args...; move, shallowest = s.shallowest_melt)
     end
 end
 
@@ -446,7 +484,11 @@ function linear_solve!(s::Model)
     log_stage("Particulas") do
         log_stage(() -> particles!(s, 0.0), "PartAtualiza")
         log_stage("PartMalha") do
-            (three ? particles_to_mesh3! : particles_to_mesh!)(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+            if three
+                particles_to_mesh3!(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields)
+            else                         # particles! has just updated the local temperature and pressure
+                particles_to_mesh!(s.m, s.layers, s.particle_swarm, s.da_Thermal, s.fields, s.local_temperature, s.local_pressure_thermal_mesh)
+            end
         end
         (three ? air_corrections3! : air_corrections!)(s.m, s.da_Thermal, s.fields, s.temperature)
         calc_density_variation!(s.m, s.fields.density_variation, s.temperature, s.fields.density_field)
@@ -527,7 +569,11 @@ function time_step(s::Model)
         u = maximum(abs, @view a[1:2:end]; init = 0.0); w = maximum(abs, @view a[2:2:end]; init = 0.0)
     end
     u, w = MPI.Allreduce([u, w], max, MPI.COMM_WORLD)
-    h = u >= w ? min_element_dx(s.m) : min_element_dz(s.m)       # refined mesh: the smallest element (conservative)
+    # refined mesh: the smallest element (conservative); annulus: the arc length at the inner radius
+    h = u >= w ? min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth) : min_element_dz(s.m)
+    # annulus: the smallest element, whatever the component (as the C++ code does in the annulus): with the metric
+    # R/r a particle could otherwise move more than the 2 ghost elements in one RK4 stage
+    is_annulus(s.m) && (h = min(min_element_dx(s.m) / metric_x(s.m, -s.m.domain_depth), min_element_dz(s.m)))
     return min(0.1h / (max(u, w) * s.m.time_step_subdivision), s.m.max_time_step * SECONDS_PER_YEAR)
 end
 
@@ -538,6 +584,7 @@ velocity, which here means field = nothing. Then the viscosity ramp, if initial_
 """
 function replace_velocity!(s::Model, field)
     field === nothing || (s.m.dimensions == 3 ? fill_field3!(s.velocity, s.da_Veloc, field, 3) : fill_field!(s.velocity, s.da_Veloc, field, 2))
+    s.m.winkler_foundation && zero_basal_vertical_velocity!(s.m, s.da_Veloc, s.velocity)   # WINKLER
     LibPETSc.VecCopy(P, s.velocity, s.velocity_next)
     LibPETSc.VecCopy(P, s.velocity, s.stokes.velocity_bc_values)
     s.m.initial_dynamic_range && s.m.max_viscosity > s.m.min_viscosity && ramp_velocity!(s)
@@ -562,6 +609,7 @@ function step!(s::Model; substeps = 4, surface = nothing)
             melt_increment_field = s.m.use_magmatism ? s.fields.melt_increment_field : nothing)
     end
     solve_velocity_total!(s)
+    update_winkler_displacement!(s.stokes, s.velocity_next, dt)   # WINKLER: h += w*dt
     if s.m.use_runge_kutta_4
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
             a .= 0.5 .* v1 .+ 0.5 .* v0

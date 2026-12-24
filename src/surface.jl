@@ -6,6 +6,11 @@
 # each point and summed, and the rest is computed identically on all ranks. With one rank the steps are those of the
 # C++ code; with more ranks this avoids the problems of the split surface listed in docs/bugs_mandyoc_cpp.md.
 #
+# Annulus: the surface is the height z_s(x) over the logical x (the arc length at the outer radius), that is, the
+# radius R_outer + z_s at the angle x/R_outer. It moves with the velocity of the logical coordinates (u R_outer/r, w),
+# as the particles. In the full ring it is periodic: x is taken modulo Lx, and the resampling and the diffusion wrap
+# around; the sedimentation from the margins and FastScape (which needs a base level at a boundary) need a sector.
+#
 # 3D (not in the C++ code): the surface is the height of a regular grid of points (surface_particles_per_element per
 # element in x and y), replicated on every rank and moved by the velocity with a semi-Lagrangian step: the height
 # of a point is the height at the position that the velocity brings to the point, plus the vertical displacement.
@@ -44,6 +49,7 @@ function surface_points(L, N, ppe, uniform, min_size)
         d = L / (N - 1); out = Float64[]
         for i in 0:N-1, j in 0:ppe-1
             px = i * d + (j * d) / ppe
+            px > L && px - L < 1e-9 * d && (px = L)   # (N-1)d can exceed L by a rounding error (L = R theta)
             px > L && break
             push!(out, px)
         end
@@ -80,6 +86,12 @@ function Surface(d::Dict{String, String}, m::ModelParameters, layers::LayerPrope
     end
     tracking || return nothing
     three = m.dimensions == 3
+    full_annulus(m) && mode in ("sedimentation_rate_limited", "theunissen_sedimentation") &&
+        error("sp_mode = $mode deposits from the margins of the model: use a sector of annulus, not the full ring")
+    # FastScape needs a fixed base level on some boundary: with cyclic boundaries all around (the ring) its routing
+    # of the local minima does not end
+    full_annulus(m) && mode == "fastscape" &&
+        error("sp_mode = fastscape needs a base level at a boundary: use a sector of annulus (fastscape_boundary), not the full ring")
     ppe = Int(num("surface_particles_per_element", 2))
     e, top = m.boundary_offset, layers.interface_depths[:, end]
     x, y, z = Float64[], Float64[], Float64[]
@@ -102,6 +114,7 @@ function Surface(d::Dict{String, String}, m::ModelParameters, layers::LayerPrope
         dx = element_size_x(m)
         for p in 0:m.Nx-1, i in 0:ppe-1
             rx = (i * dx) / ppe; px = p * dx + rx
+            px > m.Lx && px - m.Lx < 1e-9 * dx && (px = m.Lx)  # (Nx-1)dx can exceed Lx by a rounding error (Lx = R theta)
             px <= m.Lx || continue
             pz = p < m.Nx - 1 ? (1.0 - rx / dx) * top[p+1] + (rx / dx) * top[p+2] : top[p+1]
             push!(x, px == 0 ? px + e : px == m.Lx ? px - e : px); push!(z, pz)
@@ -161,8 +174,9 @@ function advect_surface!(sf::Surface2D, m, da_advection, local_velocity, dt; run
     PETSc.with_local_array!(local_velocity, extra...; write = false) do v, rk...
         V = local_view(da_advection, v, 2)
         stages = map(a -> local_view(da_advection, a, 2), rk)
+        ring = full_annulus(m)
         for p in eachindex(sf.x)
-            cx = sf.x[p] >= m.Lx ? m.Lx - e : sf.x[p] <= 0 ? e : sf.x[p]
+            cx = ring ? mod(sf.x[p], m.Lx) : sf.x[p] >= m.Lx ? m.Lx - e : sf.x[p] <= 0 ? e : sf.x[p]
             cz = sf.z[p] >= 0 ? -e : sf.z[p] <= -m.domain_depth ? -m.domain_depth + e : sf.z[p]
             if uniform
                 i = min(trunc(Int, cx / dx), m.Nx - 2); k = min(trunc(Int, (cz + m.domain_depth) / dz), m.Nz - 2)
@@ -171,8 +185,8 @@ function advect_surface!(sf::Surface2D, m, da_advection, local_velocity, dt; run
                 (i, rx), (k, rz) = locate_x(m, cx), locate_z(m, cz)
             end
             xs <= i < xs + xm && zs <= k < zs + zm || continue          # the rank that owns the element
-            if !isempty(stages)
-                u, w = runge_kutta_4_velocity(m, stages..., cx, cz, dt)
+            if !isempty(stages) || is_annulus(m)        # annulus: the velocity of the logical coordinates
+                u, w = isempty(stages) ? interpolate_velocity(m, V, cx, cz) : runge_kutta_4_velocity(m, stages..., cx, cz, dt)
                 shift[2p-1] = dt * u; shift[2p] = dt * w
                 continue
             end
@@ -191,8 +205,14 @@ which averages its neighbors; here that point is used.
 """
 function interpolate_surface!(sf::Surface2D, m)
     ppe = sf.points_per_element
-    order = sortperm(sf.x)               # stable: among equal positions, the first one, as in the C++ code
-    sx, sz = sf.x[order], sf.z[order]
+    if full_annulus(m)                   # periodic: positions modulo Lx, and the images of the last and first points
+        xw = mod.(sf.x, m.Lx)
+        order = sortperm(xw)
+        sx, sz = [xw[order[end]] - m.Lx; xw[order]; xw[order[1]] + m.Lx], [sf.z[order[end]]; sf.z[order]; sf.z[order[1]]]
+    else
+        order = sortperm(sf.x)           # stable: among equal positions, the first one, as in the C++ code
+        sx, sz = sf.x[order], sf.z[order]
+    end
     x, z = Float64[], Float64[]
     for px in surface_points(m.Lx, m.Nx, ppe, uniform_x(m), min_element_dx(m))
         r = searchsortedfirst(sx, px; lt = <=)          # first point at the right (cx > px)
@@ -225,11 +245,21 @@ function surface_processes!(sf::Surface, m, dt)
         sp_dt = dxs * dxs / sf.diffusivity / 4.0
         steps = max(trunc(Int, floor(dt / sp_dt)) + 1, 10)
         r = sf.diffusivity * (dt / steps) / (dxs * dxs)
-        z[1] = z[2]; z[n] = z[n-1]
-        for _ in 1:steps
-            old = copy(z)
-            for j in 2:n-1
-                z[j] = old[j] + r * (old[j+1] - 2.0 * old[j] + old[j-1])
+        if full_annulus(m)               # periodic: the points 1 and n are the same (x = 0 and Lx)
+            for _ in 1:steps
+                old = copy(z)
+                for j in 1:n-1
+                    z[j] = old[j] + r * (old[j+1] - 2.0 * old[j] + old[j == 1 ? n - 1 : j - 1])
+                end
+                z[n] = z[1]
+            end
+        else
+            z[1] = z[2]; z[n] = z[n-1]
+            for _ in 1:steps
+                old = copy(z)
+                for j in 2:n-1
+                    z[j] = old[j] + r * (old[j+1] - 2.0 * old[j] + old[j-1])
+                end
             end
         end
     elseif sf.mode == "sedimentation_only"

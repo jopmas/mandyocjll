@@ -8,6 +8,12 @@ function check_unsupported(d)
     get(d, "viscosity_per_element", "variable") == "constant" ||
         error("use viscosity_per_element = constant (variable, the default of Mandyoc, is no longer available)")
     on("interfaces_from_ascii") || error("use interfaces_from_ascii = True")
+    # >>> WINKLER: parameters of the kinematic basal correction of geojobueno/mandyoc@winkler_kin, replaced
+    for k in ("c_winkler", "theta_winkler", "N_basal_vel_smooth", "wink_layer_n", "wink_visc_factor")
+        haskey(d, k) && error("$k belonged to the former kinematic basal correction and was removed. Use winkler_foundation = True, " *
+            "winkler_delta_rho and winkler_theta, with bot_normal_velocity = free (docs/parameters.md)")
+    end
+    # <<< WINKLER
 end
 
 """
@@ -76,19 +82,27 @@ function apply_seeds!(layers, seeds, strains, say)
     end
 end
 
+"Number of different libmpi in the process."
+loaded_mpi_libraries() = length(unique(realpath.(filter(l -> isfile(l) && occursin(r"^libmpi\.so", basename(l)), Libdl.dllist()))))
+
 function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air = nothing, Px = -1, Py = -1, Pz = -1, petsc_options = String[],
     restart = nothing)
     UZAWA_MONITOR[] = "-uzawa_monitor" in petsc_options                # an option of mandyocjll, not of PETSc
     ASSEMBLY_SETVALUES[] = "-assembly_setvalues" in petsc_options      # also of mandyocjll (3D, stokes3d.jl)
     ASSEMBLY_CPU[] = "-assembly_cpu" in petsc_options                  # also of mandyocjll (3D GPU, stokes3d.jl)
-    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues", "-assembly_cpu")), petsc_options)
+    # also of mandyocjll (GPU, choose_matrix_free! in matrix_free.jl); nothing: automatic
+    matrix_free = "-no_matrix_free" in petsc_options ? false : "-matrix_free" in petsc_options ? true : nothing
+    petsc_options = filter(o -> !(o in ("-uzawa_monitor", "-assembly_setvalues", "-assembly_cpu", "-matrix_free", "-no_matrix_free")), petsc_options)
     ivec = findfirst(==("-dm_vec_type"), petsc_options)               # read by mandyocjll (no DMSetFromOptions)
     DM_VEC_TYPE[] = ivec === nothing || ivec == length(petsc_options) ? "standard" : petsc_options[ivec+1]
     PETSc.initialize(P; options = petsc_options); comm = MPI.COMM_WORLD; rank, np = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     say(args...) = rank == 0 && (println(args...); flush(stdout))
+    np > 1 && Sys.islinux() && loaded_mpi_libraries() > 1 && say("warning: two MPI libraries are loaded (HDF5_jll brings its own), and ",
+        "MUMPS may crash with more than one rank: run `make petsc` and `make` (HDF5 in docs/installation.md)")
     restart === nothing && rank == 0 && check_output_folder(out)     # a restart appends to the outputs
     MPI.Barrier(comm)
     d = read_param_file(joinpath(dir, "param.txt")); check_unsupported(d)
+    report_ignored_options(d, interface_keys(joinpath(dir, "interfaces.txt")), say)
     overrides = h_air === nothing ? (;) : (; air_layer_thickness = h_air)
     overrides = (; overrides..., read_mesh_nodes(d, dir)...)        # mesh_from_ascii: refined mesh
     m = ModelParameters(d; fssa_legacy = lowercase(get(d, "fssa_legacy", "false")) == "true", Px, Py, Pz, overrides...)
@@ -105,11 +119,22 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     denok_warning = m.dimensions == 3 ? 1e-10 * min_element_dz(m)^2 : 1e-10
     m.uzawa_residual_tolerance > denok_warning && say(@sprintf("warning: denok = %g (SI units) may leave the velocity compressible; tapIOca uses 1e-14 in 2D", m.uzawa_residual_tolerance))
     m.use_pressure_in_rheology || h_air !== nothing || error("specify the thickness of the air layer with -h_air (depth dependent rheology)")
-    layers = read_interfaces(joinpath(dir, "interfaces.txt"), m)
+    layers = read_interfaces(joinpath(dir, "interfaces.txt"), m, d)
+    layers.reactions === nothing || say("metamorphic reactions in the layers " * join((l - 1 for l in eachindex(layers.layer_density) if
+        has_reaction(layers.reactions, l, layers.layer_density[l])), ", ") * (any(!isnothing, layers.reactions.layer_table) ?
+        @sprintf(" (mantle of the tables: %g kg/m3)", layers.reactions.reference_density) : ""))
     three = m.dimensions == 3
+    OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
+    if is_annulus(m)
+        say(@sprintf("annulus: radii %.6g to %.6g km, %.6g degrees%s", inner_radius(m) / 1e3, m.outer_radius / 1e3, rad2deg(angular_span(m)),
+            full_annulus(m) ? " (full ring, periodic" * (rotation_pinned(m) ? ", net rotation removed)" : ")") : ""))
+    end
     mesh = (three ? "$(m.Nx) x $(m.Ny) x $(m.Nz)" : "$(m.Nx) x $(m.Nz)") * (uniform_mesh(m) ? "" :
         @sprintf(" (refined: smallest element %.4g x %s%.4g m)", min_element_dx(m), three ? @sprintf("%.4g x ", min_element_dy(m)) : "", min_element_dz(m)))
     say("mandyocjll: $np MPI rank(s), mesh $mesh, $(particles_per_element(m)) particles per element")
+    m.winkler_foundation && say(@sprintf("Winkler foundation at the base: winkler_delta_rho = %g kg/m3, winkler_theta = %g",
+        m.winkler_delta_rho, m.winkler_theta))                       # WINKLER
+    choose_matrix_free!(m, np, matrix_free, say)
     apply_seeds!(layers, seeds, strain_seeds, say)
     on(k) = lowercase(get(d, k, "false")) == "true"; num(k, x) = parse(Float64, get(d, k, string(x)))
     T_initial = Int(num("T_initial", 0))
@@ -142,6 +167,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     end
     rank == 0 && on("nondimensionalization") && write_dimensional_scales(nondimensional_scales(d, m), (dir, out), say)
     MPI.Barrier(comm)
+    OUTPUT_FORMAT[] = on("netcdf_output") ? :netcdf : :zarr      # one <variable>.nc instead of <variable>.zarr
     w = OutputWriter(out; export_thermal_diffusivity = on("export_thermal_diffusivity"), export_lithology = on("export_lithology"),
         write_particles = on("print_step_files"), magmatism = m.use_magmatism)
     step_max, time_max = Int(num("step_max", 1e9)), num("time_max", 1e30) * SECONDS_PER_YEAR

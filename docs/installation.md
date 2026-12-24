@@ -55,6 +55,10 @@ preloads_env_switch = ""
 library_path = "<env>/lib/libpetsc.dylib"
 PetscScalar = "Float64"
 PetscInt = "Int32"
+
+[HDF5]
+libhdf5 = "<env>/lib/libhdf5.dylib"
+libhdf5_hl = "<env>/lib/libhdf5_hl.dylib"
 ```
 
 `PetscInt` must be the integer size of that PETSc (32 bits for the conda packages). The file is specific to each
@@ -75,6 +79,15 @@ Without a compatible PETSc, PETSc_jll and MPICH_jll are used. `make petsc` choos
 make PETSC_DIR=/opt/miniconda3/envs/tapioca                                 # PETSc of a conda environment
 make PETSC_DIR=$HOME/opt/petsc PETSC_ARCH=optimized-v3.24.1-openmpi           # PETSc built from source (Hypatia)
 ```
+
+### HDF5
+
+The NetCDF outputs (`netcdf_output = True`) need HDF5, which is loaded in every run. Without the `[HDF5]` section,
+HDF5_jll is used, and it brings its own MPI: on Linux with an OpenMPI PETSc, MUMPS then crashes (signal 11) with more
+than one rank, with or without NetCDF outputs. `mandyocjll` warns when two MPI libraries are loaded.
+`tools/use_petsc.jl` writes the section with the HDF5 beside PETSc (conda, or PETSc configured with
+`--download-hdf5`) or the one of the system (`sudo apt install libhdf5-dev`). A `LocalPreferences.toml` written
+before this needs `make petsc` (or the section by hand) and then `make`.
 
 On a cluster, use the PETSc built with the MPI module there, and run `make` on the cluster.
 

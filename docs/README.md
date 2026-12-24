@@ -16,6 +16,7 @@ names and units of the NetCDF files of [tapIOca](https://github.com/jopmas/tapio
 | [numerics.md](numerics.md) | the numerical methods and where mandyocjll differs from the C++ code |
 | [validation.md](validation.md) | tests and comparisons with the C++ code |
 | [development.md](development.md) | layout of the code, names, tests, rebuilding the image |
+| [branches.md](branches.md) | the branch of each feature |
 | [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf) | bugs found in the C++ code during the port (in Portuguese) |
 | [desempenho/desempenho_cpp_julia.pdf](desempenho/desempenho_cpp_julia.pdf) | performance of mandyocjll and of the C++ code on Hypatia (in Portuguese), with the scripts and data |
 | [desempenho/gpu_model2.md](desempenho/gpu_model2.md) | the 3D model2 rift on one GPU against 20 CPU ranks (in Portuguese) |
@@ -34,6 +35,8 @@ python3 docs/apostila/build_apostila.py                       # apostila/apostil
 (cd docs/apostila && xelatex apostila_julia.tex && xelatex apostila_julia.tex)   # apostila/apostila_julia.pdf
 python3 docs/bugs_mandyoc_cpp/build_pdf.py                    # bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf
 python3 docs/desempenho/scripts/build_pdf.py                  # desempenho/desempenho_cpp_julia.pdf
+python3 docs/desempenho/scripts/build_pdf.py docs/desempenho/desempenho_cpp_julia_v2.md   # desempenho_cpp_julia_v2.tex and .pdf
+(cd docs/desempenho && xelatex desempenho_cpp_julia_v2.tex && xelatex desempenho_cpp_julia_v2.tex)   # the same PDF from the .tex
 python3 docs/relatorio_zarr/scripts/make_report.py docs/relatorio_zarr   # relatorio_zarr/comparacao_zarr_ascii.pdf
 ```
 

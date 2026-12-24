@@ -1,4 +1,5 @@
 # Reader of param.txt and interfaces.txt of Mandyoc (same keys). Only what has been ported.
+include("options.jl")
 function read_param_file(file)
     d = Dict{String, String}()
     for line in eachline(file)
@@ -13,6 +14,20 @@ function ModelParameters(d::Dict{String, String}; overrides...)
     b(k, default) = haskey(d, k) ? lowercase(d[k]) in ("true", "on", "fixed") : default
     Nx, Nz = parse(Int, d["nx"]), parse(Int, d["nz"]); Lx, depth = f("lx", 0.0), f("lz", 0.0)
     dimensions = Int(f("dimensions", 2.0))
+    # new: geometry = annulus (2D ring or ring segment). lx is the arc length at the outer radius; angular_span
+    # (degrees), if given, replaces it (lx = outer_radius*span). A span of 360 degrees is a full, periodic ring.
+    geometry = Symbol(lowercase(get(d, "geometry", "cartesian")))
+    geometry in (:cartesian, :annulus) || error("geometry = $geometry: use cartesian or annulus")
+    outer_radius = f("outer_radius", 6371.0e3)
+    periodic = b("periodic_boundary", false)
+    if geometry === :annulus
+        dimensions == 2 || error("geometry = annulus is 2D (dimensions = 2); the 3D spherical shell is not available yet")
+        haskey(d, "angular_span") && (Lx = outer_radius * deg2rad(f("angular_span", 0.0)))
+        depth < outer_radius || error("lz ($depth m) must be smaller than outer_radius ($outer_radius m)")
+        span = Lx / outer_radius
+        span <= 2pi * (1 + 1e-9) || error("the annulus spans $(rad2deg(span)) degrees (more than 360)")
+        isapprox(span, 2pi; rtol = 1e-9) && (Lx = 2pi * outer_radius; periodic = true)   # full ring: periodic in x
+    end
     Ny, Ly = dimensions == 3 ? (Int(f("ny", 0.0)), f("ly", 0.0)) : (2, 0.0)
     dimensions == 3 && Ny < 2 && error("ny must be at least 2 in 3D")
     ppe = Int(f("particles_per_element", 81.0))
@@ -29,7 +44,8 @@ function ModelParameters(d::Dict{String, String}; overrides...)
     return ModelParameters(; dimensions, Nx, Ny, Nz, Lx, Ly, domain_depth = depth, particles_per_element_x = g("particles_per_element_x", nx),
         particles_per_element_y = g("particles_per_element_y", ny),
         particles_per_element_z = g("particles_per_element_z", nz), particles_perturb_factor = f("particles_perturb_factor", 0.5),
-        use_runge_kutta_4 = get(d, "RK4", "Euler") == "Runge-Kutta", periodic_boundary = b("periodic_boundary", false),
+        use_runge_kutta_4 = get(d, "RK4", "Euler") == "Runge-Kutta", periodic_boundary = periodic,
+        geometry, outer_radius, remove_net_rotation = b("remove_net_rotation", true),
         thermal_diffusivity = f("thermal_diffusivity_coefficient", def.thermal_diffusivity),
         thermal_expansion_coefficient = f("thermal_expansion_coefficient", def.thermal_expansion_coefficient),
         gravity_acceleration = f("gravity_acceleration", 10.0), heat_capacity = f("heat_capacity", 1250.0), basal_heat_flow = f("basal_heat", -1.0),
@@ -50,6 +66,10 @@ function ModelParameters(d::Dict{String, String}; overrides...)
         sticky_blanket_air = b("sticky_blanket_air", false), air_threshold_density = f("air_threshold_density", 100.0),
         use_direct_solver = get(d, "solver", "direct") == "direct", free_surface_stabilization = b("free_surface_stab", true),
         fssa_theta = f("theta_FSSA", 0.5), initial_dynamic_range = b("initial_dynamic_range", false),
+        # >>> WINKLER
+        winkler_foundation = b("winkler_foundation", false), winkler_delta_rho = f("winkler_delta_rho", 10.0),
+        winkler_theta = f("winkler_theta", 1.0),
+        # <<< WINKLER
         use_strain_healing = b("strain_healing", false), strain_healing_rate = f("A_healing", def.strain_healing_rate),
         strain_healing_activation_factor = f("k_healing", def.strain_healing_activation_factor),
         strain_healing_reference_temperature = f("T0_healing", def.strain_healing_reference_temperature),
@@ -66,7 +86,8 @@ function ModelParameters(d::Dict{String, String}; overrides...)
         velocity_bc_back_normal = b("back_normal_velocity", true), velocity_bc_back_tangential = b("back_tangential_velocity", false), overrides...)
 end
 
-function read_interfaces(file, m::ModelParameters)
+"interfaces.txt; `d` (param.txt) has the parameters of the metamorphic reactions, whose tables are in the same folder."
+function read_interfaces(file, m::ModelParameters, d = Dict{String, String}())
     rows = Dict{String, Vector{Float64}}(); data = Vector{Float64}[]
     for line in eachline(file)
         t = split(line); isempty(t) && continue
@@ -82,7 +103,7 @@ function read_interfaces(file, m::ModelParameters)
         layer_friction_angle_min = haskey(rows, "friction_angle_min") ? deg2rad.(rows["friction_angle_min"]) : fill(0.034906, n),
         layer_friction_angle_max = haskey(rows, "friction_angle_max") ? deg2rad.(rows["friction_angle_max"]) : fill(0.261799, n),
         layer_weakening_seed = get_row("weakening_seed", -1.0), layer_thermal_conductivity = get_row("k", m.thermal_diffusivity),
-        interface_depths = depths)
+        interface_depths = depths, reactions = read_reactions(rows, d, dirname(file), m))
 end
 
 "ASCII field of Mandyoc (4 header lines; lines starting with P are skipped)."

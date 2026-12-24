@@ -40,7 +40,18 @@ ds = xr.merge([xr.open_zarr(f"{v}.zarr") for v in ("temperature", "velocity")], 
 
 `examples/plot_example.py FOLDER [STEP]` plots density, temperature, viscosity, strain rate and velocity of one output.
 
-## NetCDF
+## NetCDF written directly
+
+With `netcdf_output = True` in `param.txt`, every store is written as one NetCDF-4 file instead (`temperature.nc`,
+`velocity.nc`, ..., `lithology.nc`, `surface.nc`, `particles_trajectories.nc`), appended at each output, with the
+same names, dimensions, units, types and attributes as the `.zarr` stores and as the files of tapIOca. Each step is a
+chunk with the shuffle filter and deflate (level 1; the C++ `netcdf_compression` and `netcdf_shuffle` have the same
+defaults). They open with `xr.open_dataset("temperature.nc")` and need no conversion: tapIOca and post_processing read
+them as they are. In tests with the same model, they were about 16% smaller than the zarr stores, and each output
+was faster to write (the first one includes the loading of HDF5.jl). `test/test_netcdf_output.jl` and
+`tools/compare_netcdf_zarr.py` check that the values, dimensions and attributes are the same as the zarr ones.
+
+## NetCDF from the zarr stores
 
 The post-processing scripts of tapIOca and post_processing read `.nc` files today. `tools/zarr2nc.py` writes them
 next to the stores, with the same contents; it needs only numpy, xarray and h5netcdf:

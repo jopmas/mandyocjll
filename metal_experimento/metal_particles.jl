@@ -153,7 +153,7 @@ function sync(be)
 end
 
 function gpu_update_particles3!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
-    local_pressure, dt; move = false, runge_kutta_4 = nothing)
+    local_pressure, dt; move = false, runge_kutta_4 = nothing, shallowest = MJ.no_melt(m))
     supported(m) && runge_kutta_4 === nothing || return nothing
     g = GP[]; be = g.backend
     t0 = time()
@@ -207,7 +207,7 @@ function gpu_update_particles3!(m, range, layers, swarm, da_advection, local_vel
     end end end end
     move && LP.DMSwarmMigrate(PP, swarm, LP.PETSC_TRUE)
     g.n_update += 1; g.n_update > 1 && (g.t_update += time() - t0)
-    return (0.0, 0.0, -m.domain_depth)
+    return shallowest                 # sem magmatismo (supported) nenhuma partícula funde: a posição não muda
 end
 
 function params(m, range, n, gx, gy, gz, vscale, pscale)
@@ -337,16 +337,16 @@ const CHECK = Ref(false)
 const CHECK_AT = Ref(6)          # confere na 6ª atualização sem movimento (a velocidade inicial é zero)
 const NCALL = Ref(0)
 relerr(a, b) = (d = maximum(abs, a .- b; init = 0.0); s = maximum(abs, b; init = 0.0); MPI.Allreduce(d, max, MPI.COMM_WORLD) / max(MPI.Allreduce(s, max, MPI.COMM_WORLD), 1e-300))
-function checked_update(args...; move = false, runge_kutta_4 = nothing)
+function checked_update(args...; move = false, runge_kutta_4 = nothing, shallowest = MJ.no_melt(args[1]))
     swarm = args[4]; m = args[1]
-    (CHECK[] && !move && supported(m)) || return gpu_update_particles3!(args...; move, runge_kutta_4)
-    (NCALL[] += 1) == CHECK_AT[] || return gpu_update_particles3!(args...; move, runge_kutta_4)
+    (CHECK[] && !move && supported(m)) || return gpu_update_particles3!(args...; move, runge_kutta_4, shallowest)
+    (NCALL[] += 1) == CHECK_AT[] || return gpu_update_particles3!(args...; move, runge_kutta_4, shallowest)
     get(f) = MJ.with_field(copy, swarm, f, Float64)
     s0 = get("strain_fac")
-    MJ.update_particles3!(args...; move, runge_kutta_4)
+    MJ.update_particles3!(args...; move, runge_kutta_4, shallowest)
     vc, rc, sc = get("geoq_fac"), get("strain_rate_fac"), get("strain_fac")
     MJ.with_field(a -> (a .= s0; nothing), swarm, "strain_fac", Float64)
-    r = gpu_update_particles3!(args...; move, runge_kutta_4)
+    r = gpu_update_particles3!(args...; move, runge_kutta_4, shallowest)
     vg, rg, sg = get("geoq_fac"), get("strain_rate_fac"), get("strain_fac")
     lv = MPI.Allreduce(maximum(abs, log.(vg) .- log.(vc); init = 0.0), max, MPI.COMM_WORLD)
     rmax = MPI.Allreduce(maximum(rc; init = 0.0), max, MPI.COMM_WORLD)

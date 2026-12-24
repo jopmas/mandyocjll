@@ -1,6 +1,7 @@
 """Builds desempenho_cpp_julia.pdf from desempenho_cpp_julia.md with xelatex:  python3 docs/desempenho/scripts/build_pdf.py
 Another document: python3 docs/desempenho/scripts/build_pdf.py path/to/file.md  (writes path/to/file.pdf; figures are
-relative to its folder). The Markdown converter that docs/apostila/build_apostila.py used before the handbook was
+relative to its folder). The LaTeX goes to path/to/file.tex too, which xelatex builds by itself in that folder; the
+Markdown stays the source: edit it and run this again. The Markdown converter that docs/apostila/build_apostila.py used before the handbook was
 written in LaTeX.
 
 Markdown accepted: front matter (title, subtitle, author, date), # ## ### headings (numbered), paragraphs, **bold**,
@@ -32,9 +33,23 @@ def code(s):
     return r"\texttt{" + re.sub(r"(\\_|/|:|\(|,|\.)", r"\1\\allowbreak{}", esc(s)) + "}"
 
 
+def quotes(s, before):
+    """The straight double quotes of the Markdown as LaTeX quotes: ``word'' (opening after a space, a bracket or the start
+    of the text, closing otherwise)."""
+    prev = "".join(before)[-1:] or " "
+    res = []
+    for c in s:
+        if c == '"':
+            res.append("``" if prev in " ([{\u2014-/" else "''")
+        else:
+            res.append(c)
+        prev = c
+    return "".join(res)
+
+
 def inline(s):
     out = []
-    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*.+?\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
+    for p in re.split(r"(`[^`]*`|\$[^$]+\$|\*\*(?:\*[^*\s][^*]*\*|[^*])+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|@(?:fig|tab):[\w-]+)", s):
         if re.fullmatch(r"@(?:fig|tab):[\w-]+", p):
             out.append(r"\ref{" + p[1:] + "}")
         elif p.startswith("`") and len(p) > 1:
@@ -49,7 +64,7 @@ def inline(s):
             text, url = re.match(r"\[([^\]]+)\]\(([^)]+)\)", p).groups()
             out.append(r"\href{" + url.replace("%", r"\%").replace("#", r"\#") + "}{" + inline(text) + "}")
         else:
-            out.append(esc(p).replace('"', "''"))
+            out.append(quotes(esc(p), out))
     return "".join(out)
 
 
@@ -61,13 +76,31 @@ def table(rows, caption=None):
         w = [max(6, min(30, max(len(r[n]) for r in rows))) for n in range(k)]
     w = [x / sum(w) * (0.98 - 0.025 * k) for x in w]
     spec = "".join(r">{\raggedright\arraybackslash}p{%.3f\linewidth}" % x for x in w)
+    body = [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]]
+    head = " & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule"
+    if len(rows) <= 15 and sum(len(c) for r in rows for c in r) <= 1500:
+        # a short table never needs to break: a plain tabular, kept in one piece. A longtable that starts near the bottom of a
+        # page when a float is placed at the top of it runs over the bottom margin (longtable measures the space before the
+        # float is known), which a tabular does not.
+        o = [r"\needspace{%d\baselineskip}" % (len(rows) + 5), r"{\small\begin{center}"]
+        if caption:
+            text, label = caption
+            o.append(r"\captionof{table}{" + inline(text) + "}" + (r"\label{" + label + "}" if label else ""))
+            o.append(r"\vspace{-0.4\baselineskip}")
+        o.append(r"\begin{tabular}{" + spec + "}")
+        o.append(r"\toprule" + head)
+        o += [r + r"\thinrule" for r in body[:-1]] + body[-1:] + [r"\bottomrule\end{tabular}\end{center}}"]
+        return o
     o = [r"\needspace{%d\baselineskip}" % min(len(rows) + 3, 12), r"{\small\begin{longtable}{" + spec + "}"]
+    first = cont = ""
     if caption:
         text, label = caption
-        o.append(r"\caption{" + inline(text) + "}" + (r"\label{" + label + "}" if label else "") + r"\\")
-    o[-1] += r"\toprule"
-    o.append(" & ".join(r"\textbf{" + inline(c) + "}" for c in rows[0]) + r"\\\midrule\endhead\bottomrule\endlastfoot")
-    o += [" & ".join(inline(c) for c in r) + r"\\" for r in rows[1:]] + [r"\end{longtable}}"]
+        first = r"\caption{" + inline(text) + "}" + (r"\label{" + label + "}" if label else "") + r"\\"
+        cont = r"\caption[]{(continuação)}\\"
+    # the head of the first page with the caption, and that of the next pages with "(continuação)"
+    o.append(first + r"\toprule" + head + r"\endfirsthead")
+    o.append(cont + r"\toprule" + head + r"\endhead\endfoot\bottomrule\endlastfoot")
+    o += [r + r"\thinrule" for r in body[:-1]] + body[-1:] + [r"\end{longtable}}"]
     return o
 
 
@@ -101,7 +134,7 @@ while i < len(L):
         o.append(r"\chapter{" + inline(l[2:]) + "}")
     elif l.startswith("!["):
         cap, path, label = re.match(r"!\[(.*)\]\(([^)]+)\)(?:\{#([\w:-]+)\})?\s*$", l).groups()
-        o += [r"\begin{figure}[htbp]\centering", r"\includegraphics[width=\linewidth]{" + str((HERE / path).resolve()) + "}",
+        o += [r"\begin{figure}[htbp]\centering", r"\includegraphics[width=\linewidth]{" + path + "}",
               r"\caption{" + inline(cap) + "}" + (r"\label{" + label + "}" if label else ""), r"\end{figure}"]
     elif l.startswith("Tabela: ") and i + 1 < len(L) and L[i + 1].startswith("|"):
         m = re.match(r"Tabela: (.*?)\s*(?:\{#([\w:-]+)\})?\s*$", l)
@@ -133,9 +166,12 @@ while i < len(L):
         o.append(inline(l))
     i += 1
 
-tex = r"""\documentclass[10pt,a4paper,oneside]{report}
+tex = r"""% !TEX program = xelatex
+% (LaTeX Workshop in VSCode reads the line above; fontspec needs xelatex or lualatex, not pdflatex)
+\documentclass[10pt,a4paper,oneside]{report}
 \usepackage[a4paper,margin=2.3cm]{geometry}
 \usepackage{fontspec,longtable,booktabs,array,fancyvrb,needspace,graphicx,amsmath,xcolor,caption}
+\usepackage{colortbl}\newcommand{\thinrule}{\arrayrulecolor{black!22}\specialrule{0.3pt}{1.2pt}{1.2pt}\arrayrulecolor{black}}
 \usepackage[portuguese]{babel}
 \usepackage{tikz}\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
 \usepackage[hidelinks]{hyperref}
@@ -157,16 +193,16 @@ tex = r"""\documentclass[10pt,a4paper,oneside]{report}
 for key, val in (("@TITLE@", esc(meta["title"])), ("@SUB@", esc(meta["subtitle"])), ("@AUTHOR@", esc(meta.get("author", ""))),
                  ("@DATE@", esc(meta["date"])), ("@BODY@", "\n".join(o))):
     tex = tex.replace(key, val)
+src.with_suffix(".tex").write_text(tex)
 with tempfile.TemporaryDirectory() as d:
     Path(d, "a.tex").write_text(tex)
+    env = dict(__import__("os").environ, TEXINPUTS=f"{HERE}//:")
     for _ in range(3):
-        r = subprocess.run(["xelatex", "-interaction=nonstopmode", "a.tex"], cwd=d, capture_output=True, text=True)
+        r = subprocess.run(["xelatex", "-interaction=nonstopmode", "a.tex"], cwd=d, capture_output=True, text=True, env=env)
     if not Path(d, "a.pdf").exists():
         raise SystemExit(r.stdout[-3000:])
     for line in r.stdout.splitlines():
         if line.startswith("!") or "Missing character" in line:
             print(line)
     shutil.copy(Path(d, "a.pdf"), src.with_suffix(".pdf"))
-    if "-tex" in __import__("sys").argv:
-        shutil.copy(Path(d, "a.tex"), src.with_suffix(".tex"))
 print("ok")

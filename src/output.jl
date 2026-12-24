@@ -1,8 +1,10 @@
 # Output in zarr (format v2, conventions of xarray), with the same names, dimensions, units and types as
 # the .nc files of tapIOca (meshes2netcdf.jl and particles2netcdf.jl): <variable>.zarr instead of <variable>.nc.
 # Each step is a new chunk, and the variables are split among the ranks, which write in parallel.
-# Include after rheology.jl.
+# With OUTPUT_FORMAT[] = :netcdf (netcdf_output = True) every store becomes one NetCDF-4 file (HDF5.jl): same names,
+# dimensions, units, types and attributes, chunks of one step with shuffle and deflate. Include after rheology.jl.
 using Zlib_jll
+using HDF5
 
 # ---- minimal zarr v2 -------------------------------------------------------------
 zarr_type(::Type{Float32}) = "<f4"
@@ -41,12 +43,35 @@ zarray_json(a::ZarrArray, shape, level) = json(Dict("zarr_format" => 2, "shape" 
     "order" => "C", "filters" => nothing))
 zattrs_json(a::ZarrArray) = json(merge(a.attributes, Dict{String, Any}("_ARRAY_DIMENSIONS" => a.dims)))
 
-"Writes a chunk; in C order the last index varies fastest, so `data` has x first (order of Julia)."
-write_chunk(store, a::ZarrArray, index, data, level) = write_atomic(joinpath(store, a.name, join(index, ".")),
-    zlib_compress(collect(reinterpret(UInt8, vec(convert(Array{a.type}, data)))), level))
+"Output format: :zarr (one <variable>.zarr per variable) or :netcdf (one <variable>.nc, `netcdf_output = True`)."
+const OUTPUT_FORMAT = Ref(:zarr)
+
+"""
+Writes a chunk; in C order the last index varies fastest, so `data` has x first (order of Julia).
+With the NetCDF format the chunks are only kept: `write_metadata`, called at the end of every store, writes them.
+"""
+function write_chunk(store, a::ZarrArray, index, data, level)
+    OUTPUT_FORMAT[] == :netcdf && return netcdf_keep!(store, a, index, data)
+    write_atomic(joinpath(store, a.name, join(index, ".")),
+        zlib_compress(collect(reinterpret(UInt8, vec(convert(Array{a.type}, data)))), level))
+end
+
+"Global attributes of every store (run_scenario): the geometry of the domain."
+const OUTPUT_ATTRIBUTES = Ref(Dict{String, Any}())
+"""
+Attributes of the geometry. In the annulus the mesh variables keep the logical coordinates (x: arc length at the outer
+radius, z: radius - outer radius) and vx, vz are the tangential and radial velocities; the physical position is
+X = r sin(theta), Z = r cos(theta) - outer_radius, with r = outer_radius + z and theta = (x - lx/2)/outer_radius.
+"""
+geometry_attributes(m::ModelParameters) = is_annulus(m) ?
+    Dict{String, Any}("geometry" => "annulus", "outer_radius" => m.outer_radius, "inner_radius" => inner_radius(m),
+        "angular_span_degrees" => rad2deg(angular_span(m)), "lx" => m.Lx,
+        "velocity_components" => "vx: tangential (increasing x, clockwise), vz: radial (outward)") :
+    Dict{String, Any}("geometry" => "cartesian")
 
 "Metadata of the store (.zgroup, .zarray, .zattrs and the consolidated .zmetadata)."
-function write_metadata(store, arrays, shapes, level, attributes = Dict{String, Any}())
+function write_metadata(store, arrays, shapes, level, attributes = OUTPUT_ATTRIBUTES[])
+    OUTPUT_FORMAT[] == :netcdf && return netcdf_flush!(store, arrays, shapes, level, attributes)
     meta = Dict(".zgroup" => "{\"zarr_format\": 2}", ".zattrs" => json(attributes))
     for a in arrays
         meta["$(a.name)/.zarray"] = zarray_json(a, shapes[a.name], level)
@@ -55,6 +80,75 @@ function write_metadata(store, arrays, shapes, level, attributes = Dict{String, 
     for (k, v) in meta; write_atomic(joinpath(store, k), v); end
     write_atomic(joinpath(store, ".zmetadata"),
         "{\"zarr_consolidated_format\": 1, \"metadata\": {" * join((json(k) * ": " * meta[k] for k in sort(collect(keys(meta)))), ", ") * "}}")
+end
+
+# ---- NetCDF-4 (HDF5) backend of the stores ------------------------------------------
+# Each <variable>.zarr becomes <variable>.nc with the same arrays: write_chunk keeps the chunks of a store and
+# write_metadata (the last call of each store) appends them to the file. Julia order is the reverse of the file order:
+# an array (x, z) with the step as last index is the (time, z, x) of xarray. Dimension scales as the files of tapIOca.
+const NETCDF_PENDING = Dict{String, Dict{String, Vector{Tuple{Any, Any}}}}()
+
+netcdf_path(store) = replace(store, r"\.zarr$" => ".nc")
+netcdf_type(a::ZarrArray) = a.name == "time" ? Float64 : a.type      # time in float64, as in the .nc of tapIOca
+
+function netcdf_keep!(store, a::ZarrArray, index, data)
+    chunks = get!(Dict{String, Vector{Tuple{Any, Any}}}, NETCDF_PENDING, store)
+    push!(get!(Vector{Tuple{Any, Any}}, chunks, a.name), (index, convert(Array{netcdf_type(a)}, data)))
+    return nothing
+end
+
+"The 1-D array `name` of the pending chunks (the chunks in order of their index), first `n` values."
+function netcdf_vector(pending, name, n)
+    chunks = sort(pending[name]; by = c -> c[1][1])
+    return vcat((vec(c[2]) for c in chunks)...)[1:n]
+end
+
+function netcdf_create(file, arrays, shapes, level, attributes, pending)
+    fid = h5open(file, "w"; track_order = true)
+    for (k, v) in attributes; attrs(fid)[k] = v; end
+    scales = Dict{String, HDF5.Dataset}()
+    for a in arrays
+        if a.dims == [a.name]                                  # coordinate (time: unlimited)
+            n = shapes[a.name][1]; unlimited = a.name == "time"
+            ds = create_dataset(fid, a.name, datatype(netcdf_type(a)), dataspace((n,); max_dims = unlimited ? (-1,) : (n,));
+                chunk = (unlimited ? TIME_CHUNK : max(n, 1),))
+            n > 0 && (ds[:] = netcdf_vector(pending, a.name, n))
+            HDF5.API.h5ds_set_scale(ds, a.name)
+            scales[a.name] = ds
+        elseif a.name == "step"
+            ds = create_dataset(fid, "step", datatype(Int32), dataspace((0,); max_dims = (-1,)); chunk = (TIME_CHUNK,))
+            HDF5.API.h5ds_attach_scale(ds, scales["time"], 0)
+        else                                                    # variable (time, dims...), one chunk per step
+            inner = Tuple(shapes[a.name][2:end]); order = reverse(inner)
+            ds = create_dataset(fid, a.name, datatype(a.type), dataspace((order..., 0); max_dims = (order..., -1));
+                chunk = (order..., 1), shuffle = true, deflate = level, fill_time = :never)
+            for (i, d) in enumerate(a.dims)                    # C index of the dimension = position in dims - 1
+                HDF5.API.h5ds_attach_scale(ds, scales[d], i - 1)
+            end
+        end
+        for (k, v) in a.attributes; attrs(fid[a.name])[k] = v; end
+    end
+    return fid
+end
+
+function netcdf_flush!(store, arrays, shapes, level, attributes)
+    pending = pop!(NETCDF_PENDING, store); file = netcdf_path(store); nt = shapes["time"][1]
+    fid = isfile(file) ? h5open(file, "r+"; track_order = true) : netcdf_create(file, arrays, shapes, level, attributes, pending)
+    try
+        for name in ("time", "step")
+            ds = fid[name]
+            size(ds, 1) == nt || HDF5.set_extent_dims(ds, (nt,))
+            ds[1:nt] = netcdf_vector(pending, name, nt)
+        end
+        for a in arrays
+            (a.dims == [a.name] || a.name == "step") && continue
+            ds = fid[a.name]; data = pending[a.name][end][2]
+            HDF5.set_extent_dims(ds, (size(ds)[1:end-1]..., nt))
+            ds[(Colon() for _ in 1:ndims(ds)-1)..., nt] = data
+        end
+    finally
+        close(fid)
+    end
 end
 
 # ---- variables of Mandyoc --------------------------------------------------------
@@ -84,8 +178,9 @@ end
 
 "Stops if the folder already has the output of a previous run."
 function check_output_folder(path)
-    stale = [joinpath(path, "$v.zarr") for v in vcat(first.(OUTPUT_VARIABLES), ["lithology", "particles_trajectories", "surface"])]
-    any(isdir, stale) && error("there are already zarr outputs in $path; move or delete them before running again")
+    names = vcat(first.(OUTPUT_VARIABLES), ["lithology", "particles_trajectories", "surface"])
+    stale = vcat([joinpath(path, "$v.zarr") for v in names], [joinpath(path, "$v.nc") for v in names])
+    any(ispath, stale) && error("there are already zarr or NetCDF outputs in $path; move or delete them before running again")
 end
 
 "Gathers a field of the DMDA on rank `root` (natural order, x first)."

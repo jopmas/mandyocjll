@@ -54,9 +54,13 @@ mutable struct StokesSolver3D{D, V, M, K}
     local_density_variation::V
     local_fssa_density_variation::V
     coo_values::Vector{Float64}          # values of the COO assembly (empty: pattern not set yet)
-    gpu::Any                             # GPUAssembly3 with the CUDA kernels (nothing: values made on the CPU)
+    gpu::Any                             # GPUAssembly3 or MatrixFreeOperator (nothing: values made on the CPU)
     uzawa_iterations::Int
     uzawa_residual::Float64              # denok
+    # >>> WINKLER (stokes.jl)
+    winkler_displacement::Vector{Float64}  # h of each basal node (index i + j*Nx + 1, m, up), the same on all ranks
+    winkler_reference_pressure::Float64    # p0 = total weight / (Lx*Ly) (Pa); NaN until the first assembly
+    # <<< WINKLER
 end
 
 """
@@ -92,12 +96,16 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
         pc = LibPETSc.KSPGetPC(P, ksp)
         LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
     end
-    s = StokesSolver3D(m, ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz))), da_Veloc, da_Thermal,
-        LibPETSc.DMCreateMatrix(P, da_Veloc), LibPETSc.DMCreateMatrix(P, da_Veloc), ksp,
+    element = ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz)))
+    G = gradient_matrix3(m, da_Veloc, element)                       # before K: its full pattern is freed first
+    K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) : (LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)
+    s = StokesSolver3D(m, element, da_Veloc, da_Thermal,
+        K, G, ksp,
         gv(), velocity_bc_values, velocity_bc_mask, gv(), gv(), gv(), gv(), gv(), gv(), gv(), gv(),
-        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], nothing, 0, 0.0)
+        lv(), lv(), lv(), lv(), lv(), lt(), lt(), lt(), Float64[], matrix_free, 0, 0.0,
+        zeros(winkler_basal_nodes(m)), NaN)                          # WINKLER: h and p0
     global_to_local(da_Veloc, velocity_bc_mask, s.local_velocity_bc_mask)
-    assemble_gradient3!(s)
+    m.winkler_foundation && check_winkler(m, da_Veloc, velocity_bc_mask)   # WINKLER
     return s
 end
 
@@ -106,17 +114,21 @@ function local_row3v(da)
     return (i, j, k, c) -> 3((i - gx) + (j - gy) * gm + (k - gz) * gm * gn) + c
 end
 
-function assemble_gradient3!(s)
-    G, row = s.pressure_gradient_matrix, local_row3v(s.da_Veloc)
+"""
+Pressure gradient matrix. DMCreateMatrix stores the 81 entries per row of the velocity stencil, and G has at most 8: the
+zeros are removed, or G would take as much memory as K, on the CPU and on the GPU.
+"""
+function gradient_matrix3(m, da_Veloc, element)
+    full, row = LibPETSc.DMCreateMatrix(P, da_Veloc), local_row3v(da_Veloc)
     rows, col = zeros(PInt, 24), zeros(PInt, 1)
-    xs, ys, zs = element_ranges3(s.m, s.da_Veloc)
+    xs, ys, zs = element_ranges3(m, da_Veloc)
     for ek in zs, ej in ys, ei in xs
-        for (n, (i, j, k)) in enumerate(equation_nodes3(s.m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
+        for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 0:2; rows[3(n-1)+c+1] = row(i, j, k, c); end
         col[1] = row(ei, ej, ek, 0)
-        el = element_at(s.element, element_dx(s.m, ei), element_dy(s.m, ej), element_dz(s.m, ek))
-        LibPETSc.MatSetValuesLocal(P, G, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
+        el = element_at(element, element_dx(m, ei), element_dy(m, ej), element_dz(m, ek))
+        LibPETSc.MatSetValuesLocal(P, full, PInt(24), rows, PInt(1), col, el.VCe, LibPETSc.ADD_VALUES)
     end
-    finish_matrix(G)
+    return without_zeros(full)
 end
 
 """
@@ -128,6 +140,21 @@ function fssa_term3(m, d, dt, dx, dy)
     jump = (d[5] + d[6] + d[7] + d[8] - d[1] - d[2] - d[3] - d[4]) / 4
     return m.fssa_theta * dt * jump * dx * dy / 8
 end
+
+# >>> WINKLER: the same terms for every assembly of the 3D matrix (COO on the CPU, CUDA kernel and MatSetValuesLocal)
+"Implicit part of the spring on the w of each of the four basal nodes (1 to 4) of an element of the first layer; 0 in the others."
+winkler_spring3(m, ek, dt, dx, dy) =
+    m.winkler_foundation && ek == 0 ? m.winkler_theta * m.winkler_delta_rho * m.gravity_acceleration * dt * dx * dy / 4 : 0.0
+"p0 minus the spring force of the displacement already accumulated, on the basal node (i, j) of an element (node 0 for i = Nx)."
+winkler_force3(s, i, j, dx, dy) = dx * dy / 4 * (s.winkler_reference_pressure -
+    s.m.winkler_delta_rho * s.m.gravity_acceleration * s.winkler_displacement[winkler_index(s.m, i, j)])
+"p0 once, from the dRho of the first assembly."
+function set_winkler_pressure3!(s, D)
+    (s.m.winkler_foundation && isnan(s.winkler_reference_pressure)) || return
+    s.winkler_reference_pressure = winkler_reference_pressure3(s.m, D, element_ranges3(s.m, s.da_Veloc)...)
+    report_winkler_p0(s.winkler_reference_pressure, "(Lx*Ly)")
+end
+# <<< WINKLER
 
 """
 COO pattern of the velocity matrix (once): first the diagonal of each owned equation (and the -1 of the periodic
@@ -176,12 +203,13 @@ function coo_element_values3!(s, C, visc, D0, dt, ndiag)
             el = s.element.table[(dx, dy, element_dz(m, ek))]
             v = visc[ei, ej, ek]
             x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, dx, dy) : 0.0
+            k_spring = winkler_spring3(m, ek, dt, dx, dy)            # WINKLER
             for (n, (i, j, k)) in enumerate(equation_nodes3(m, ei, ej, ek)), c in 1:3; free[3(n-1)+c] = C[c, i, j, k] != 0; end
             o = ndiag + 576(q - 1)
             for a in 1:24
                 if free[a]
                     for b in 1:24; vals[o+24(a-1)+b] = v * el.Ke_veloc[a, b]; end
-                    a % 3 == 0 && (vals[o+25a-24] += x)                     # Ke[3n, 3n] += fssa
+                    a % 3 == 0 && (vals[o+25a-24] += x + (a <= 12 ? k_spring : 0.0))   # Ke[3n, 3n] += fssa (+ Winkler, n <= 4)
                 else
                     for b in 1:24; vals[o+24(a-1)+b] = 0.0; end
                 end
@@ -197,24 +225,19 @@ const ASSEMBLY_SETVALUES = Ref(false)
 const ASSEMBLY_CPU = Ref(false)
 
 # ---- element blocks on the GPU (csrc/gpu_kernels.cu, built by csrc/build.jl) ----------------------------------------
-const GPU_LIBRARY = joinpath(@__DIR__, "..", "csrc", "libmandyoc_gpu.so")
-const GPU_HANDLE = Ref{Ptr{Cvoid}}(C_NULL)
-function dlsym_gpu(s)
-    GPU_HANDLE[] == C_NULL && (GPU_HANDLE[] = Libdl.dlopen(GPU_LIBRARY))
-    Libdl.dlsym(GPU_HANDLE[], s)
-end
-gpu_check(e, what) = e == 0 || error("CUDA error $e in $what")
-function gpu_alloc(T, n)
-    p = Ref{Ptr{Cvoid}}(C_NULL)
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_alloc), Cint, (Ptr{Ptr{Cvoid}}, Csize_t), p, max(n, 1) * sizeof(T)), "cudaMalloc")
-    return Ptr{T}(p[])
-end
-gpu_to_device!(d::Ptr{T}, h::Vector{T}) where {T} =
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_to_device), Cint, (Ptr{T}, Ptr{T}, Csize_t), d, h, sizeof(h)), "cudaMemcpy")
-gpu_device(v::Vector{T}) where {T} = (d = gpu_alloc(T, length(v)); gpu_to_device!(d, v); d)
-
 "With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
 use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
+
+"Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
+function matrix_free_assemble3!(s, C, visc, D0, dt)
+    m = s.m
+    matrix_free_assemble!(s.gpu, s.velocity_stiffness_matrix, s.da_Veloc, s.element,
+        (ei, ex, ej, ek) -> (visc[ei, ej, ek],
+            m.free_surface_stabilization ?
+                fssa_term3(m, map(n -> D0[n...], element_nodes3(ei, ej, ek)), dt, element_dx(m, ex), element_dy(m, ej)) : 0.0,
+            winkler_spring3(m, ek, dt, element_dx(m, ex), element_dy(m, ej))),
+        (ex, ej, ek) -> (element_dx(m, ex), element_dy(m, ej), element_dz(m, ek)), (c, i, j, k) -> C[c, i, j, k])
+end
 
 "Device arrays of the GPU assembly; the ones of the pattern, the element sizes and the boundary mask are set once."
 struct GPUAssembly3
@@ -223,7 +246,8 @@ struct GPUAssembly3
     size::Ptr{Cint}                      # element size of each element (index in ke)
     free::Ptr{Cuint}                     # bit a: row a of the element is free
     visc::Ptr{Float64}; fssa::Ptr{Float64}
-    visc_host::Vector{Float64}; fssa_host::Vector{Float64}
+    spring::Ptr{Float64}                 # Winkler spring of each element (0 above the first layer)
+    visc_host::Vector{Float64}; fssa_host::Vector{Float64}; spring_host::Vector{Float64}
     ndiag::Int
 end
 
@@ -245,7 +269,7 @@ function GPUAssembly3(s, C, ndiag)
     nel = length(elements)
     resize!(s.coo_values, ndiag)                                    # the element blocks stay on the GPU
     return GPUAssembly3(vals, gpu_device(ke), gpu_device(sizes_of), gpu_device(free), gpu_alloc(Float64, nel),
-        gpu_alloc(Float64, nel), zeros(nel), zeros(nel), ndiag)
+        gpu_alloc(Float64, nel), gpu_device(zeros(nel)), zeros(nel), zeros(nel), zeros(nel), ndiag)
 end
 
 function gpu_element_values3!(s, g::GPUAssembly3, visc, D0, dt)
@@ -255,11 +279,13 @@ function gpu_element_values3!(s, g::GPUAssembly3, visc, D0, dt)
         g.visc_host[q] = visc[ei, ej, ek]
         g.fssa_host[q] = m.free_surface_stabilization ?
             fssa_term3(m, ntuple(n -> D0[element_nodes3(ei, ej, ek)[n]...], 8), dt, element_dx(m, ei), element_dy(m, ej)) : 0.0
+        g.spring_host[q] = winkler_spring3(m, ek, dt, element_dx(m, ei), element_dy(m, ej))
     end
     gpu_to_device!(g.visc, g.visc_host); gpu_to_device!(g.fssa, g.fssa_host)
-    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_coo_values3), Cint,
-        (Ptr{Float64}, Ptr{Cint}, Ptr{Cuint}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Clonglong),
-        g.ke, g.size, g.free, g.visc, g.fssa, g.vals + 8g.ndiag, length(elements)), "coo_values3")
+    m.winkler_foundation && gpu_to_device!(g.spring, g.spring_host)
+    gpu_check(ccall(dlsym_gpu(:mandyoc_gpu_coo_values3_spring), Cint,
+        (Ptr{Float64}, Ptr{Cint}, Ptr{Cuint}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Ptr{Float64}, Clonglong),
+        g.ke, g.size, g.free, g.visc, g.fssa, g.spring, g.vals + 8g.ndiag, length(elements)), "coo_values3")
 end
 
 "MatSetValuesCOO with the values in device memory (PETSc finds the memory type of the pointer)."
@@ -284,11 +310,16 @@ function element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
                 nodes = element_nodes3(ei, ej, ek); eqs = equation_nodes3(m, ei, ej, ek)
                 dx, dy = element_dx(m, ei), element_dy(m, ej); el = s.element.table[(dx, dy, element_dz(m, ek))]
                 x = m.free_surface_stabilization ? fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy) : 0.0
+                k_spring = winkler_spring3(m, ek, dt, dx, dy)        # WINKLER
                 for n in 1:8; de[n] = D[nodes[n]...]; end
                 for a in 1:24
-                    PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] + (a % 3 == 0 ? x : 0.0))
+                    PC[1, ei, ej, ek] += el.VCe[a]^2 / (visc[ei, ej, ek] * el.Ke_veloc[a, a] +
+                        (a % 3 == 0 ? x + (a <= 12 ? k_spring : 0.0) : 0.0))
                     fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
                     for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+                end
+                if m.winkler_foundation && ek == 0                  # WINKLER
+                    for n in 1:4; fe[3n] += winkler_force3(s, eqs[n][1], eqs[n][2], dx, dy); end
                 end
                 for n in 1:8, c in 1:3
                     C[c, eqs[n]...] != 0 && (F[c, eqs[n]...] += fe[3(n-1)+c])
@@ -301,7 +332,7 @@ end
 function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation = density_variation)
     ASSEMBLY_SETVALUES[] && return assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, density_variation, dt; fssa_density_variation)
     m, A = s.m, s.velocity_stiffness_matrix
-    isempty(s.coo_values) && set_coo_pattern3!(s)
+    MATRIX_FREE[] || !isempty(s.coo_values) || set_coo_pattern3!(s)
     global_to_local(s.da_Veloc, velocity, s.local_velocity)
     global_to_local(s.da_Veloc, pressure, s.local_pressure)
     global_to_local(s.da_Thermal, viscosity_factor, s.local_viscosity_factor)
@@ -316,19 +347,22 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
         F, PC, V, Pr, C, visc, D, D0 = l3(f), l3(pc), l3(v), l3(p), l3(c), l1(q), l1(d), l1(d0)
         sx, sy, sz, mx, my, mz = Int.(LibPETSc.DMDAGetCorners(P, s.da_Veloc))
         t = 0
-        for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 0:2   # same order as set_coo_pattern3!
+        if !MATRIX_FREE[]; for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 0:2   # same order as set_coo_pattern3!
             if periodic_copy(m, i)                                  # V[Nx-1] = V[0]
                 vals[t+1] = 1.0; vals[t+2] = -1.0; t += 2
             else
                 vals[t+1] = 1.0 - C[n+1, i, j, k]; t += 1
             end
-        end
-        if use_gpu_assembly()
+        end; end
+        if MATRIX_FREE[]
+            matrix_free_assemble3!(s, C, visc, D0, dt)
+        elseif use_gpu_assembly()
             s.gpu === nothing && (s.gpu = GPUAssembly3(s, C, t))
             gpu_element_values3!(s, s.gpu, visc, D0, dt)
         else
             coo_element_values3!(s, C, visc, D0, dt, t)
         end
+        set_winkler_pressure3!(s, D)                                # WINKLER
         element_rhs3!(s, F, PC, Pr, C, visc, D, D0, dt)
         for k in sz:sz+mz-1, j in sy:sy+my-1, i in sx:sx+mx-1, n in 1:3
             if periodic_copy(m, i)
@@ -338,7 +372,8 @@ function assemble_velocity3!(s, velocity, pressure, viscosity_factor, density_va
             end
         end
     end
-    if s.gpu === nothing
+    if MATRIX_FREE[]                                               # already in K
+    elseif s.gpu === nothing
         LibPETSc.MatSetValuesCOO(P, A, vals, LibPETSc.INSERT_VALUES)
     else
         mat_set_values_coo_device(A, s.gpu.vals)
@@ -380,6 +415,7 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
         end
         Ke, values, rows, free, fe, de = zeros(24, 24), zeros(576), zeros(PInt, 24), zeros(Bool, 24), zeros(24), zeros(8)
         xs, ys, zs = element_ranges3(m, s.da_Veloc)
+        set_winkler_pressure3!(s, D)                                # WINKLER
         for ek in zs, ej in ys, ei in xs
             nodes = element_nodes3(ei, ej, ek)                     # values
             eqs = equation_nodes3(m, ei, ej, ek)                    # equations
@@ -390,6 +426,8 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
                 x = fssa_term3(m, ntuple(n -> D0[nodes[n]...], 8), dt, dx, dy)
                 for n in 1:8; Ke[3n, 3n] += x; end
             end
+            k_spring = winkler_spring3(m, ek, dt, dx, dy)            # WINKLER
+            for n in 1:4; Ke[3n, 3n] += k_spring; end
             for n in 1:8, c in 1:3
                 i, j, k = eqs[n]
                 rows[3(n-1)+c] = row(i, j, k, c - 1); free[3(n-1)+c] = C[c, i, j, k] != 0
@@ -400,6 +438,9 @@ function assemble_velocity3_setvalues!(s, velocity, pressure, viscosity_factor, 
                 PC[1, ei, ej, ek] += el.VCe[a]^2 / Ke[a, a]
                 fe[a] = -el.VCe[a] * Pr[1, ei, ej, ek]
                 for b in 1:8; fe[a] += el.VfMe[a, b] * de[b]; end
+            end
+            if m.winkler_foundation && ek == 0                      # WINKLER
+                for n in 1:4; fe[3n] += winkler_force3(s, eqs[n][1], eqs[n][2], dx, dy); end
             end
             for n in 1:8, c in 1:3
                 free[3(n-1)+c] && (F[c, eqs[n]...] += fe[3(n-1)+c])
