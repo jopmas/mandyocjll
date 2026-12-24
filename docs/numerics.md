@@ -31,7 +31,8 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 - **Magmatism**: melt fraction, depletion and last increment of each particle, from a solidus that rises with the
   pressure and the depletion; the viscosity factor of the melt (Lu & Huismans, 2021); the latent heat in the heat
   equation; and, at the output steps, the extraction of the new melt to the surface as a Gaussian (sigma = 10 km)
-  above the shallowest melting particle, as `magmatic_layer` (`magmatic.cpp`). As in the C++ code, the melt is
+  above the shallowest particle that melted since the last extraction, as `magmatic_layer` (`magmatic.cpp`); if
+  no particle melted, a positive change of the volume waits for the next extraction. As in the C++ code, the melt is
   computed at each particle update, with the temperature of the mesh (bug 22).
 - **Inputs over time**: `scale_bcv.txt` (velocity factors) and `multi_velocity` (a new `input_velocity_<n>.txt`,
   also as the boundary values, at each time of `multi_veloc.txt`), both followed by the viscosity ramp if
@@ -123,8 +124,8 @@ initial temperature from a file. In mandyocjll they follow the 2D code:
 
 - **Magmatism**: the melting of the particles (`melt_particle!`, the same function), the latent heat in the heat
   equation and the melt fields on the mesh are those of 2D. The extraction (`extract_melt!` for `Surface3D`) adds
-  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted
-  (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
+  the new volume to the surface as a 2D Gaussian (sigma = 10 km) centered on the shallowest particle that melted since
+  the last extraction (ties won by the smallest x, then y). The volume is the integral of Phi on the mesh (trapezoidal rule); the 2D
   code keeps the rule of the C++ code (sum of Phi on the nodes times the element area).
 - **Periodic boundary** (in x): as in 2D, nodes 0 and Nx-1 are the same point. The mesh is periodic in x with
   stencil 2, the last element in x writes its equations on the node Nx (the image of node 0, `equation_nodes3`),

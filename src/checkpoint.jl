@@ -90,6 +90,7 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
         a = gather_vector(m, vec, da, dof, (n - 1) % np)
         a === nothing || write_checkpoint_array(tmp, "fields/$name", a, level)
     end
+    melt_position = global_shallowest_melt(s)      # of the melt not extracted yet
     # particles: each rank its own
     counts = MPI.Gather(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), comm; root = 0)
     for (name, T, _) in particle_checkpoint_fields(m)
@@ -107,6 +108,7 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
             "velocity_file = $(state.velocity_file)", "warned_above_top = $(state.warned_above_top)",
             "next_snapshot_time = $(repr(state.next_snapshot_time))",
             "previous_melt_volume = $(extraction === nothing ? 0.0 : repr(extraction.previous_melt_volume))",
+            "shallowest_melt = $(join(repr.(melt_position), ','))",
             "writer_outputs = $(length(w.times))", "writer_seconds = $(repr(w.seconds))"]
         append!(lines, ["particles_r$(r-1) = $(counts[r])" for r in 1:np])
         # >>> WINKLER: p0 and the basal displacement h (the same on all ranks)
@@ -233,6 +235,8 @@ function read_checkpoint!(dir, s, sf, extraction, w::OutputWriter, say; location
         end
     end
     extraction === nothing || (extraction.previous_melt_volume = gf("previous_melt_volume"))
+    # checkpoints written before this entry existed: only the melt from now on gives the position
+    haskey(d, "shallowest_melt") && (s.shallowest_melt = Tuple(parse.(Float64, split(d["shallowest_melt"], ','))))
     # >>> WINKLER
     if m.winkler_foundation
         haskey(d, "winkler_reference_pressure") || error("checkpoint $dir: written without winkler_foundation")

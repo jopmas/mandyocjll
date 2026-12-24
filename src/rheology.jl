@@ -105,12 +105,12 @@ end
 Updates the strain rate, the accumulated strain, the viscosity and the melt of the particles, and moves them
 if `move`: Euler with `local_velocity`, or RK4 with the local velocities at the start and at the end of the step
 (`runge_kutta_4 = (V0, V1)`); all from `da_advection`. Without `move`, dt only accumulates strain.
-Returns the position (x, z) of the shallowest particle that melted in this call (x_magma_high, z_magma_high),
-or (0, -depth) if none did.
+`shallowest` is the position (x, z) of the shallowest particle that melted before this call (x_magma_high,
+z_magma_high; `no_melt` if none did); returns it updated with the particles that melted in this one.
 """
 function update_particles!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
-    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing)
-    shallowest = Ref((0.0, -m.domain_depth))
+    local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing, shallowest = no_melt(m))
+    shallowest = Ref(shallowest)
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
         V, T, Pn = local_view(da_advection, v, 2), local_view(da_Thermal, t), local_view(da_Thermal, pr)
@@ -121,7 +121,7 @@ function update_particles!(m, range, layers, swarm, da_advection, local_velocity
         with_field(swarm, "strain_fac", Float64) do strain
         with_field(swarm, "strain_rate_fac", Float64) do strain_rate
         with_melt_fields(m, swarm) do melt
-            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages)
+            shallowest[] = update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages; shallowest = shallowest[])
         end end end end end end
     end
     move && LibPETSc.DMSwarmMigrate(petsclib, swarm, LibPETSc.PETSC_TRUE)
@@ -160,11 +160,14 @@ end
 # Depths closer than MELT_TIE_DEPTH are a tie, won by the smallest x: the rounding, which changes with the number
 # of ranks, does not choose between particles at the same depth (the C++ code takes the first particle of the rank).
 const MELT_TIE_DEPTH = 0.01              # (m)
+# position before any particle melts: deeper than any particle, and never the winner of a tie
+no_melt(m) = m.dimensions == 3 ? (Inf, Inf, -Inf) : (Inf, -Inf)
 shallower(x, z, x0, z0) = z > z0 + MELT_TIE_DEPTH || (z >= z0 - MELT_TIE_DEPTH && x < x0)
 
-function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing)
+function update_loop!(m, range, layers, V, T, Pn, coor, layer, viscosity, strain, strain_rate, melt, dt, move, stages = nothing;
+    shallowest = no_melt(m))
     e = m.boundary_offset
-    shallowest_x, shallowest_z = 0.0, -m.domain_depth           # x_magma_high, z_magma_high
+    shallowest_x, shallowest_z = shallowest                     # x_magma_high, z_magma_high
     image(i, A, d) = m.periodic_boundary ? (i < firstindex(A, d) ? i + m.Nx : i + 1 > lastindex(A, d) ? i - m.Nx : i) : i
     for p in eachindex(layer)
         x = clamp(coor[2p-1], e, m.Lx - e); z = clamp(coor[2p], e - m.domain_depth, -e)
@@ -403,7 +406,7 @@ mutable struct Model{D, V, S, F, TS, SS}
     time_step_seconds::Float64           # dt_calor_sec
     time::Float64                        # tempo (s)
     nonlinear_iterations::Int
-    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, last particle update)
+    shallowest_melt::Union{NTuple{2, Float64}, NTuple{3, Float64}}   # x_magma_high, (y,) z_magma_high (of this rank, since the last extraction)
 end
 
 function Model(m, layers; temperature, velocity, velocity_mask = nothing, location = :native, initial_strain = (x, z, layer) -> 0.0)
@@ -441,7 +444,7 @@ function Model(m, layers; temperature, velocity, velocity_mask = nothing, locati
     return Model(m, layers, ViscosityRange(m), dv, dT, da, swarm, cell, MeshFields(dT), T, V, Vn, zero_vec(dv), pr, pn,
         LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da), LibPETSc.DMCreateLocalVector(P, da),
         LibPETSc.DMCreateLocalVector(P, dT), LibPETSc.DMCreateLocalVector(P, dT),
-        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, (0.0, -m.domain_depth))
+        stokes, ThermalSolver(m, dT, dv, T), false, 0.0, 0.0, 0, no_melt(m))
 end
 
 function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
@@ -451,11 +454,11 @@ function particles!(s::Model, dt; move = false, runge_kutta_4 = false)
     args = (s.m, s.range, s.layers, s.particle_swarm, s.da_advection, s.local_velocity_advection,
         s.da_Thermal, s.local_temperature, s.local_pressure_thermal_mesh, dt)
     s.shallowest_melt = if s.m.dimensions == 3
-        update_particles3!(args...; move, runge_kutta_4 = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing)
+        update_particles3!(args...; move, shallowest = s.shallowest_melt, runge_kutta_4 = runge_kutta_4 ? runge_kutta_4_velocities!(s) : nothing)
     elseif runge_kutta_4
-        update_particles!(args...; move, runge_kutta_4 = runge_kutta_4_velocities!(s))
+        update_particles!(args...; move, shallowest = s.shallowest_melt, runge_kutta_4 = runge_kutta_4_velocities!(s))
     else
-        update_particles!(args...; move)
+        update_particles!(args...; move, shallowest = s.shallowest_melt)
     end
 end
 

@@ -9,25 +9,55 @@ end
 MeltExtraction() = MeltExtraction(0.0)
 
 """
+Position of the shallowest particle that melted since the last extraction, among all the ranks: (x, z), or (x, y, z)
+in 3D, with z = -Inf if none melted. A tie (MELT_TIE_DEPTH) is won by the smallest x, then the smallest y, also
+between ranks.
+"""
+function global_shallowest_melt(s::Model)
+    comm = MPI.COMM_WORLD
+    horizontal..., z = s.shallowest_melt
+    z_high = MPI.Allreduce(z, max, comm)
+    candidate = z > -Inf && z >= z_high - MELT_TIE_DEPTH
+    highest = map(horizontal) do c
+        c_high = MPI.Allreduce(candidate ? c : Inf, min, comm)
+        candidate &= c == c_high
+        c_high
+    end
+    return (highest..., z_high)
+end
+
+"""
+Volume (area in 2D) to extract now, given the `total` melt on the mesh, and the position where it goes. The position
+is the one of the melt since the last extraction, and starts again after it. The volume on the mesh also changes a
+little when the particles move: if no particle melted, a positive volume waits for the next extraction (volume 0).
+"""
+function melt_to_extract!(ex::MeltExtraction, s::Model, total, unit, say)
+    volume = total - ex.previous_melt_volume
+    say(@sprintf("Volume of magmatism created: %g %s", volume, unit))
+    position = global_shallowest_melt(s)
+    if volume > 0 && position[end] == -Inf
+        say("No particle melted since the last extraction: nothing is extracted")
+        return 0.0, position
+    end
+    ex.previous_melt_volume = total
+    s.shallowest_melt = no_melt(s.m)
+    return volume, position
+end
+
+"""
 calc_magmatic_extraction and magmatic_extrusive: the melt created since the last extraction (sum of Phi on the
 mesh nodes times the element area) is added to the surface as a Gaussian (sigma = 10 km) centered on the
-shallowest particle that melted in the last particle update, and the air below the new surface becomes
+shallowest particle that melted since the last extraction, and the air below the new surface becomes
 magmatic_layer. Returns the number of particles that changed layer.
 """
 function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface2D, say)
-    m, comm = s.m, MPI.COMM_WORLD
+    m = s.m
     # uniform mesh: the rule of the C++ code; refined mesh: the integral of Phi (trapezoidal rule)
     total = is_annulus(m) ? melt_volume_annulus(m, s.da_Thermal, s.fields.melt_fraction_field) :
         uniform_x(m) && uniform_z(m) ? LibPETSc.VecSum(P, s.fields.melt_fraction_field) * element_size_x(m) * element_size_z(m) :
         melt_volume2(m, s.da_Thermal, s.fields.melt_fraction_field)
-    volume = total - ex.previous_melt_volume
-    ex.previous_melt_volume = total
-    say(@sprintf("Volume of magmatism created: %g m2", volume))
+    volume, (x_high, z_high) = melt_to_extract!(ex, s, total, "m2", say)
     volume > 0 || return 0
-    x, z = s.shallowest_melt
-    z_high = MPI.Allreduce(z, max, comm)
-    # a tie (MELT_TIE_DEPTH) is won by the smallest x, also between ranks (the C++ code takes the highest rank)
-    x_high = MPI.Allreduce(z >= z_high - MELT_TIE_DEPTH ? x : Inf, min, comm)
     say(@sprintf("x_magma_high: %f\nz_magma_high: %f", x_high, z_high))
     sigma = 10000.0                      # (m) fixed in the C++ code
     amplitude = volume / (sigma * sqrt(2 * 3.14159))
@@ -61,20 +91,13 @@ end
 """
 The same in 3D (not in the C++ code): the volume is the integral of Phi (melt_volume3), and it
 is added to the surface as a 2D Gaussian (sigma = 10 km, as in 2D) centered on the shallowest particle that melted
-(ties won by the smallest x, then the smallest y).
+since the last extraction (ties won by the smallest x, then the smallest y).
 """
 function extract_melt!(ex::MeltExtraction, s::Model, sf::Surface3D, say)
-    m, comm = s.m, MPI.COMM_WORLD
+    m = s.m
     total = melt_volume3(m, s.da_Thermal, s.fields.melt_fraction_field)
-    volume = total - ex.previous_melt_volume
-    ex.previous_melt_volume = total
-    say(@sprintf("Volume of magmatism created: %g m3", volume))
+    volume, (x_high, y_high, z_high) = melt_to_extract!(ex, s, total, "m3", say)
     volume > 0 || return 0
-    x, y, z = s.shallowest_melt
-    z_high = MPI.Allreduce(z, max, comm)
-    tied = z >= z_high - MELT_TIE_DEPTH
-    x_high = MPI.Allreduce(tied ? x : Inf, min, comm)
-    y_high = MPI.Allreduce(tied && x == x_high ? y : Inf, min, comm)
     say(@sprintf("x_magma_high: %f\ny_magma_high: %f\nz_magma_high: %f", x_high, y_high, z_high))
     sigma = 10000.0
     amplitude = volume / (2 * 3.14159 * sigma * sigma)
