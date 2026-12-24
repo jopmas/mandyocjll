@@ -87,10 +87,7 @@ function StokesSolver(m, da_Veloc, da_Thermal, velocity; mask = nothing)   # cre
     LibPETSc.VecCopy(P, velocity, velocity_bc_values)
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "veloc_")
-    if m.use_direct_solver
-        pc = LibPETSc.KSPGetPC(P, ksp)
-        LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
-    end
+    set_direct_solver!(m, ksp)
     K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) :
         (m.periodic_boundary ? first(element_entries_matrix(m, da_Veloc)) : LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)
     s = StokesSolver(m, ElementSizes{StokesElement, 3}((dx, dz, zb) -> StokesElement(m, ElementMatrices(m, dx, dz, zb))), da_Veloc, da_Thermal,

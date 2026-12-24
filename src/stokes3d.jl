@@ -92,10 +92,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     LibPETSc.VecCopy(P, velocity, velocity_bc_values)
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "veloc_")
-    if m.use_direct_solver
-        pc = LibPETSc.KSPGetPC(P, ksp)
-        LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
-    end
+    set_direct_solver!(m, ksp)
     element = ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz)))
     G = gradient_matrix3(m, da_Veloc, element)                       # before K: its full pattern is freed first
     K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) : (LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)

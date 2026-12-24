@@ -33,3 +33,20 @@ else
     rm(gpu_library; force = true)
     println("no CUDA kernels (", nvcc === nothing ? "nvcc not found" : "PETSc without CUDA", ")")
 end
+
+# Direct solver on the GPU (optional): with cuDSS (1.0 or newer) in CUDSS_DIR, in the conda environment, beside PETSc or in the
+# package nvidia-cudss-cu12/13 of pip (CUDSS_DIR = .../site-packages/nvidia/cu12). A library of its own: the others do not need cuDSS.
+cudss_solver = joinpath(@__DIR__, "libmandyoc_cudss.so")
+rm(cudss_solver; force = true)
+if isfile(gpu_library)
+    folders = haskey(ENV, "CUDSS_DIR") ? [ENV["CUDSS_DIR"]] : [get(ENV, "CONDA_PREFIX", ""), dirname(dirname(info.path)), "/usr/local", "/usr"]
+    found = [(dir, lib) for dir in folders if isfile(joinpath(dir, "include", "cudss.h")) for lib in joinpath.(dir, "lib", ["libcudss.so.1", "libcudss.so"]) if isfile(lib)]
+    haskey(ENV, "CUDSS_DIR") && isempty(found) && error("CUDSS_DIR = $(ENV["CUDSS_DIR"]) has no include/cudss.h or no lib/libcudss.so.1")
+    if isempty(found)
+        println("no direct solver on the GPU (cuDSS not found; see docs/installation.md)")
+    else
+        dir, lib = first(found)
+        run(`$nvcc -O3 -shared -Xcompiler -fPIC -cudart shared -o $cudss_solver $(joinpath(@__DIR__, "cudss_solver.cu")) $("-I" .* includes) -I$(joinpath(dir, "include")) $lib -L$(dirname(info.path)) -lpetsc -Xlinker -rpath -Xlinker $(dirname(info.path)) -Xlinker -rpath -Xlinker $(dirname(lib))`)
+        println(cudss_solver)
+    end
+end
