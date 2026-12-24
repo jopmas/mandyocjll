@@ -26,6 +26,7 @@ that `main` had before that commit, and not what came later.
 | `metamorphism` | metamorphic reactions of the layers in 2D (`rho_eclogite`, `density_table`), without the GPU code | d6417be |
 | `feat/unknown-options` | warning about unknown options in `param.txt` and `interfaces.txt` | on top of `main` d7acb71 |
 | `fix/volume-balance` | boundary velocity that does not conserve volume: corrected in `tools/refined_mesh.py`, warned at the start of a run, and the Uzawa iterations stop when they diverge | on top of `main` 0d0a76d |
+| `fix/particle-draw-2d` | particles added in 2D drawn with a hash, as in 3D, instead of `rand_r`, which differs between macOS and Linux | on top of `main` 74e50d1 |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
   the 3D magmatism.

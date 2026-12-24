@@ -9,14 +9,24 @@ function particle_elements(m, da_Veloc, location)
     return max(si - 1, 0):si+mi-2, max(sk - 1, 0):sk+mk-2
 end
 
-# same sequence as the C++ code with 1 rank; here it does not depend on the rank
-function candidate_points(m, step, i, k)
+"""
+Ten candidate positions for a new particle in element (i, k). As in 3D (`candidate_points3`), they come from a hash
+of the step and of the element, so they do not depend on the number of ranks or on the operating system. With
+`cpp_order = true`, the sequence of the C++ code with 1 rank: `rand_r` of the C library, which differs between macOS
+and Linux.
+"""
+function candidate_points(m, step, i, k; cpp_order = false)
     dx, dz = element_dx(m, i), element_dz(m, k)
     x0 = uniform_x(m) ? i * dx : node_x(m, i); z0 = uniform_z(m) ? k * dz - m.domain_depth : node_z(m, k)
-    seed = Ref{Cuint}((UInt64(step) * 1234577 + UInt64(k) * UInt64(m.Nx) + UInt64(i)) % Cuint)   # cell_seed
-    uniform() = 2.0 * Float32(ccall(:rand_r, Cint, (Ptr{Cuint},), seed)) / Float64(Float32(typemax(Int32))) - 1.0
-    return [(rx = uniform(); rz = uniform();
-        (x0 + (0.5rx + 0.5) * dx, z0 + (0.5rz + 0.5) * dz)) for _ in 1:10]
+    point(rx, rz) = (x0 + (0.5rx + 0.5) * dx, z0 + (0.5rz + 0.5) * dz)
+    if cpp_order
+        seed = Ref{Cuint}((UInt64(step) * 1234577 + UInt64(k) * UInt64(m.Nx) + UInt64(i)) % Cuint)   # cell_seed
+        uniform() = 2.0 * Float32(ccall(:rand_r, Cint, (Ptr{Cuint},), seed)) / Float64(Float32(typemax(Int32))) - 1.0
+        return [(rx = uniform(); rz = uniform(); point(rx, rz)) for _ in 1:10]
+    end
+    id = UInt64(k * (m.Nx - 1) + i)
+    u(c) = 2 * (unit_random(UInt64(step), id, c) + 0.5) - 1
+    return [point(u(2q), u(2q + 1)) for q in 1:10]
 end
 
 "Indices of the particles of the element or, if it is empty, of the closest neighboring elements."
@@ -34,8 +44,9 @@ end
 
 """
 One pass: returns (added, removed), summed over all ranks. The two particles closest to each other always
-tie in the removal: the C++ code breaks the tie by the order in the rank (`cpp_order = true`), and here it is
-broken by the position, so the result does not depend on the number of ranks.
+tie in the removal: the C++ code breaks the tie by the order in the rank, and here it is broken by the position, so
+the result does not depend on the number of ranks. `cpp_order = true` follows the C++ code in this and in the
+candidates for the new particles.
 """
 function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :native, cpp_order = false)
     e = m.boundary_offset
@@ -74,7 +85,7 @@ function add_remove_particles!(m, particle_swarm, da_Veloc, step; location = :na
             near = nearby_particles(buckets, i, k)
             isempty(near) && error("element ($i, $k) and its neighbors have no particles")
             best, chosen, source = 0.0, (0.0, 0.0), 0
-            for (c, (x, z)) in enumerate(candidate_points(m, step, i, k))
+            for (c, (x, z)) in enumerate(candidate_points(m, step, i, k; cpp_order))
                 d, closest = 1.0e30, 0
                 for (o, p) in enumerate(near)
                     d2 = (x - coor[2p-1])^2 + (z - coor[2p])^2 + (cpp_order ? 1e-12 * ((c - 1) + (o - 1) * 10.0) : 0.0)
