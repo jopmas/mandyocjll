@@ -1,0 +1,361 @@
+% !TEX program = xelatex
+\documentclass[10pt,a4paper,oneside]{report}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{fontspec,longtable,booktabs,array,graphicx,amsmath,xcolor,caption,needspace,float}
+\usepackage[portuguese]{babel}
+\usepackage[hidelinks]{hyperref}
+\setmainfont{Helvetica Neue}\setmonofont[Scale=0.82]{Menlo}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}\raggedbottom\emergencystretch=3em
+\captionsetup{font=small,labelfont=bf}
+\usepackage{titlesec}
+\titleformat{\chapter}[hang]{\LARGE\bfseries}{\thechapter}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{-14pt}{14pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\cod}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\quadro}[3]{\begin{figure}[H]\centering\includegraphics[width=\linewidth]{figuras/#1}\caption{#2}\label{fig:#3}\end{figure}}
+\begin{document}
+\begin{titlepage}\centering
+\vspace*{5cm}{\huge\bfseries Anel 2D no Mandyoc:\\[3mm] placas, metamorfismo e mudanças de fase\par}\vspace{8mm}
+{\Large Implementações em C++ e Julia, cenários e resultados\par}\vspace{14mm}{\large João Macedo\par}\vspace{4mm}{23 de dezembro de 2026\par}
+\vfill{\small Mandyoc (C++): \cod{jopmas/mandyoc_jpm}\quad\quad mandyocjll (Julia): \cod{jopmas/mandyocjll}\par}
+\end{titlepage}
+\tableofcontents
+
+\chapter{Resumo}
+Esta apostila reúne o que foi implementado e simulado entre a noite de 22 e o dia 23 de dezembro de 2026: correções no anel e no contorno periódico, reações metamórficas da crosta oceânica, transições de fase do manto, calor latente e malha refinada, nos dois códigos. Os cenários aparecem por nomes descritivos; as pastas correspondentes estão no Apêndice \ref{ap:pastas}.
+
+\textbf{O que os modelos mostram até agora}
+\begin{itemize}
+\item \textbf{A subducção não começou sozinha.} Sem um pedaço de placa já mergulhado, a margem ficou parada por 60 Myr, mesmo com atrito baixo. Com 150 km de placa inicial, ela se sustenta sozinha se a crosta oceânica virar eclogito, e para se não virar.
+\item \textbf{A espessura da crosta oceânica importa mais que a composição.} Com 24,3 km, a placa chega ao manto inferior em cerca de 25 Myr, com crosta atual ou arqueana. Com 15 km, isso leva uns 45 Myr.
+\item \textbf{A malha parece mudar muito o resultado.} Com crosta de 15 km, fases e calor latente, a ponta está a 1130 km aos 20 Myr na malha refinada, contra 301 km na malha grossa. A primeira rodou em Julia e a segunda em C++; as rodadas que separam o efeito do código estão na fila (Seção \ref{sec:andamento}).
+\item \textbf{Com crosta oceânica de 7 km, próxima da atual, a placa também subducta}, com até 5 cm/ano, e se rompe perto de 38 Myr.
+\item \textbf{Nos anéis de convecção sem placas, transições de fase realistas quase não mudam a circulação.} Só uma transição de 660 km exagerada ($-10$ MPa/K) separa parcialmente o manto em camadas.
+\end{itemize}
+\textbf{Cuidado principal:} as comparações entre crostas, fases e calor latente nas placas foram feitas na malha grossa, em que a crosta de 15 km cabe em menos de um elemento. Como a malha refinada deu uma placa muito mais rápida, essas conclusões precisam ser refeitas nela antes de qualquer uso em publicação.
+
+\chapter{O que foi implementado}
+\begin{table}[H]\centering\small\caption{Implementações e onde estão (branch e commits).}
+\begin{tabular}{L{0.34\linewidth}L{0.32\linewidth}L{0.24\linewidth}}\toprule
+\textbf{Recurso} & \textbf{C++} & \textbf{Julia}\\\midrule
+Adimensionalização no anel & \cod{annulus}: \cod{b03a20b} & já funcionava\\
+Partículas no contorno periódico; \cod{sticky_blanket_air} & \cod{annulus}: \cod{169b482}, \cod{cd80594}\newline \cod{fix_periodic_particles}: \cod{cc53fb1} & sem mudança\\
+Eclogito por uma reta (\cod{rho_eclogite}) e tabelas de densidade (\cod{density_table}) & \cod{metamorphism}: \cod{e1c4c1e} & \cod{metamorphism}: \cod{d6417be}\\
+Calor latente (\cod{latent_heat}) & \cod{metamorphism}: \cod{9e220cd} & \cod{metamorphism}: \cod{9cd7bda}\\
+Malha refinada (\cod{mesh_from_ascii}) & \cod{refined_mesh} & já existia\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Contorno periódico e anel completo (C++)}
+\begin{itemize}
+\item \textbf{Partículas deslocadas.} Com contorno periódico, o PETSc espaça os nós de $L_x/N_x$, mas os elementos medem $L_x/(N_x-1)$. As partículas nasciam fora do lugar, com erro de até quase um elemento no fim do domínio, e algumas caíam na camada errada. Afetava o anel e também a caixa periódica.
+\item \textbf{Partícula em $x=L_x$.} Uma partícula que caía exatamente na emenda encerrava a rodada.
+\item \textbf{Pressão e fusão na emenda.} O mesmo ponto físico tinha dois valores de pressão, e a fração de fusão ficava pela metade.
+\item \textbf{\cod{sticky_blanket_air}.} O último elemento de cada processo MPI era pulado, e o resultado podia depender do número de processos.
+\end{itemize}
+Depois das correções, girar o modelo meia volta muda a viscosidade em $10^{-7}$ (antes, $3\times10^{-3}$), e a diferença de viscosidade entre C++ e Julia caiu de $10^{-2}$ para $4\times10^{-5}$.
+
+\section{Adimensionalização no anel}
+No C++, \cod{dt_max} e \cod{time_max} eram ignorados, e a difusividade por camada, o calor de cisalhamento, o \textit{solidus} e os processos superficiais misturavam unidades. Corrigido, o modo adimensional repete o SI: $3\times10^{-14}$ na velocidade da convecção em anel e $6\times10^{-8}$ num setor com reologia, magmatismo e superfície.
+
+\section{Densidade das reações metamórficas}
+\textbf{Reta P--T.} A linha \cod{rho_eclogite} de \cod{interfaces.txt} dá a densidade final de cada camada (0: não reage). A densidade passa gradualmente de $\rho$ a $\rho_{ecl}$ em torno da reta
+\[P_{ecl}(T)=P_0+\gamma\,(T-T_0),\]
+com $P_0=1{,}5$ GPa, $T_0=600$ °C, $\gamma=1{,}5$ MPa/K e faixa de 0,5 GPa. Abaixo de 400 °C a rocha não reage. Esses valores padrão são aproximações, sem referência bibliográfica.
+
+\textbf{Tabelas.} A linha \cod{density_table} indica uma tabela $\Delta\rho(T,P)$ para cada camada, somada a uma densidade de referência do manto. As tabelas da crosta foram calculadas com o MAGEMin (base metabasito, saturada em água) para um basalto oceânico médio (Gale et al., 2013) e para crostas de mantos a 1425 e 1550 °C (Palin et al., 2020). Usa-se a \textit{diferença} entre a crosta e o manto KLB-1 na mesma P e T, para não contar duas vezes a dilatação térmica.
+\quadro{facies_morb}{Tabela do basalto oceânico hidratado. Esquerda: fácies. Direita: densidade da crosta menos a do manto; a linha pontilhada é a reta P--T descrita acima, e a linha vertical, o limite de 400 °C.}{facies}
+
+\section{Transições de 410 e 660 km}
+Entram pelas mesmas tabelas, em todas as rochas, sem mudar o código. Somando as duas transições,
+\[\Delta\rho(T,P)=\sum_i \Delta\rho_i\,\tfrac12\Big[1+\tanh\frac{P-P_i-\gamma_i(T-T_i)}{w}\Big],\]
+em que $w$ equivale a 25 km. Valores usados: 410 km com $\gamma=+3$ MPa/K e $\Delta\rho=200$ kg/m³; 660 km com $\gamma=-2{,}5$ MPa/K e $\Delta\rho=300$ kg/m³. Na crosta oceânica, elas se somam às fácies.
+
+\section{Calor latente (opcional)}
+Com \cod{latent_heat = on} (padrão: \cod{off}), a entropia das reações $S(T,P)$ entra na equação da temperatura:
+\[\Big(c_p+T\frac{\partial S}{\partial T}\Big)\frac{DT}{Dt}=\dots-T\,\frac{\partial S}{\partial P}\frac{DP}{Dt},\qquad S=-\gamma\,\frac{\Delta\rho}{\rho^2}\,X,\]
+com $T$ em kelvin e $X$ a fração transformada. A linha \cod{entropy_table} escolhe em que camadas ele vale. O calor das reações da crosta oceânica \textbf{ainda não entra} nas rodadas; só o das transições de 410 e 660 km.
+
+\section{Malha refinada, agora também em C++}
+Com \cod{mesh_from_ascii = True}, os nós vêm de \cod{x_nodes.txt} e \cod{z_nodes.txt} (em metros), no mesmo formato do mandyocjll. A mesma pasta de entradas roda nos dois códigos, em caixa e em anel. As matrizes dos elementos, as partículas, o calor latente, a rotação média do anel e o passo de tempo (agora pelo menor elemento) usam o tamanho de cada elemento.
+
+\textbf{Limites no C++:} só 2D; exige \cod{temperature_from_ascii = True}; não funciona com \cod{sp_surface_tracking} nem com magmatismo. Nesses casos, a rodada para com uma mensagem de erro.
+
+\chapter{Verificações}
+\begin{table}[H]\centering\small\caption{Malha refinada em C++. Diferenças relativas máximas, exceto onde indicado.}\label{tab:malha}
+\begin{tabular}{L{0.58\linewidth}L{0.34\linewidth}}\toprule
+\textbf{Teste} & \textbf{Resultado}\\\midrule
+Malha uniforme: versão nova contra a anterior (anel com placas) & velocidade $3\times10^{-12}$; temperatura e densidade idênticas\\
+Nós uniformes lidos de arquivo contra a malha nativa & velocidade $5\times10^{-12}$\\
+Anel completo refinado (dx de 50 a 250 km, dz de 13 a 67 km), C++ contra Julia, 20 passos & velocidade $3\times10^{-6}$; temperatura $6\times10^{-6}$\\
+Caixa com paredes, mesma malha, C++ contra Julia, 20 passos & velocidade $3\times10^{-6}$; temperatura $5\times10^{-6}$\\
+Placas em malha refinada (7 × 3,5 km), solução inicial, C++ contra Julia & velocidade 0,4 a 0,6\% (rms); o sorteio das partículas difere\\
+2 e 4 processos (anel); 1 e 4 processos (caixa) & até $6\times10^{-6}$\\
+Cinco cenários automáticos em caixa, um deles novo (\cod{refined_mesh_box}) & 100 de 100\\\bottomrule
+\end{tabular}\end{table}
+\textbf{O que falta:} a suíte completa do C++ (\cod{make test}) ainda estava rodando quando este texto foi fechado, e a subducção completa em malha refinada ainda não rodou em C++.
+
+\textbf{Observação sobre caixas periódicas.} Com topo e base livres, a caixa inteira pode deslizar na horizontal sem resistência, e essa translação sai diferente conforme o número de processos. Isso já acontecia com malha uniforme na versão anterior. Descontada a translação, a solução inicial coincide ($10^{-12}$ entre números de processos; $3\times10^{-4}$ entre C++ e Julia). Convém fixar a base nesses modelos. O anel não tem o problema, porque a rotação média é removida.
+
+\begin{table}[H]\centering\small\caption{Calor latente contra a solução exata e entre os códigos.}
+\begin{tabular}{L{0.42\linewidth}rrr}\toprule
+\textbf{Teste} & \textbf{Solução exata} & \textbf{C++} & \textbf{Julia}\\\midrule
+Coluna que desce por uma transição (°C) & 1370,88 & 1371,02 & 1370,95\\
+Coluna que sobe (°C) & 1232,17 & 1232,25 & 1232,22\\
+Aquecimento numa caixa com eclogito (°C) & -- & 11,03 & 11,02\\\bottomrule
+\end{tabular}\end{table}
+Nas placas em malha grossa, C++ e Julia dão a mesma ponta aos 27 Myr (361 a 363 km). Aos 59 Myr, o C++ dá 1048 a 1084 km e o Julia, 960 a 1157 km; só o sorteio inicial das partículas já muda o resultado nessa medida. Diferenças menores que uns 200 km no fim da rodada não devem ser interpretadas.
+
+\chapter{Como os modelos são montados}\label{cap:setup}
+\section{Placas: setor de 90° e anel completo}
+O modelo vai da superfície ao limite núcleo--manto. Da esquerda para a direita, o setor tem um continente, uma margem com um pedaço de placa oceânica já mergulhado a 35° e uma placa oceânica que envelhece da dorsal, na parede direita, até 100 Myr na fossa. No anel completo, quatro desses setores (100°, 80°, 85° e 95°) se alternam espelhados, com quatro fossas, dois continentes e duas dorsais.
+
+\begin{table}[H]\centering\small\caption{Parâmetros comuns das placas.}
+\begin{tabular}{L{0.24\linewidth}L{0.68\linewidth}}\toprule
+Domínio & raio externo de 6431 km (60 km de ar) e 2950 km de profundidade\\
+Malha grossa & 401 × 148 nós: elementos de 25 × 20 km\\
+Malha refinada & 424 × 195 nós: 7 × 3,5 km perto da fossa (1200 km de largura, 200 km de profundidade), até 40 × 25 km longe dela\\
+Anel completo & 1601 × 148 nós (grossa) ou 1504 × 195 (refinada nas quatro fossas)\\
+Continente & crosta de 40 km, litosfera de 150 km\\
+Litosfera oceânica & espessura conforme a idade; 100 Myr na fossa\\
+Temperatura & 0 °C no topo, 1300 °C potencial, 0,4 °C/km no manto, 3500 °C na base\\
+Viscosidade & lei de potência com plasticidade; piso de $10^{20}$ e teto de $10^{23}$ Pa s ($10^{24}$ nos primeiros testes)\\
+Atrito & 15°, que cai a 2° com a deformação; crosta oceânica: 1° a 0,5°\\
+Térmica & $\alpha=3{,}28\times10^{-5}$ K$^{-1}$, $\kappa=10^{-6}$ m²/s, $c_p=1250$ J/kg/K; termos radiogênico e adiabático ligados\\
+Contornos & deslizamento livre em todas as bordas; nenhuma velocidade imposta\\
+Numérica & 40 partículas por elemento, Runge-Kutta, $\Delta t\le 50$ mil anos, FSSA 0,5, solver direto\\\bottomrule
+\end{tabular}\end{table}
+
+\begin{table}[H]\centering\small\caption{Camadas das placas. $C$: fator da viscosidade; $H$: calor radiogênico.}
+\begin{tabular}{L{0.27\linewidth}rrrrrr}\toprule
+\textbf{Camada} & $C$ & $\rho$ (kg/m³) & $n$ & $Q$ (kJ/mol) & $V$ (cm³/mol) & $H$ (W/kg)\\\midrule
+Manto inferior & 2 & 3378 & 1 & 240 & 2 & 0\\
+Manto superior e cunha & 1 & 3378 & 3 & 429 & 15 & 0\\
+Litosfera oceânica & 1 & 3378 & 3,5 & 540 & 25 & 0\\
+Crosta oceânica & 1 & 3000* & 4 & 222 & 0 & 0\\
+Litosfera continental & 1 & 3340 & 3,5 & 540 & 25 & $9\times10^{-12}$\\
+Semente de rifte & 0,1 & 3340 & 3,5 & 540 & 25 & $9\times10^{-12}$\\
+Crosta continental & 1 & 2750 & 4 & 222 & 0 & $3\times10^{-10}$\\\bottomrule
+\end{tabular}\\[3pt]{\footnotesize *Antes de reagir. Nos testes de início da subducção, 3300 kg/m³ (mais o aumento indicado só na litosfera); nas crostas do Proterozoico e do Arqueano, 3065 e 3100 kg/m³.}\end{table}
+
+\section{Convecção em anel completo, sem placas}
+\begin{table}[H]\centering\small\caption{Os dois tipos de anel sem placas. Malha de 641 × 97 nós, raio de 6371 km, 2890 km de profundidade.}
+\begin{tabular}{L{0.22\linewidth}L{0.34\linewidth}L{0.34\linewidth}}\toprule
+ & \textbf{Convecção vigorosa} & \textbf{Longa duração (com e sem fases)}\\\midrule
+Duração & 200 Myr & 1,24 bilhão de anos\\
+Viscosidade & lei de potência; de $3\times10^{20}$ a $2\times10^{22}$ Pa s & constante, $6\times10^{22}$ Pa s\\
+Camadas & manto inferior, manto superior e litosfera de 130 km & um só material\\
+$\Delta T$ & 3500 °C & 2500 °C\\
+Perturbação inicial & modos 2 a 6, 150 °C (rms) & aleatória, igual nos quatro casos\\
+Termos radiogênico e adiabático & ligados & desligados\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Os cenários e a finalidade de cada um}
+{\small\begin{longtable}{L{0.28\linewidth}L{0.35\linewidth}L{0.28\linewidth}}
+\caption{Cenários explorados. Placas: setor de 90° e 60 Myr, exceto onde indicado.}\label{tab:cenarios}\\\toprule
+\textbf{Cenário} & \textbf{Para que serve} & \textbf{O que muda}\\\midrule\endfirsthead
+\toprule\textbf{Cenário} & \textbf{Para que serve} & \textbf{O que muda}\\\midrule\endhead\bottomrule\endlastfoot
+\multicolumn{3}{l}{\textbf{Anel completo sem placas}}\\*
+Convecção vigorosa & ver mergulhos frios e plumas no manto inteiro & viscosidade mais baixa e litosfera fraca\\
+Longa duração, sem fases & referência para as fases & --\\
+Longa duração, com fases & medir o efeito de 410 e 660 km & $+3$ e $-2{,}5$ MPa/K\\
+Longa duração, fases e calor latente & saber se o calor latente muda a convecção & idem, com \cod{latent_heat}\\
+Longa duração, 660 km exagerada & procurar convecção em camadas & $-10$ MPa/K a 660 km (irreal)\\\midrule
+\multicolumn{3}{l}{\textbf{Início da subducção} (malha grossa, sem reação)}\\*
+Subducção e rifte induzidos & verificar se o modelo produz placas & 400 km de placa inicial e pluma sob o continente\\
+Subducção espontânea & ver se a margem cede sozinha & sem placa inicial; atrito de 15° ou 2°\\
+Tamanho da placa inicial & achar o mínimo que se sustenta & 50, 80, 150, 200 e 400 km\\
+Litosfera mais densa & testar se falta peso & $+30$, $+60$ e $+100$ kg/m³\\
+Litosfera mais fácil de dobrar & testar o teto de viscosidade & teto de $10^{23}$ Pa s, $+30$ kg/m³, 80 e 150 km\\\midrule
+\multicolumn{3}{l}{\textbf{Reação da crosta oceânica} (placa inicial de 150 km, teto de $10^{23}$ Pa s, malha grossa)}\\*
+Crosta leve sem reação & controle & 3000 kg/m³ sempre\\
+Eclogito por uma reta & efeito do eclogito na forma simples & 3500 kg/m³ além da reta\\
+Fácies do MAGEMin & densidade calculada pelos minerais & tabela do basalto atual, 15 km\\
+Crosta do Proterozoico & crosta de um manto a 1425 °C & 13,8 km\\
+Crosta do Arqueano & crosta de um manto a 1550 °C & 24,3 km\\
+Composição arqueana fina; basalto atual grosso & separar composição de espessura & 15 km; 24,3 km\\\midrule
+\multicolumn{3}{l}{\textbf{Fases do manto nas placas} (fácies do MAGEMin, malha grossa)}\\*
+Placa com fases & ver se 660 km segura a placa & crosta de 15 e 24,3 km\\
+Placa com fases e calor latente & medir o efeito do calor latente & idem, com \cod{latent_heat}\\\midrule
+\multicolumn{3}{l}{\textbf{Malha refinada} (fácies do MAGEMin)}\\*
+Crosta de 15 km refinada & efeito da malha & fases e calor latente\\
+Crosta de 7 km refinada & espessura atual da crosta oceânica & fases e calor latente\\
+Crosta de 7 km, só fases; e sem fases & separar fases e calor latente & em andamento\\\midrule
+\multicolumn{3}{l}{\textbf{Anel completo com placas} (previsto: 200 Myr)}\\*
+Quatro fossas, malha grossa & interação entre subducções & interrompido em 19 Myr\\
+Quatro fossas, malha refinada & idem, com a crosta mais bem resolvida & em andamento\\
+\end{longtable}}
+
+\section{Como ler as figuras e medidas}
+Cada figura traz temperatura, anomalia térmica e litologia, com um instante por linha. A anomalia é a temperatura menos a média em cada profundidade. As setas são a velocidade, com escala própria em cada quadro. Na litologia, a semente de rifte aparece com a litosfera continental, e a cunha, com o manto superior.
+
+A \textbf{ponta da placa} é o ponto mais fundo com anomalia abaixo de $-250$ °C, procurado a mais de 150 km de profundidade (nas medidas, em relação à mediana de cada profundidade). A \textbf{convergência} é a velocidade relativa, a 20 km de profundidade, entre um ponto do continente e um do oceano. Todos os casos foram medidos do mesmo modo, com as profundidades contadas da superfície, sem o ar.
+
+\chapter{Resultados: anéis completos sem placas}
+\section{Convecção vigorosa, 200 Myr}
+Placas frias descem até o núcleo e plumas sobem. A velocidade média tem pulsos em cerca de 28, 101 e 124 Myr e fica perto de 1 cm/ano depois de 140 Myr. A litosfera é mais fraca que a real: o cenário mostra convecção e mistura, não placas rígidas.
+\quadro{anel_conveccao.jpg}{Convecção vigorosa em 10, 28, 101 e 200 Myr. A litosfera mergulha, chega à base do manto e se mistura.}{conv}
+
+\section{Longa duração: efeito das transições de fase}
+\begin{table}[H]\centering\small\caption{Velocidade radial média, em módulo, a 660 km (cm/ano), ponderada no tempo, e temperatura média final do manto. Períodos em Myr.}\label{tab:aneis}
+\begin{tabular}{lrrrrrr}\toprule
+ & \textbf{Pico} & \textbf{0--100} & \textbf{100--400} & \textbf{400--800} & \textbf{800--1230} & \textbf{T final (°C)}\\\midrule
+Sem fases & 3,24 & 1,86 & 0,144 & 0,067 & 0,102 & 969\\
+Com fases & 3,00 & 1,78 & 0,157 & 0,061 & 0,105 & 976\\
+Fases e calor latente & 3,03 & 1,79 & 0,152 & 0,056 & 0,101 & 984\\
+660 km exagerada & 1,95 & 1,22 & 0,123 & 0,027 & 0,041 & 992\\\bottomrule
+\end{tabular}\end{table}
+\begin{itemize}
+\item \textbf{Fases realistas:} o fluxo por 660 km muda até uns 10\%, para mais ou para menos conforme o período. O manto convecta inteiro.
+\item \textbf{Calor latente:} quase não altera a convecção; o manto termina 8 °C mais quente.
+\item \textbf{660 km exagerada:} o fluxo cai a menos da metade depois de 400 Myr, e material frio se acumula em torno da transição. A separação é parcial.
+\end{itemize}
+\quadro{g_aneis}{Fluxo radial a 660 km nos quatro anéis. As curvas com fases, com e sem calor latente, quase coincidem.}{ganeis}
+Como há um só material, o painel da direita colore cada partícula pela profundidade em que ela começou: azul é material que veio da superfície e vermelho, do fundo do manto. Aos 45 Myr, a anomalia passa dos limites da escala.
+\quadro{anel_sem_fases.jpg}{Longa duração, \textbf{sem fases} (referência).}{sem}
+\quadro{anel_fases.jpg}{Longa duração, \textbf{com fases}.}{fase}
+\quadro{anel_latente.jpg}{Longa duração, \textbf{com fases e calor latente}.}{lat}
+\quadro{anel_forte.jpg}{Longa duração, \textbf{660 km exagerada}. Em 201 Myr, há bolsões frios largos na parte superior do manto, que não aparecem nos outros casos.}{forte}
+
+\chapter{Resultados: início da subducção}
+\section{Subducção e rifte induzidos}
+Com 400 km de placa inicial e uma pluma sob o continente, os dois processos aparecem: a litosfera continental se rompe na semente até uns 15 Myr, e a placa desce além dos 660 km. Entre 38 e 43 Myr ela começa a se romper perto da fossa.
+\quadro{setor_rifte}{Subducção e rifte induzidos. A faixa quente à esquerda, em 0 Myr, é a pluma imposta.}{rifte}
+
+\section{Quanto de placa é preciso, e quanto peso falta}
+\begin{table}[H]\centering\small\caption{Ponta e convergência perto de 59 Myr. Teto de $10^{24}$ Pa s, exceto nas duas últimas linhas.}\label{tab:inicio}
+\begin{tabular}{L{0.38\linewidth}rrL{0.28\linewidth}}\toprule
+\textbf{Placa inicial} & \textbf{Ponta (km)} & \textbf{Conv. (cm/ano)} & \textbf{Situação}\\\midrule
+nenhuma, atrito de 15° ou 2° & $<150$ & $\le 0{,}01$ & parada\\
+50 km & $<150$ & 0,01 & parada\\
+80 km, atrito de 15° ou 2° & $<150$ & 0,02 & parada\\
+150 km & 281 & 0,2 & começa a dobrar\\
+200 km & 549 & 0,4 & avança devagar\\
+400 km & 1967 & 0,0 & plena; rompe perto de 35 Myr\\\midrule
+nenhuma, litosfera $+60$ kg/m³ & $<150$ & 0,03 & parada\\
+80 km, $+30$ kg/m³ & $<150$ & 0,04 & parada\\
+80 km, $+60$ kg/m³ & 201 & 0,3 & começa a dobrar\\
+80 km, $+100$ kg/m³ & 2425 & 0,6 & plena; rompe depois de 42 Myr\\\midrule
+80 km, $+30$ kg/m³, teto de $10^{23}$ Pa s & 321 & 0,8 & começa a engrenar\\
+150 km, $+30$ kg/m³, teto de $10^{23}$ Pa s & 1947 & $-0{,}2$ & plena; rompe perto de 30 Myr\\\bottomrule
+\end{tabular}\end{table}
+Mais peso ou mais placa mergulhada têm o mesmo efeito, o que sugere que falta puxão para dobrar a litosfera. O aumento de 100 kg/m³, porém, é difícil de justificar: é maior que o efeito médio do resfriamento da placa (60 a 70 kg/m³). Isso motivou a reação da crosta, que só torna densa a parte que já mergulhou. Os casos de 50 e 80 km ocupam 3 a 5 colunas de elementos e estão mal resolvidos.
+\quadro{setor_densa100}{Placa inicial de 80 km com litosfera 100 kg/m³ mais densa.}{densa}
+
+\chapter{Resultados: reação da crosta oceânica}
+\section{Com e sem eclogito}
+Sem reação, a placa de 150 km fica parada, porque a crosta de 3000 kg/m³ continua leve. Com a reação, ela subducta e segue ativa no fim. A reta simples e a tabela do MAGEMin dão quase o mesmo resultado: 1095 e 1084 km aos 59 Myr. Com placa inicial de 80 km, a reação não basta.
+\quadro{g_reacao}{Efeito da reação da crosta sobre a ponta da placa e a convergência.}{greacao}
+\quadro{setor_sem_reacao}{Crosta leve \textbf{sem reação}: em 59 Myr a placa segue parada.}{semreac}
+\quadro{setor_reta}{\textbf{Eclogito por uma reta P--T}, crosta de 15 km.}{reta}
+\quadro{setor_morb}{\textbf{Fácies do MAGEMin}, basalto atual, 15 km.}{morb}
+
+\section{Crostas do Proterozoico e do Arqueano}
+\begin{table}[H]\centering\small\caption{Ponta da placa (km) por tipo de crosta. Onde há dois valores, são dois sorteios das partículas.}
+\begin{tabular}{L{0.32\linewidth}rrrr}\toprule
+\textbf{Crosta oceânica} & \textbf{Espessura} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{59 Myr}\\\midrule
+Basalto atual & 15 km & 361 & 522--526 & 1048--1084\\
+Proterozoico & 13,8 km & 321 & 422--441 & 782\\
+Composição do Arqueano & 15 km & 341 & 482 & 961\\
+Arqueano & 24,3 km & 680--698 & 1614--1651 & 1876--1887\\
+Basalto atual & 24,3 km & 720 & 1656 & 1867\\\bottomrule
+\end{tabular}\end{table}
+O que acelera a placa arqueana é a espessura. Com 24,3 km, as duas composições quase coincidem; a placa arqueana se rompe perto de 40 Myr, e a convergência das duas para na mesma época. Só a crosta muda nesses testes: o manto tem a temperatura de hoje, então eles não representam uma Terra arqueana completa.
+\quadro{g_crostas}{Composição e espessura da crosta oceânica.}{gcrostas}
+\quadro{setor_prot}{Crosta do \textbf{Proterozoico}, 13,8 km.}{prot}
+\quadro{setor_arq}{Crosta do \textbf{Arqueano}, 24,3 km. Em 59 Myr a placa já se soltou.}{arq}
+
+\chapter{Resultados: fases do manto e calor latente nas placas}
+\begin{table}[H]\centering\small\caption{Ponta da placa (km) na malha grossa. Onde há dois valores, são dois sorteios das partículas.}\label{tab:fases}
+\begin{tabular}{llrrrr}\toprule
+\textbf{Crosta} & \textbf{Física} & \textbf{20 Myr} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{59 Myr}\\\midrule
+15 km & sem fases & 301--312 & 361 & 522--526 & 1048--1084\\
+15 km & fases & 321--322 & 423--443 & 703--743 & 1308--1372\\
+15 km & fases e calor latente & 301 & 341 & 473 & 843\\\midrule
+24,3 km & sem fases & 482 & 720 & 1656 & 1867\\
+24,3 km & fases & 643 & 945 & 1554 & 1726\\
+24,3 km & fases e calor latente & 462 & 683 & 1266 & 1987\\\bottomrule
+\end{tabular}\end{table}
+\begin{itemize}
+\item \textbf{Fases aceleram a placa no começo.} Na placa fria, a transição de 410 km ocorre mais raso, e o material denso puxa a placa.
+\item \textbf{A transição de 660 km não a segura} com $-2{,}5$ MPa/K.
+\item \textbf{O calor latente atrasa a placa.} Ao cruzar 410 km, a rocha libera calor, aquece e perde parte do peso extra.
+\end{itemize}
+Essas diferenças valem na malha grossa e ainda não foram confirmadas na refinada.
+\quadro{g_fases}{Fases e calor latente, com crosta de 15 e de 24,3 km.}{gfases}
+\quadro{setor_fases15}{Placa \textbf{com fases}, crosta de 15 km.}{f15}
+\quadro{setor_latente15}{Placa \textbf{com fases e calor latente}, crosta de 15 km.}{l15}
+\quadro{setor_fases24}{Placa \textbf{com fases}, crosta de 24,3 km.}{f24}
+\quadro{setor_latente24}{Placa \textbf{com fases e calor latente}, crosta de 24,3 km.}{l24}
+
+\chapter{Resultados: malha refinada e crosta de 7 km}
+\begin{table}[H]\centering\small\caption{Ponta da placa em malha grossa e refinada, com fases e calor latente.}
+\begin{tabular}{L{0.23\linewidth}rrrrL{0.24\linewidth}}\toprule
+\textbf{Modelo} & \textbf{20 Myr} & \textbf{27 Myr} & \textbf{40 Myr} & \textbf{Conv. máx.} & \textbf{Fim da subducção}\\\midrule
+15 km, grossa (C++) & 301 km & 341 km & 473 km & 1,2 cm/ano & ativa em 60 Myr\\
+15 km, refinada (Julia) & 1130 km & 1816 km & 2119 km & 5,5 cm/ano & para em 24 Myr e rompe em 27 Myr\\
+7 km, refinada (Julia) & 551 km & 1067 km & 2119 km & 5,0 cm/ano & para em 36 Myr e rompe em 38 Myr\\\bottomrule
+\end{tabular}\end{table}
+Na malha grossa, o elemento de 20 km é mais alto que a crosta, e o canal fraco entre as placas fica mal representado; essa é a explicação provável da diferença. Na refinada, a crosta de 15 km ocupa cerca de quatro elementos e a de 7 km, dois. Entre as duas refinadas, a crosta mais fina atrasa a placa em cerca de 8 Myr.
+\quadro{g_malha}{Malha grossa e refinada.}{gmalha}
+\quadro{setor_ref15}{Crosta de \textbf{15 km, malha refinada}.}{r15}
+\quadro{setor_ref7}{Crosta de \textbf{7 km, malha refinada}.}{r7}
+\section{Zoom na fossa}
+A altura é medida em relação à superfície no centro da janela.
+\quadro{zoom_lat_grossa}{Crosta de 15 km, \textbf{malha grossa}, em 10, 20 e 40 Myr.}{zg}
+\quadro{zoom_ref15}{Crosta de 15 km, \textbf{malha refinada}, em 10, 20 e 24 Myr.}{z15}
+\quadro{zoom_ref7}{Crosta de 7 km, \textbf{malha refinada}, em 9, 20 e 30 Myr.}{z7}
+
+\chapter{Resultados parciais: anel completo com placas}
+O anel com quatro fossas em malha grossa foi interrompido aos 19 Myr, com as quatro pontas perto de 300 km, para dar lugar à versão refinada. Esta estava em 7,6 Myr quando o texto foi fechado.
+\quadro{anel_placas_grossa.jpg}{Quatro fossas, \textbf{malha grossa}, em 0 e 19 Myr.}{a360g}
+\quadro{anel_placas_ref.jpg}{Quatro fossas, \textbf{malha refinada}, no início e na última saída gravada (6 Myr).}{a360r}
+
+\section{Rodadas em andamento}\label{sec:andamento}
+\begin{itemize}
+\item \textbf{Malha ou código?} A crosta de 15 km está na fila em Julia com a malha grossa e em C++ com a refinada, com as mesmas entradas dos casos já prontos.
+\item \textbf{Crosta de 7 km}, em malha refinada: só com fases (38 de 60 Myr) e sem fases (29 de 60 Myr).
+\item \textbf{Anel completo com placas}, malha refinada, previsto para 200 Myr.
+\end{itemize}
+
+\chapter{Limitações e próximos passos}
+\begin{itemize}
+\item O pedaço inicial de placa é imposto: a subducção se sustenta sozinha, mas não nasce sozinha.
+\item A maior parte dos casos teve um só sorteio de partículas.
+\item As reações são instantâneas e reversíveis acima de 400 °C e, fora o calor latente opcional, só mudam a densidade: a água liberada não enfraquece o manto.
+\item As transições de fase são iguais em todas as rochas. Na Terra, a crosta oceânica se transforma em profundidades diferentes e fica mais leve que o manto logo abaixo de 660 km.
+\item Falta o calor latente das reações da crosta, que depende da entropia calculada pelo MAGEMin.
+\item Uma coluna com velocidade tangencial fixa e não nula nas laterais saiu 19 a 28\% errada nos dois códigos. A causa não foi investigada; nenhum cenário daqui usa essa condição.
+\item Próximo passo natural: repetir em malha refinada as comparações de crostas, fases e calor latente.
+\end{itemize}
+
+\appendix
+\chapter{Pastas e reprodução}\label{ap:pastas}
+As placas estão em \cod{~/opt/anel_placas}, os anéis de longa duração em \cod{~/opt/anel_fases} e a convecção vigorosa em \cod{~/opt/anel_conveccao_200Myr}. Cada uma tem o seu \cod{gerar_entradas.py}.
+{\small\begin{longtable}{L{0.50\linewidth}L{0.42\linewidth}}\toprule\textbf{Cenário} & \textbf{Pasta}\\\midrule\endhead\bottomrule\endlastfoot
+Longa duração: sem fases; fases; fases e calor latente; 660 km exagerada & \cod{sem}; \cod{fase}; \cod{latente}; \cod{forte}\\
+Subducção e rifte induzidos & \cod{piloto_d}\\
+Subducção espontânea, atrito de 15° e 2° & \cod{esp_a15}; \cod{esp_a2}\\
+Placa inicial de 50, 80, 150, 200 e 400 km & \cod{curto50}; \cod{curto80}; \cod{curto150}; \cod{curto200}; \cod{slab400}\\
+Placa inicial de 80 km, atrito de 2° & \cod{curto80_a2}\\
+Litosfera mais densa: 80 km com $+30$, $+60$ e $+100$; sem placa, $+60$ & \cod{d80_30}; \cod{d80_60}; \cod{d80_100}; \cod{d0_60}\\
+Teto de $10^{23}$ Pa s, 80 e 150 km & \cod{t23_80}; \cod{t23_150}\\
+Crosta leve sem reação & \cod{sem_ecl_150}\\
+Eclogito por uma reta: C++; Julia & \cod{ecl_150}; \cod{jl_ecl_150}\\
+Fácies do MAGEMin, basalto atual: C++; Julia & \cod{tab2_150}, \cod{morb_s2}, \cod{video_morb}; \cod{jl_tab_150}, \cod{jl13_tab_150}\\
+Fácies, placa inicial de 80 km & \cod{tab_80}\\
+Proterozoico; Arqueano & \cod{prot_s1}, \cod{prot_s2}, \cod{video_prot}; \cod{arq_s1}, \cod{arq_s2}, \cod{video_arq}\\
+Composição arqueana, 15 km; basalto atual, 24,3 km & \cod{arq_15}; \cod{morb_24}\\
+Fases, 15 km; 24,3 km & \cod{fase_s1}, \cod{fase_s2}; \cod{fase_24}\\
+Fases e calor latente, 15 km; 24,3 km & \cod{lat_s1}; \cod{lat_24}\\
+Malha refinada, 15 km: Julia; C++ (na fila) & \cod{ref15_lat}; \cod{cref15_lat}\\
+Malha refinada, 7 km: fases e calor latente; só fases; sem fases & \cod{ref7_lat}; \cod{ref7_fase}; \cod{ref7_sem}\\
+Controle em malha grossa, Julia (na fila) & \cod{ctl15_jl}\\
+Anel completo com placas: grossa; refinada & \cod{anel360_placas}; \cod{anel360_ref}\\
+\end{longtable}}
+Figuras: \cod{gerar_figuras.sh} (quadros), \cod{tabela.py} (medidas) e \cod{graficos.py} (gráficos), na pasta desta apostila.
+
+\chapter*{Referências}\addcontentsline{toc}{chapter}{Referências}
+Gale, A. et al. (2013). The mean composition of ocean ridge basalts. \textit{Geochemistry, Geophysics, Geosystems}, 14.\par
+Palin, R. M. et al. (2020). Secular change and the onset of plate tectonics on Earth. \textit{Earth-Science Reviews}, 207.\par
+Riel, N. et al. (2022). MAGEMin, an efficient Gibbs energy minimizer: application to igneous systems. \textit{Geochemistry, Geophysics, Geosystems}, 23.
+\end{document}
