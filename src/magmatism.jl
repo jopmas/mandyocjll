@@ -109,11 +109,13 @@ melt_volume2(m, da_Thermal, Phi) = melt_volume_refined(m, da_Thermal, Phi)
 """
 Volume of melt in the annulus (m2 of the section): the rule of the 2D code (Phi on the nodes times the area of an
 element; the trapezoidal rule in a refined mesh) with the area of each node scaled by r/R_outer, since the logical
-x is the arc length at the outer radius. In the full ring the last column of nodes (the copy of the first) is left out.
+x is the arc length at the outer radius. In the full ring the last column of nodes (the copy of the first) is left out,
+and the first one takes half of the elements on both sides of the seam.
 """
 function melt_volume_annulus(m, da_Thermal, Phi)
     uniform = uniform_x(m) && uniform_z(m)
-    lx(i) = uniform ? element_size_x(m) : nodal_length(e -> element_dx(m, e), i, m.Nx)
+    seam = m.periodic_boundary ? element_dx(m, m.Nx - 2) / 2 : 0.0        # half of the last element, for the column i = 0
+    lx(i) = uniform ? element_size_x(m) : nodal_length(e -> element_dx(m, e), i, m.Nx) + (i == 0 ? seam : 0.0)
     lz(k) = uniform ? element_size_z(m) : nodal_length(e -> element_dz(m, e), k, m.Nz)
     v = 0.0
     PETSc.with_local_array!(Phi; write = false) do a
