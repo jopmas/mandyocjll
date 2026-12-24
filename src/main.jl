@@ -151,11 +151,11 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
     velocity_files = on("multi_velocity") ? read_multi_velocity(joinpath(dir, "multi_veloc.txt")) : Float64[]   # mv_time
     velocity_file = 0                                                # i_veloc - 1
     random_strain = num("random_initial_strain", 0.0)
-    initial_strain(x, z, l) = random_strain * (unit_random(m.random_seed, hash((x, z)), 3) + 0.5)
+    initial_strain(x, z, l) = random_strain * (unit_random(m.random_seed, position_id(x, z), 3) + 0.5)
     # the periodic DMDA has a different node spacing, and the native location of PETSc assumes a uniform mesh
     location = m.periodic_boundary || !uniform_mesh(m) ? :shim : :native
     s = three ? Model3D(m, layers; temperature = (i, j, k) -> T0[node(i, j, k)+1], velocity = (i, j, k) -> Tuple(V0[3node(i, j, k)+c] for c in 1:3),
-            velocity_mask, initial_strain = (x, y, z, l) -> random_strain * (unit_random(m.random_seed, hash((x, y, z)), 3) + 0.5)) :
+            velocity_mask, initial_strain = (x, y, z, l) -> random_strain * (unit_random(m.random_seed, position_id(x, y, z), 3) + 0.5)) :
         Model(m, layers; temperature = (i, k) -> T0[node(i, k)+1], velocity = (i, k) -> (V0[2node(i, k)+1], V0[2node(i, k)+2]), location, initial_strain, velocity_mask)
     surface = Surface(d, m, layers, dir)
     surface === nothing || say("surface: " * join(size(surface.z), " x ") * " points" * (surface.processes ? ", sp_mode = $(surface.mode)" : ""))

@@ -8,6 +8,7 @@
 | `src/parameters.jl` | `ModelParameters` and `LayerProperties` (all the settings of a run) |
 | `src/reader.jl` | `param.txt`, `interfaces.txt` and the ASCII fields |
 | `src/particle_swarm.jl` | 2D DMDAs, DMSwarm, particle location (shim or native) and advection |
+| `src/random_draw.jl` | pseudorandom numbers of the particles (own function: do not change it, or every model starts from other particles) |
 | `src/particle_control.jl` | adding and removing particles (2D) |
 | `src/thermal.jl`, `src/thermal3d.jl` | heat equation in 2D and 3D (the 3D file also has the 3D DMDAs) |
 | `src/stokes.jl`, `src/stokes3d.jl` | Stokes (Q1-P0, FSSA) in 2D and 3D; the Uzawa iterations (`uzawa!`) are shared |

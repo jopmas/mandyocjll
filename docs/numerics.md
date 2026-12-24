@@ -49,7 +49,8 @@ here, are in [bugs_mandyoc_cpp/bugs_mandyoc_cpp.pdf](bugs_mandyoc_cpp/bugs_mandy
 |---|---|---|
 | FSSA weight | the term is not weighted by `theta_FSSA` as intended (5 times larger with g = 10) and uses the `dRho` of the previous assembly (bugs 7 and 8) | consistent weight and the current `dRho`; `fssa_legacy = True` reproduces the C++ term |
 | Initial positions of the particles | depend on the number of ranks (`rand_r` per rank) | independent of the number of ranks |
-| Candidates for the added particles | `rand_r` of the C library: differ between macOS and Linux | hash of the step and of the element, in 2D and 3D: the same on any system (it changes between Julia 1.12 and 1.13) |
+| Pseudorandom numbers | `rand_r` of the C library | own function (`src/random_draw.jl`), the same in any system and version of Julia; before it, `hash` of Julia, whose values changed in Julia 1.13 |
+| Candidates for the added particles | `rand_r` of the C library: differ between macOS and Linux | function of the step and of the element, in 2D and 3D |
 | Removal of particles | depends on the order of the particles in the rank (bug 15) | sorted by position: independent of the number of ranks |
 | RK4 | `break` stops the advection of the other particles; reads outside the ghosts (bugs 1, 2); `Veloc_fut` in the four stages (corrected in mandyoc_jpm, branch `rk4`) | velocity linear in time from `Veloc` to `Veloc_fut`, stages kept inside the domain, 2D and 3D |
 | Advection mesh | stencil of `da_Veloc` | separate DMDA with stencil 2 |
