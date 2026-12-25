@@ -84,7 +84,8 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   `-thermal_pc_type lu -thermal_pc_factor_mat_solver_type mandyoc_cudss` does the same for the temperature. The run prints
   `velocity: direct solver on the GPU (cuDSS)`. RTX 4050 and i5-13450HX, plate of 401 x 148 nodes in an annulus, 20 steps: 55 s with
   cuDSS, 86 s with GAMG on the GPU, 41 s with MUMPS on 10 CPU ranks. The solver itself takes 3.7 s with cuDSS and 28 s with MUMPS; what is
-  left are the particles and the assembly, on the CPU. cuDSS uses 0.35 GB of the GPU there. Not run in 3D on a GPU yet.
+  left are the particles and the assembly, on the CPU. cuDSS uses 0.35 GB of the GPU there. In 3D only the
+  small case of `test/test_cudss.jl` was solved on a GPU.
 - This works in a box or in the annulus, with several ranks, `periodic_boundary` and refined meshes. The matrix is still
   stored on the GPU with `-veloc_pc_type` other than `gamg` (as MUMPS; not cuDSS), `-mat_type` other than `aijcusparse`,
   `-assembly_cpu`, `-assembly_setvalues` or a `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores

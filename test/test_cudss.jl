@@ -11,12 +11,12 @@ const MOCK = !isempty(ARGS)
 MOCK ? (CUDSS_LIBRARY[] = abspath(ARGS[1])) : (DM_VEC_TYPE[] = "cuda"; use_host_arrays!())
 const DT = 1e4 * 3.156e7
 
-"Backward error |K x - b| / (|K| |x|) of x = K^-1 b with one solve of the factorization (no Krylov iterations), and x."
-function residual(ksp, A, b)
+"Backward error |K x - b| / (|K| |x|) of x = K^-1 b with one solve of the factorization (no Krylov iterations), and x. `product` is the matrix of K x."
+function residual(ksp, A, b; product = A)
     x, r = LibPETSc.VecDuplicate(P, b), LibPETSc.VecDuplicate(P, b)
     LibPETSc.KSPSetOperators(P, ksp, A, A); LibPETSc.KSPSetUp(P, ksp)
     LibPETSc.KSPSolve(P, ksp, b, x)
-    LibPETSc.MatMult(P, A, x, r); LibPETSc.VecAXPY(P, r, -1.0, b)
+    LibPETSc.MatMult(P, product, x, r); LibPETSc.VecAXPY(P, r, -1.0, b)
     norm(v) = LibPETSc.VecNorm(P, v, LibPETSc.NORM_2)
     return norm(r) / (LibPETSc.MatNorm(P, A, LibPETSc.NORM_INFINITY) * norm(x)), x
 end
@@ -33,7 +33,8 @@ function scale_free(mask)                                               # 1e19 w
     v = LibPETSc.VecDuplicate(P, mask); LibPETSc.VecCopy(P, mask, v); LibPETSc.VecScale(P, v, 1e19); LibPETSc.VecShift(P, v, 1.0)
     return v
 end
-report(ok, text) = println("RESULT ", ok ? "OK   " : "FAIL ", text)
+const FAILED = Ref(false)
+report(ok, text) = (FAILED[] |= !ok; println("RESULT ", ok ? "OK   " : "FAIL ", text))
 
 function main()
     PETSc.initialize(P)
@@ -76,8 +77,9 @@ function main()
         K = s.velocity_stiffness_matrix
         row = PInt[2 * (20 + 12m.Nx)]
         LibPETSc.MatSetValues(P, K, PInt(1), row, PInt(1), row, [-1e24], LibPETSc.ADD_VALUES); finish_matrix(K)
-        r, x = residual(ksp, K, b)
-        report(r < 1e-14, @sprintf("block that is not positive definite%s: backward error %.2g", matrix_free ? " (of the matrix-free K, only the solve)" : "", r))
+        # the product of the matrix-free K comes from the element matrices, without this term: the copy multiplies the stored entries
+        r, x = residual(ksp, K, b; product = LibPETSc.MatDuplicate(P, K, LibPETSc.MAT_COPY_VALUES))
+        report(r < 1e-14, @sprintf("block that is not positive definite%s: backward error %.2g", matrix_free ? " (stored entries of the matrix-free K)" : "", r))
         # temperature: advection makes the matrix not symmetric
         T = vector(dT, (i, j, k) -> 1300.0 * (1 - k / (m.Nz - 1)), 1)
         t = ThermalSolver(m, dT, dv, T); u = vector(dv, (i, j, k) -> 1e-9 .* (sin(0.3i) * cos(0.2k), 0.0, cos(0.3i)), 2)
@@ -89,3 +91,4 @@ function main()
     PETSc.finalize(P)
 end
 main()
+exit(FAILED[] ? 1 : 0)
