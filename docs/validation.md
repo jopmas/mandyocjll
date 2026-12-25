@@ -27,6 +27,8 @@ julia --project=. test/test_options.jl
 julia test/test_random_draw.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_metamorphism.jl
+julia --project=. test/mock/build.jl /tmp/mock.so && julia --project=. test/test_cudss.jl /tmp/mock.so     # Linux, PETSc of conda
+julia --project=. test/test_cudss.jl                                                                       # on a GPU
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -50,9 +52,17 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_stokes3d.jl` (assembly) | 3D matrix by COO against `MatSetValuesLocal` with Winkler foundation, FSSA and variable viscosity, closed and periodic | velocity within 1e-12 (relative) |
 | `test_matrix_free.jl` (CUDA), `test_matrix_free_default.jl` | matrix-free product of the 3D velocity matrix against the assembled one; when it is the default and when the matrix is stored | 5e-16; the choice of each case |
+| `test_cudss.jl` | direct solver on the GPU against MUMPS, with an arbitrary right-hand side: closed, no slip, periodic, Winkler, refined, annulus, 3D; LU when the matrix is not symmetric or not positive definite. Without a GPU, the same code with CHOLMOD and UMFPACK in the place of cuDSS (`test/mock`) | backward error below 1e-16 (without a GPU) |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
+
+## Features on the GPU
+
+`python test/gpu_features.py OUT` runs a small rift (201 x 76 nodes, 4 steps) with one feature at a time on the CPU and on the GPU and
+compares the last output: RK4, `variable_bcv`, `multi_velocity`, Winkler, eclogite, surface processes, magmatism with extraction,
+refined mesh (also with 2 ranks), strain healing, `basal_heat`, rheologies 0 and 19, NetCDF and restart. With `--gpu-options ""` it
+compares 1 rank with several on the CPU, without a GPU: all pass, with velocities within 1e-5 (relative L2 norm), and the restarted run is identical.
 
 ## Comparisons with the C++ code
 

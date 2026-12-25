@@ -92,10 +92,7 @@ function StokesSolver3D(m, da_Veloc, da_Thermal, velocity; mask = nothing)
     LibPETSc.VecCopy(P, velocity, velocity_bc_values)
     ksp = LibPETSc.KSPCreate(P, MPI.COMM_WORLD)
     LibPETSc.KSPSetOptionsPrefix(P, ksp, "veloc_")
-    if m.use_direct_solver
-        pc = LibPETSc.KSPGetPC(P, ksp)
-        LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, "mumps")
-    end
+    set_direct_solver!(m, ksp)
     element = ElementSizes{StokesElement3D, 3}((dx, dy, dz) -> StokesElement3D(ElementMatrices3D(m, dx, dy, dz)))
     G = gradient_matrix3(m, da_Veloc, element)                       # before K: its full pattern is freed first
     K, matrix_free = MATRIX_FREE[] ? matrix_free_matrix(m, da_Veloc) : (LibPETSc.DMCreateMatrix(P, da_Veloc), nothing)
@@ -225,8 +222,10 @@ const ASSEMBLY_SETVALUES = Ref(false)
 const ASSEMBLY_CPU = Ref(false)
 
 # ---- element blocks on the GPU (csrc/gpu_kernels.cu, built by csrc/build.jl) ----------------------------------------
+# without -mat_type aijcusparse the matrix takes its values in the memory of the host, and those made on the GPU would crash it
 "With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
-use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
+use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && petsc_option("-mat_type") in ("aijcusparse", "seqaijcusparse", "mpiaijcusparse") &&
+    !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
 
 "Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
 function matrix_free_assemble3!(s, C, visc, D0, dt)

@@ -76,8 +76,17 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   3). With `-log_view`, PETSc may list some of them as options "that were not used": it is harmless. On a 6 GB RTX 4050,
   model2 with 201 x 21 x 41 nodes and 20 steps took 1040 s and 1.0 GB, against 1730 s and 5.8 GB with the matrix on the
   GPU and about 5400 s with 10 CPU ranks (i5-13450HX), and a synthetic Stokes solve with 401 x 41 x 81 nodes fit in 4.4 GB (and 7.7 GB of host memory).
+- With `solver = direct` (the default of `param.txt`), 2D and one rank, the velocity is solved on the GPU with NVIDIA cuDSS when `make`
+  found it ([installation.md](installation.md#cudss)): no `-veloc_*` option is needed, only `-mat_type aijcusparse -dm_vec_type cuda`. The
+  rows of the fixed nodes and of the periodic copies are eliminated first and the rest is factored by Cholesky (LU if it is not
+  positive definite; `-veloc_mat_mandyoc_cudss_cholesky 0` always uses LU). Without cuDSS, with more ranks or in 3D it is MUMPS, on the
+  CPU; `-veloc_pc_factor_mat_solver_type mandyoc_cudss` or `mumps` chooses, also in 3D while the factors fit in the memory of the GPU.
+  `-thermal_pc_type lu -thermal_pc_factor_mat_solver_type mandyoc_cudss` does the same for the temperature. The run prints
+  `velocity: direct solver on the GPU (cuDSS)`. RTX 4050 and i5-13450HX, plate of 401 x 148 nodes in an annulus, 20 steps: 55 s with
+  cuDSS, 86 s with GAMG on the GPU, 41 s with MUMPS on 10 CPU ranks. The solver itself takes 3.7 s with cuDSS and 28 s with MUMPS; what is
+  left are the particles and the assembly, on the CPU. cuDSS uses 0.35 GB of the GPU there. Not run in 3D on a GPU yet.
 - This works in a box or in the annulus, with several ranks, `periodic_boundary` and refined meshes. The matrix is still
-  stored on the GPU with `-veloc_pc_type` other than `gamg` (as the direct solver), `-mat_type` other than `aijcusparse`,
+  stored on the GPU with `-veloc_pc_type` other than `gamg` (as MUMPS; not cuDSS), `-mat_type` other than `aijcusparse`,
   `-assembly_cpu`, `-assembly_setvalues` or a `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores
   the matrix, for comparisons or to use `-mat_cusparse_spgemm_lowmem`; `-matrix_free` stops the run where the matrix-free
   product can not be used, instead of storing the matrix.
