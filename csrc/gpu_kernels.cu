@@ -3,19 +3,6 @@
 // and hands the device arrays to PETSc (MatSetValuesCOO accepts device pointers).
 #include <cuda_runtime.h>
 
-extern "C" {
-
-int mandyoc_gpu_alloc(void **p, size_t bytes) { return (int)cudaMalloc(p, bytes); }
-int mandyoc_gpu_free(void *p) { return (int)cudaFree(p); }
-int mandyoc_gpu_to_device(void *dst, const void *src, size_t bytes) {
-    return (int)cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice);
-}
-int mandyoc_gpu_to_host(void *dst, const void *src, size_t bytes) {
-    return (int)cudaMemcpy(dst, src, bytes, cudaMemcpyDeviceToHost);
-}
-
-}
-
 // Values of the 24 x 24 element blocks of the 3D velocity matrix, in the order of set_coo_pattern3! (element q,
 // row a, column b at 576q + 24a + b): visc[q] * Ke[size[q]][a][b] on the free rows (bit a of free[q]), 0 on the
 // fixed ones, plus, on the diagonal of the vertical components (a % 3 == 2), the FSSA term and, on the four lower nodes

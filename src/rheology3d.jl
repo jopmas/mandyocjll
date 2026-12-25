@@ -117,9 +117,11 @@ at the start and at the end of the step; all from `da_advection`. `shallowest` a
 function update_particles3!(m, range, layers, swarm, da_advection, local_velocity, da_Thermal, local_temperature,
     local_pressure_thermal_mesh, dt; move = false, runge_kutta_4 = nothing, shallowest = no_melt(m))
     e_b = m.boundary_offset
-    shallowest = Ref(shallowest)                                    # x_magma_high, y, z_magma_high
+    shallowest = Ref(shallowest); migrate = move                    # x_magma_high, y, z_magma_high
     extra = runge_kutta_4 === nothing ? () : runge_kutta_4
     PETSc.with_local_array!(local_velocity, local_temperature, local_pressure_thermal_mesh, extra...; write = false) do v, t, pr, rk...
+        on_gpu = gpu_update_particles!(m, range, layers, swarm, da_advection, da_Thermal, (v, t, pr, rk...), dt, move, shallowest[])
+        on_gpu === nothing || return (shallowest[], migrate) = on_gpu
         V, T, Pn = local_view3(da_advection, v, 3), local_view3(da_Thermal, t), local_view3(da_Thermal, pr)
         stages = isempty(rk) ? nothing : map(a -> local_view3(da_advection, a, 3), rk)
         with_field(swarm, PIC_COORDINATES, Float64) do coor
@@ -178,7 +180,8 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
             end
         end end end end end end
     end
-    move && LibPETSc.DMSwarmMigrate(P, swarm, LibPETSc.PETSC_TRUE)
+    migrate && swarm_to_host!(swarm)
+    migrate && LibPETSc.DMSwarmMigrate(P, swarm, LibPETSc.PETSC_TRUE)
     return shallowest[]
 end
 
@@ -187,6 +190,7 @@ function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
     B = scatter_buffers(da_Thermal); L = B.L
     harmonic = m.use_viscosity_harmonic_mean
     PETSc.with_local_array!(L...) do arrays...
+        gpu_scatter_particles!(m, layers, swarm, da_Thermal, arrays) && return
         with_field(swarm, PIC_COORDINATES, Float64) do coor
         with_field(swarm, "layer", PInt) do layer
         with_field(swarm, "geoq_fac", Float64) do visc
@@ -335,7 +339,7 @@ One pass: at most one particle added or removed per element, as in 2D. The choic
 the candidates does not depend on the number of ranks (the C++ code uses one random sequence per rank).
 """
 function add_remove_particles3!(m, swarm, step)
-    coor = with_field(copy, swarm, PIC_COORDINATES, Float64)
+    coor = with_field(copy, swarm, PIC_COORDINATES, Float64; write = false)
     n = length(coor) ÷ 3
     # particles by element (counting sort on the element number, z slowest: the order of the cells (k, j, i));
     # only the elements with too many or too few particles sort theirs by position
@@ -377,9 +381,10 @@ function add_remove_particles3!(m, swarm, step)
             push!(new_coords, chosen); push!(sources, source)
         end
     end
-    properties = [(name, T, with_field(a -> a[sources], swarm, name, T)) for (name, T) in
+    properties = [(name, T, with_field(a -> a[sources], swarm, name, T; write = false)) for (name, T) in
         (("layer", PInt), ("geoq_fac", Float64), ("strain_fac", Float64), ("strain_rate_fac", Float64),
         ((name, Float64) for name in melt_field_names(m))...)]
+    isempty(to_remove) && isempty(new_coords) || swarm_to_host!(swarm)
     for p in sort(to_remove; rev = true)
         LibPETSc.DMSwarmRemovePointAtIndex(P, swarm, PInt(p - 1))
     end

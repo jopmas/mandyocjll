@@ -225,7 +225,7 @@ const ASSEMBLY_CPU = Ref(false)
 # without -mat_type aijcusparse the matrix takes its values in the memory of the host, and those made on the GPU would crash it
 "With -dm_vec_type cuda and the CUDA kernels built, the element blocks of the 3D velocity matrix are made on the GPU."
 use_gpu_assembly() = DM_VEC_TYPE[] == "cuda" && petsc_option("-mat_type") in ("aijcusparse", "seqaijcusparse", "mpiaijcusparse") &&
-    !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY)
+    !ASSEMBLY_SETVALUES[] && !ASSEMBLY_CPU[] && isfile(GPU_LIBRARY[])
 
 "Fills K and gives it to the GPU without storing it there (-matrix_free, matrix_free.jl)."
 function matrix_free_assemble3!(s, C, visc, D0, dt)

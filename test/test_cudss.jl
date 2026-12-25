@@ -1,6 +1,6 @@
 # Direct solver of the velocity on the GPU (csrc/cudss_solver.cu), against MUMPS:
 #   julia --project=. test/test_cudss.jl                                     on a GPU (needs csrc/libmandyoc_cudss.so)
-#   julia --project=. test/mock/build.jl /tmp/mock.so
+#   julia --project=. test/mock/build.jl cudss /tmp/mock.so
 #   julia --project=. test/test_cudss.jl /tmp/mock.so                        without one: the same code with CHOLMOD and UMFPACK
 # One application of the factorization to an arbitrary right-hand side (fixed nodes and periodic copies included), again after the
 # viscosity changes, and the cases that need LU: the temperature and a block that is not positive definite.

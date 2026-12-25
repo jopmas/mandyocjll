@@ -27,8 +27,10 @@ julia --project=. test/test_options.jl
 julia test/test_random_draw.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_metamorphism.jl
-julia --project=. test/mock/build.jl /tmp/mock.so && julia --project=. test/test_cudss.jl /tmp/mock.so     # Linux, PETSc of conda
+julia --project=. test/mock/build.jl cudss /tmp/mock.so && julia --project=. test/test_cudss.jl /tmp/mock.so     # Linux, PETSc of conda
 julia --project=. test/test_cudss.jl                                                                       # on a GPU
+julia --project=. test/mock/build.jl particles /tmp/mock.so && julia --project=. test/test_gpu_particles.jl /tmp/mock.so
+julia --project=. test/test_gpu_particles.jl                                                               # on a GPU
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -42,6 +44,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_stokes.jl` | two-layer Couette flow, closed and periodic; effective weight of the FSSA | 1e-14; FSSA as intended and as in C++ |
 | `test_stokes.jl`, `test_stokes3d.jl` (Winkler) | column at rest with the open base; uniform basal displacement h (pressure shifted by -drho g h, no flow); h = A cos(2 pi x/L) (3D: times cos(2 pi y/Ly)); each closed and periodic in x | p0 = rho g L to 1e-12; velocity 3e-10 (3D: 9e-10) of the scale; pressure 1e-9; w opposite to h and \|w dt/h\| < 1; 2D on 1-2 ranks, 3D on 1, 2 and 4 |
 | `test_open_boundary.jl` | particles leaving at an open boundary | exact count, positions 1e-10 m |
+| `test_gpu_particles.jl` | update, move and sums on the mesh by the kernels of `csrc/particles.cu` against those of Julia: every `rheology_model`, Euler and RK4, periodic, ring, refined, healing, shear heating, reactions, magmatism, 2D and 3D | on an RTX 4050, 29 cases: 2e-15, 3e-9 with magmatism (single precision); the same with the stand-in on the CPU |
 | `test_particle_control.jl` | particles per element and layers after adding and removing | within the limits, same hash for any number of ranks |
 | `test_refined_mesh.jl` | refined meshes: transient diffusion and the free-slip mode on meshes stretched in x and z (spacing varying by 3), two-layer heat conduction and Couette flow on a mesh with a refined zone (interface at a node), particles on a mesh refined in x and z | order 2 (errors 2.29, 0.571, 0.143 and 0.0171, 0.00427, 0.00107); 2e-11 and 2e-14 (exact at the nodes); all particles in their element and rank, with 1 and 4 ranks |
 | `test_random_draw.jl` | pseudorandom numbers of the particles against fixed values; distribution and correlation of 10^6 numbers (no PETSc) | same values in any system and version of Julia |
@@ -52,7 +55,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_stokes3d.jl` (assembly) | 3D matrix by COO against `MatSetValuesLocal` with Winkler foundation, FSSA and variable viscosity, closed and periodic | velocity within 1e-12 (relative) |
 | `test_matrix_free.jl` (CUDA), `test_matrix_free_default.jl` | matrix-free product of the 3D velocity matrix against the assembled one; when it is the default and when the matrix is stored | 5e-16; the choice of each case |
-| `test_cudss.jl` | direct solver on the GPU against MUMPS, with an arbitrary right-hand side: closed, no slip, periodic, Winkler, refined, annulus, 3D; LU when the matrix is not symmetric or not positive definite. Without a GPU, the same code with CHOLMOD and UMFPACK in the place of cuDSS (`test/mock`) | backward error below 1e-16 (without a GPU) |
+| `test_cudss.jl` | direct solver on the GPU against MUMPS, with an arbitrary right-hand side: closed, no slip, periodic, Winkler, refined, annulus, 3D; LU when the matrix is not symmetric or not positive definite. Without a GPU, the same code with CHOLMOD and UMFPACK in the place of cuDSS (`test/mock`) | backward error below 1e-16, also on an RTX 4050 |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |

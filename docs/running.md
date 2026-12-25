@@ -38,8 +38,8 @@ bugs document).
 
 ## On a GPU
 
-With a PETSc built with CUDA, the 3D velocity solve runs on one GPU through PETSc options; the assembly, the
-particles and the temperature stay on the CPU, with Julia threads:
+With a PETSc built with CUDA, the velocity and temperature solves run on one GPU through PETSc options, and so do the particles
+(`csrc/particles.cu`). The assembly of the 2D matrices and of the temperature stays on the CPU, where it is a small part of a step:
 
 ```bash
 JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
@@ -48,6 +48,9 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 ```
 
 - Use 1 rank: several ranks sharing one GPU make the solve several times slower.
+- The particles are updated, moved and summed on the mesh by the GPU, in 2D and 3D, with every `rheology_model`, RK4, magmatism and
+  metamorphic reactions. They come back to the memory of the host only for the particle control, the surface and the outputs. In 3D they
+  need about 80 bytes of the GPU each; if they do not fit, the run warns and does them on the CPU. `-particles_cpu` always does.
 - `JULIA_NUM_THREADS` (or `julia -t`) sets the threads of the particles (2D and 3D; the update is serial with magmatism) and of the 3D assembly.
   `bin/mandyocjll` sets `UCX_ERROR_SIGNALS` so that the UCX of MPI does not catch the signal the Julia GC uses to stop
   the threads.
@@ -66,7 +69,7 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
 - When `make` finds `nvcc` and the PETSc has CUDA, it also builds `csrc/libmandyoc_gpu.so`. Then, with
   `-dm_vec_type cuda`, the values of the element blocks of the 3D velocity matrix are made on the GPU and go to
   `MatSetValuesCOO` without leaving it. `-assembly_cpu` makes them on the CPU, as without the library.
-  After an update that changes `csrc/gpu_kernels.cu`, run `make` again: with an older library the run stops with an
+  After an update that changes a `csrc/*.cu`, run `make` again: with an older library the run stops with an
   error about `mandyoc_gpu_coo_values3_spring`. The spring of `winkler_foundation` is included in these values.
 - By default the GPU does not store the velocity matrix (2D or 3D): it stays in the host memory, only for the GAMG setup, and the
   GPU applies it from the element matrices (`csrc/matrix_free.cu`). It is the same operator (`test/test_matrix_free.jl`).
@@ -82,10 +85,10 @@ JULIA_NUM_THREADS=16 mandyocjll -seed 0,2 -strain_seed 0.0,1.0 \
   positive definite; `-veloc_mat_mandyoc_cudss_cholesky 0` always uses LU). Without cuDSS, with more ranks or in 3D it is MUMPS, on the
   CPU; `-veloc_pc_factor_mat_solver_type mandyoc_cudss` or `mumps` chooses, also in 3D while the factors fit in the memory of the GPU.
   `-thermal_pc_type lu -thermal_pc_factor_mat_solver_type mandyoc_cudss` does the same for the temperature. The run prints
-  `velocity: direct solver on the GPU (cuDSS)`. RTX 4050 and i5-13450HX, plate of 401 x 148 nodes in an annulus, 20 steps: 55 s with
-  cuDSS, 86 s with GAMG on the GPU, 41 s with MUMPS on 10 CPU ranks. The solver itself takes 3.7 s with cuDSS and 28 s with MUMPS; what is
-  left are the particles and the assembly, on the CPU. cuDSS uses 0.35 GB of the GPU there. In 3D only the
-  small case of `test/test_cudss.jl` was solved on a GPU.
+  `velocity: direct solver on the GPU (cuDSS)`. RTX 4050 and i5-13450HX, plate of 401 x 148 nodes in an annulus, 20 steps:
+  12 s with the particles on the GPU too, 19 s with `-particles_cpu` (10 threads), 40 s with MUMPS on 10 CPU ranks (PETSc with its
+  reference BLAS, not an optimized one). cuDSS and the particles use 0.5 GB of the GPU there. In 3D only the small case of
+  `test/test_cudss.jl` was solved on a GPU.
 - This works in a box or in the annulus, with several ranks, `periodic_boundary` and refined meshes. The matrix is still
   stored on the GPU with `-veloc_pc_type` other than `gamg` (as MUMPS; not cuDSS), `-mat_type` other than `aijcusparse`,
   `-assembly_cpu`, `-assembly_setvalues` or a `libmandyoc_gpu.so` older than this kernel. The run prints which of the two it uses, and why. `-no_matrix_free` stores
