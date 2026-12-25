@@ -110,20 +110,21 @@ spacing) and writes a uniform scenario on them. The Mandyoc of C++ has no refine
 
 ## New oceanic crust at the ridges
 
-`oceanic_crust = on` (2D, box or annulus; not in the C++ code) makes oceanic crust wherever the mantle melts, at any number of
-ridges at the same time. At the end of each step, in each column of nodes:
+`oceanic_crust = on` (2D, box or annulus; the same in the branch `oceanic_crust` of the C++ code) makes oceanic crust wherever the
+mantle melts, at any number of ridges at the same time. At the end of each step:
 
-1. the melt fraction of the mantle at the temperature `T` and depth `z` below the surface of the rock is
-   `F = (T - Ts)/(L + dTdX)`, with the solidus `Ts = magmatism_Ts0 + magmatism_dTdP density_mantle g z` and
-   `L = (T + 273) magmatism_dS/heat_capacity`, the temperature spent in the latent heat;
-2. the thickness of the crust is the integral over the depth of the melt fraction that the mantle reached while it rose, the
-   largest `F` from the base of the column up to that depth (at most `oceanic_crust_max_thickness`): the mantle that has already
-   cooled near the surface gave its melt before. There is no crust where the shallowest melt is below `oceanic_crust_ridge_depth`;
-3. the particles of the layers `oceanic_crust_sources` shallower than this thickness become `oceanic_crust_layer`.
+1. the particles of the mantle keep the melt fraction `F` that they have already given (0 at the start). Those above the solidus
+   `Ts = magmatism_Ts0 + magmatism_dTdP density_mantle g z + magmatism_dTdX F` melt until they reach it:
+   `dF = (T - Ts)/(L + magmatism_dTdX)`, with `L = (T + 273) magmatism_dS/heat_capacity`;
+2. the latent heat `L dF` is taken from the temperature of the nodes, once for each increment of melt. The mantle that cools
+   keeps its `F` and does not freeze again;
+3. the thickness of the crust of each column of nodes is the integral of `F` over the depth (at most
+   `oceanic_crust_max_thickness`), if the mantle is still above the solidus shallower than `oceanic_crust_ridge_depth`;
+4. the particles of the layers `oceanic_crust_sources` shallower than this thickness become `oceanic_crust_layer`.
 
-Out of the ridge the plate cools, the melt gets deeper and no more crust is made; where the mantle does not melt nothing changes. The method has no state: it does
-not depend on the time step, works after a restart and does not need the surface tracking (the surface of the rock comes from
-the volume of air of each column). `magmatism = on` is not needed: it only shares the solidus.
+Where the mantle does not melt nothing changes. The melt of the particles is saved in the checkpoints. The surface tracking is not
+needed (the surface of the rock comes from the volume of air of each column). It cannot be used with `magmatism = on`, which would
+take the latent heat twice: it only shares its solidus.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -132,11 +133,11 @@ the volume of air of each column). `magmatism = on` is not needed: it only share
 | `oceanic_crust_sources` | - | mantle layers that melt, separated by commas without spaces (`0,1,4`) |
 | `oceanic_crust_max_thickness` | 30e3 | limit of the thickness (m) |
 | `oceanic_crust_ridge_depth` | 30e3 | a column is a ridge if the mantle still melts above this depth (m); the melt under a thicker plate, e.g. of a plume, makes no crust |
-| `oceanic_mantle_layer` | -1 | layer of the residual mantle: the sources with `F` above `oceanic_mantle_min_melt` become this layer; -1: they keep theirs |
+| `oceanic_mantle_layer` | -1 | layer of the residual mantle: the sources that gave more melt than `oceanic_mantle_min_melt` become this layer; -1: they keep theirs |
 | `oceanic_mantle_min_melt` | 0.05 | melt fraction of the residual mantle |
 
-The latent heat of the melting is not taken from the temperature field, the volume is conserved but not the mass (the crust has
-another density), and the crust that sinks into the mantle stays crust. The crust needs at least two elements in its thickness.
+The heat that the melt carries to the crust and releases when it freezes is not returned to the model (it is taken as lost to the
+sea water), the volume is conserved but not the mass (the crust has another density), and the crust that sinks into the mantle stays crust. The crust needs at least two elements in its thickness.
 
 ## Erosion and sedimentation with FastScape
 

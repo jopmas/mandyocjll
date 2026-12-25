@@ -1,6 +1,6 @@
-# New oceanic crust and lithosphere at the spreading ridges (oceanic_crust = on; not in the C++ code). Unlike the
-# magmatism (magmatism.jl), it has no state: every column of the mesh makes its own crust from its temperature, so
-# that any number of ridges works, and nothing depends on the time step or on the nonlinear iterations.
+# New oceanic crust and lithosphere at the spreading ridges (oceanic_crust = on). Every column of the mesh makes its own
+# crust from the melt of its mantle, so that any number of ridges works. The particles keep the melt fraction that they
+# have already given (mantle_melt): the latent heat is taken from the temperature only once, when they melt.
 using Printf
 
 "Layers that become oceanic crust: the sources and the layer of the residual mantle."
@@ -11,6 +11,7 @@ function check_oceanic_crust(m, layers)
     m.use_oceanic_crust || return
     air = length(layers.layer_density) - 1
     m.dimensions == 2 || error("oceanic_crust = on is only available in 2D")
+    m.use_magmatism && error("use either oceanic_crust or magmatism: with both, the latent heat of the melting would be taken twice")
     0 <= m.oceanic_crust_layer < air || error("oceanic_crust_layer = $(m.oceanic_crust_layer): give a layer from 0 to $(air - 1) (the layer $air is the air)")
     isempty(m.oceanic_crust_sources) && error("oceanic_crust = on needs oceanic_crust_sources (mantle layers that melt, e.g. 0,1)")
     all(l -> 0 <= l < air, m.oceanic_crust_sources) || error("oceanic_crust_sources: the layers go from 0 to $(air - 1)")
@@ -21,15 +22,20 @@ function check_oceanic_crust(m, layers)
     return
 end
 
+"Solidus (deg C) of the fertile mantle at the depth (m) below the surface of the rock (the solidus of the magmatism)."
+mantle_solidus(m, depth) = m.solidus_reference_temperature + m.solidus_pressure_gradient * m.mantle_density * m.gravity_acceleration * max(depth, 0.0)
+
+"Fall of the temperature (K) per unit of melt fraction: the latent heat T dS divided by the heat capacity."
+latent_temperature(m, T) = (T + 273) * m.melting_entropy / m.heat_capacity
+
 """
-Melt fraction of the fertile mantle at T (deg C) and depth (m) below the surface of the rock, with the solidus of the
-magmatism: the excess of temperature over the solidus pays the latent heat and the rise of the solidus with the depletion.
+Increment of the melt fraction of the mantle at T (deg C) and depth (m) that has already given `melt`: the excess of the
+temperature over the solidus, which rises with the depletion, pays the latent heat and the rise of the solidus.
 """
-function mantle_melt_fraction(m, T, depth)
-    pressure = m.mantle_density * m.gravity_acceleration * max(depth, 0.0)
-    excess = T - m.solidus_reference_temperature - m.solidus_pressure_gradient * pressure
+function mantle_melt_increment(m, T, depth, melt = 0.0)
+    excess = T - mantle_solidus(m, depth) - m.solidus_depletion_gradient * melt
     excess > 0 || return 0.0
-    return min(excess / ((T + 273) * m.melting_entropy / m.heat_capacity + m.solidus_depletion_gradient), 1.0)
+    return min(excess / (latent_temperature(m, T) + m.solidus_depletion_gradient), 1.0 - melt)
 end
 
 """
@@ -61,78 +67,116 @@ function columns_to_nodes(m, v)
     return [(left(i) + right(i)) / 2 for i in 1:m.Nx]
 end
 
-"""
-Thickness of crust (m) that the mantle under each node column makes: the integral over the depth of the melt fraction that
-the mantle reached while it rose. Under a ridge the mantle comes from below, so this is the largest melt fraction from the
-base of the column up to that depth: the mantle that has cooled near the surface already gave its melt. A column is a ridge if
-the mantle still melts shallower than oceanic_crust_ridge_depth; the melt under a thicker plate stays below it (no crust).
-"""
-function melt_thickness(m, da_Thermal, temperature, surface_depth)
-    T = zeros(m.Nx, m.Nz)                                          # all the columns, complete on every rank
+"Temperature of the whole mesh on every rank: T[i+1, k+1]."
+function gather_temperature(m, da_Thermal, temperature)
+    T = zeros(m.Nx, m.Nz)
     PETSc.with_local_array!(temperature; write = false) do a
         sx, sz, _, mx, mz, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Thermal))
         T[sx+1:sx+mx, sz+1:sz+mz] .= reshape(a, mx, mz)
     end
-    MPI.Allreduce!(T, +, MPI.COMM_WORLD)
-    h = zeros(m.Nx)
-    for i in 1:m.Nx
-        largest, shallowest = 0.0, Inf
-        for k in 0:m.Nz-1                                          # from the base to the surface
-            depth = -node_z(m, k) - surface_depth[i]
-            depth < 0 && break
-            F = mantle_melt_fraction(m, T[i, k+1], depth)
-            F > 0 && (shallowest = depth)
-            largest = max(largest, F)
-            above = k < m.Nz - 1 ? element_dz(m, k) : 0.0          # trapezoidal rule; the shallowest node of rock goes up to the surface
-            dz = (k > 0 ? element_dz(m, k - 1) / 2 : 0.0) + (depth < above ? depth : above / 2)
-            h[i] += dz * largest
+    return MPI.Allreduce!(T, +, MPI.COMM_WORLD)
+end
+
+"Depth (m) of a point below the surface of the rock."
+depth_of(surface_depth, i, rx, z) = -z - ((1 - rx) * surface_depth[i+1] + rx * surface_depth[i+2])
+
+"""
+Melts the mantle particles (the sources and the residual mantle) above their solidus and takes the latent heat from the
+temperature of the nodes: the mean fall of the temperature of the particles around each node, with the weights of the
+interpolation. `T` (gather_temperature) and the vector `temperature` are updated, except at the top and the bottom.
+"""
+function melt_mantle!(m, swarm, da_Thermal, temperature, T, surface_depth)
+    fall, weight = zeros(m.Nx, m.Nz), zeros(m.Nx, m.Nz)
+    sources = crust_sources(m)
+    with_field(swarm, PIC_COORDINATES, Float64) do coor
+    with_field(swarm, "layer", PInt) do layer
+    with_field(swarm, MANTLE_MELT, Float64) do melt
+        for p in eachindex(layer)
+            (i, rx), (k, rz) = locate_x(m, coor[2p-1]), locate_z(m, coor[2p])
+            rx = clamp(rx, 0, 1); rz = clamp(rz, 0, 1); dT = 0.0
+            if layer[p] in sources
+                Tp = linear_interpolation(rx, rz, T[i+1, k+1], T[i+2, k+1], T[i+1, k+2], T[i+2, k+2])
+                dF = mantle_melt_increment(m, Tp, depth_of(surface_depth, i, rx, coor[2p]), melt[p])
+                melt[p] += dF; dT = latent_temperature(m, Tp) * dF
+            end
+            for (ii, kk, w) in ((i + 1, k + 1, (1 - rx) * (1 - rz)), (i + 2, k + 1, rx * (1 - rz)), (i + 1, k + 2, (1 - rx) * rz), (i + 2, k + 2, rx * rz))
+                fall[ii, kk] += w * dT; weight[ii, kk] += w
+            end
         end
-        h[i] = shallowest <= m.oceanic_crust_ridge_depth ? min(h[i], m.oceanic_crust_max_thickness) : 0.0
+    end end end
+    for a in (fall, weight)
+        MPI.Allreduce!(a, +, MPI.COMM_WORLD)
+        m.periodic_boundary && (a[1, :] .+= a[end, :]; a[end, :] .= a[1, :])       # full ring: the last column is the first one
+    end
+    any(>(0), fall) || return
+    for k in 2:m.Nz-1, i in 1:m.Nx
+        weight[i, k] > 0 && (T[i, k] -= fall[i, k] / weight[i, k])
+    end
+    PETSc.with_local_array!(temperature; write = true) do a
+        sx, sz, _, mx, mz, _ = Int.(LibPETSc.DMDAGetCorners(P, da_Thermal))
+        reshape(a, mx, mz) .= @view T[sx+1:sx+mx, sz+1:sz+mz]
+    end
+    return
+end
+
+"""
+Thickness of crust (m) that the mantle of each node column makes: the integral over the depth of the melt fraction that its
+particles gave. A column is a ridge if the mantle is still above the solidus shallower than oceanic_crust_ridge_depth; the
+melt under a thicker plate stays below it (no crust).
+"""
+function melt_thickness(m, swarm, T, surface_depth, air)
+    melted, number = zeros(m.Nx - 1, m.Nz - 1), zeros(Int, m.Nx - 1, m.Nz - 1)
+    with_field(swarm, PIC_COORDINATES, Float64) do coor
+    with_field(swarm, "layer", PInt) do layer
+    with_field(swarm, MANTLE_MELT, Float64) do melt
+        for p in eachindex(melt)
+            i, k = locate_x(m, coor[2p-1])[1] + 1, locate_z(m, coor[2p])[1] + 1
+            layer[p] == air || (melted[i, k] += melt[p]); number[i, k] += 1
+        end
+    end end end
+    MPI.Allreduce!(melted, +, MPI.COMM_WORLD); MPI.Allreduce!(number, +, MPI.COMM_WORLD)
+    h = columns_to_nodes(m, [sum(element_dz(m, k - 1) * melted[i, k] / max(number[i, k], 1) for k in 1:m.Nz-1) for i in 1:m.Nx-1])
+    for i in 1:m.Nx
+        ridge = any(0:m.Nz-1) do k
+            depth = -node_z(m, k) - surface_depth[i]
+            0 <= depth <= m.oceanic_crust_ridge_depth && T[i, k+1] > mantle_solidus(m, depth)
+        end
+        h[i] = ridge ? min(h[i], m.oceanic_crust_max_thickness) : 0.0
     end
     return h
 end
 
 """
-Turns the particles of the source layers shallower than the thickness of crust of their column into oceanic crust, and,
-with oceanic_mantle_layer, those that melt more than oceanic_mantle_min_melt into residual mantle. The new crust takes
-the weakening_seed of its layer; the residual mantle keeps its strain. Returns the number of particles of each kind.
+New oceanic crust of a time step: melts the mantle (melt_mantle!), then turns the particles of the source layers shallower
+than the thickness of crust of their column into oceanic crust, and, with oceanic_mantle_layer, those that gave more melt
+than oceanic_mantle_min_melt into residual mantle. The new crust takes the weakening_seed of its layer; the residual mantle
+keeps its strain. Returns the number of particles of each kind.
 """
 function make_oceanic_crust!(s)
-    m, layers = s.m, s.layers
+    m, layers, swarm = s.m, s.layers, s.particle_swarm
     air = length(layers.layer_density) - 1
-    surface_depth = columns_to_nodes(m, air_thickness(m, s.particle_swarm, air))
-    thickness = melt_thickness(m, s.da_Thermal, s.temperature, surface_depth)
-    residual = m.oceanic_mantle_layer
-    maximum(thickness) > 0 || return 0, 0
-    crust, sources = m.oceanic_crust_layer, crust_sources(m)
+    surface_depth = columns_to_nodes(m, air_thickness(m, swarm, air))
+    T = gather_temperature(m, s.da_Thermal, s.temperature)
+    melt_mantle!(m, swarm, s.da_Thermal, s.temperature, T, surface_depth)
+    thickness = melt_thickness(m, swarm, T, surface_depth, air)
+    crust, residual, sources = m.oceanic_crust_layer, m.oceanic_mantle_layer, crust_sources(m)
     seed = max(layers.layer_weakening_seed[crust+1], 0.0)
-    global_to_local(s.da_Thermal, s.temperature, s.local_temperature)
     new_crust = new_mantle = 0
-    PETSc.with_local_array!(s.local_temperature; write = false) do t
-        T = local_view(s.da_Thermal, t)
-        with_field(s.particle_swarm, PIC_COORDINATES, Float64) do coor
-        with_field(s.particle_swarm, "layer", PInt) do layer
-        with_field(s.particle_swarm, "geoq_fac", Float64) do factor
-        with_field(s.particle_swarm, "strain_fac", Float64) do strain
-            for p in eachindex(layer)
-                layer[p] in sources || continue
-                x, z = coor[2p-1], coor[2p]
-                i, rx = locate_x(m, x)
-                h = (1 - rx) * thickness[i+1] + rx * thickness[i+2]
-                h > 0 || continue
-                depth = -z - ((1 - rx) * surface_depth[i+1] + rx * surface_depth[i+2])
-                if depth < h
-                    layer[p] = crust; factor[p] = layers.layer_viscosity_factor[crust+1]; strain[p] = seed; new_crust += 1
-                elseif residual >= 0 && layer[p] != residual
-                    k, rz = locate_z(m, z)
-                    q = m.periodic_boundary ? (i < firstindex(T, 1) ? i + m.Nx : i + 1 > lastindex(T, 1) ? i - m.Nx : i) : i
-                    Tp = linear_interpolation(rx, rz, T[q, k], T[q+1, k], T[q, k+1], T[q+1, k+1])
-                    if mantle_melt_fraction(m, Tp, depth) > m.oceanic_mantle_min_melt
-                        layer[p] = residual; factor[p] = layers.layer_viscosity_factor[residual+1]; new_mantle += 1
-                    end
-                end
+    with_field(swarm, PIC_COORDINATES, Float64) do coor
+    with_field(swarm, "layer", PInt) do layer
+    with_field(swarm, "geoq_fac", Float64) do factor
+    with_field(swarm, "strain_fac", Float64) do strain
+    with_field(swarm, MANTLE_MELT, Float64) do melt
+        for p in eachindex(layer)
+            layer[p] in sources || continue
+            i, rx = locate_x(m, coor[2p-1])
+            h = (1 - rx) * thickness[i+1] + rx * thickness[i+2]
+            if h > 0 && depth_of(surface_depth, i, rx, coor[2p]) < h
+                layer[p] = crust; factor[p] = layers.layer_viscosity_factor[crust+1]; strain[p] = seed; new_crust += 1
+            elseif residual >= 0 && layer[p] != residual && melt[p] > m.oceanic_mantle_min_melt
+                layer[p] = residual; factor[p] = layers.layer_viscosity_factor[residual+1]; new_mantle += 1
             end
-        end end end end
-    end
+        end
+    end end end end end
     return MPI.Allreduce(new_crust, +, MPI.COMM_WORLD), MPI.Allreduce(new_mantle, +, MPI.COMM_WORLD)
 end

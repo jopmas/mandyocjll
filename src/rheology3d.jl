@@ -60,7 +60,7 @@ function create_particle_swarm3d(m::ModelParameters, da_Veloc; init)
             layer[p], viscosity_factor[p] = init(x, y, z, id)
         end
     end end end end end
-    for (name, value) in zip(melt_field_names(m), (1.0, 0.0, 0.0))
+    for (name, value) in zip(melt_field_names(m), melt_field_values(m))
         with_field(a -> (a .= value; nothing), swarm, name, Float64)
     end
     LibPETSc.DMSwarmMigrate(P, swarm, LibPETSc.PETSC_TRUE)

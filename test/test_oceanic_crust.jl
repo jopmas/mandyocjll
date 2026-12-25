@@ -1,6 +1,6 @@
 # julia --project=. test/mpirun.jl N test_oceanic_crust.jl
 # New oceanic crust and residual mantle at the ridges (oceanic_crust.jl): thickness of the crust against the integral of
-# the melt fraction, particles converted, two ridges at once, the seam of the full ring, and the error messages.
+# the melt fraction, latent heat of the melting, particles converted, two ridges at once, the seam of the full ring, and the error messages.
 using Mandyocjll, MPI, Printf
 const M = Mandyocjll
 M.PETSc.initialize(M.P)
@@ -41,32 +41,85 @@ function exact_thickness(m, T)
     return (T - m.solidus_reference_temperature)^2 / (2g * ((T + 273) * m.melting_entropy / m.heat_capacity + m.solidus_depletion_gradient))
 end
 
+surface_of(s) = M.columns_to_nodes(s.m, M.air_thickness(s.m, s.particle_swarm, 4))
+"Thickness of crust of each node column with the present melt of the particles, and the temperature of the mesh."
+function thickness_of(s)
+    T = M.gather_temperature(s.m, s.da_Thermal, s.temperature)
+    return M.melt_thickness(s.m, s.particle_swarm, T, surface_of(s), 4), T
+end
+change_temperature!(f, s) = (T = M.gather_temperature(s.m, s.da_Thermal, s.temperature); M.fill_field!(s.temperature, s.da_Thermal, (i, k) -> f(T[i+1, k+1], i, k), 1))
+
 # 1. thickness of the crust of each column, in a uniform and in a refined mesh
-for (name, z_nodes) in (("uniform", Float64[]), ("refined", vcat(collect(range(-D, -120e3, 33)), collect(range(-120e3, 0, 33))[2:end])))
-    s, distance = ridge_model(; z_nodes)
-    h = M.melt_thickness(s.m, s.da_Thermal, s.temperature, fill(AIR, s.m.Nx)); e = exact_thickness(s.m, 1350.0)
-    under = [distance(M.node_x(s.m, i)) < 0.0501 for i in 0:s.m.Nx-1]
-    report(maximum(abs.(h[under] .- e)) < 0.002e && all(h[.!under] .== 0), @sprintf("thickness, %s mesh: %.0f m, exact %.0f m; 0 under the cold plate", name, maximum(h), e))
+for (name, z_nodes) in (("uniform", Float64[]), ("refined", vcat(collect(range(-D, -120e3, 35)), collect(range(-120e3, 0, 31))[2:end])))
+    s, distance = ridge_model(; z_nodes); M.make_oceanic_crust!(s)
+    h, T = thickness_of(s); e = exact_thickness(s.m, 1350.0); m = s.m
+    under = [distance(M.node_x(m, i)) < 0.0374 for i in 0:m.Nx-1]; far = [distance(M.node_x(m, i)) > 0.0626 for i in 0:m.Nx-1]
+    error = maximum(abs.(h[under] .- e))
+    report(error < 0.01e && all(h[far] .== 0), @sprintf("thickness, %s mesh: exact %.0f m, error up to %.0f m; 0 under the cold plate", name, e, error))
+    # latent heat: the mantle that melted is left at the solidus of its depletion, Ts + dTdX F = T0 - L F
+    worst = 0.0
+    for k in 1:m.Nz-1, i in 0:m.Nx-1
+        depth = -M.node_z(m, k) - AIR
+        (under[i+1] && depth > 0.1) || continue
+        F = M.mantle_melt_increment(m, 1350.0, depth)
+        worst = max(worst, abs(T[i+1, k+1] - 1350 + M.latent_temperature(m, 1350.0) * F))
+    end
+    report(worst < 2, @sprintf("temperature after the melting, %s mesh: error up to %.2f K, for a fall of %.0f K at the surface", name, worst,
+        M.latent_temperature(m, 1350.0) * M.mantle_melt_increment(m, 1350.0, 0.0)))
 end
 
-# under a cold lid the mantle keeps the melt that it had when it entered the lid; no crust under a thick one
+# the heat that leaves the mesh is the latent heat of the melt of the particles
+let (s, _) = ridge_model(); m = s.m
+    T0 = M.gather_temperature(m, s.da_Thermal, s.temperature); M.make_oceanic_crust!(s); T1 = M.gather_temperature(m, s.da_Thermal, s.temperature)
+    lost = sum((T0 .- T1) .* [(i in (1, m.Nx) ? 0.5 : 1.0) for i in 1:m.Nx, k in 1:m.Nz]) * M.element_dx(m, 0) * M.element_dz(m, 0)
+    coor = particles(s)[1]; latent = 0.0
+    M.with_field(s.particle_swarm, M.MANTLE_MELT, Float64) do melt
+        for p in eachindex(melt)
+            (i, rx), (k, rz) = M.locate_x(m, coor[2p-1]), M.locate_z(m, coor[2p])
+            Tp = M.linear_interpolation(rx, rz, T0[i+1, k+1], T0[i+2, k+1], T0[i+1, k+2], T0[i+2, k+2])
+            latent += M.latent_temperature(m, Tp) * melt[p]
+        end
+    end
+    latent = MPI.Allreduce(latent, +, comm) * M.element_dx(m, 0) * M.element_dz(m, 0) / 40
+    report(abs(lost / latent - 1) < 0.01, @sprintf("heat balance: %.5g K m2 leave the mesh, the particles took %.5g", lost, latent))
+end
+
+# melting while the mantle warms up: the result does not depend on the number of steps
+"Melt fraction at the depth when the temperature rises from below the solidus, without melting, up to T (fine integration)."
+function gradual_melt(m, T, depth)
+    F, n = 0.0, 20000; Ts = M.mantle_solidus(m, depth); g = m.solidus_depletion_gradient; T > Ts || return 0.0
+    for _ in 1:n; F += (T - Ts) / n / (M.latent_temperature(m, Ts + g * F) + g); end
+    return F
+end
+for steps in (1, 10, 50)
+    s, _ = ridge_model(; hot = 1000.0, ridges = (0.1, 0.3, 0.5, 0.7, 0.9)); m = s.m
+    M.fill_field!(s.temperature, s.da_Thermal, (i, k) -> M.node_z(m, k) > -AIR + 1 ? 0.0 : 1000.0, 1)
+    for _ in 1:steps
+        change_temperature!((T, i, k) -> M.node_z(m, k) > -AIR + 1 ? 0.0 : T + 350 / steps, s); M.make_oceanic_crust!(s)
+    end
+    F0 = gradual_melt(m, 1350.0, 0.0); T = thickness_of(s)[2]; k = findfirst(k -> M.node_z(m, k) > -AIR - 20e3 - 1, 0:m.Nz-1); column = 10       # 20 km below the surface, under a ridge
+    F = gradual_melt(m, 1350.0, 20e3); e = M.mantle_solidus(m, 20e3) + m.solidus_depletion_gradient * F
+    report(abs(T[column, k] - e) < 5, @sprintf("mantle that warms up 350 K in %d steps: %.1f deg C at 20 km, exact %.1f (350 K without the latent heat: 1350)", steps, T[column, k], e))
+end
+
+# the mantle that cools keeps the melt that it gave; no crust under a thick plate
 for lid in (10e3, 40e3)
-    s, _ = ridge_model(; lid); h = maximum(M.melt_thickness(s.m, s.da_Thermal, s.temperature, fill(AIR, s.m.Nx)))
-    F(z) = M.mantle_melt_fraction(s.m, 1350.0, z); g = (F(0) - F(lid)) / lid
-    e = lid <= s.m.oceanic_crust_ridge_depth ? exact_thickness(s.m, 1350.0) - g * lid^2 / 2 : 0.0
-    report(abs(h - e) <= 0.002e, @sprintf("cold lid of %.0f km: %.0f m of crust, exact %.0f m", lid / 1e3, h, e))
+    s, distance = ridge_model(); inside = [distance(M.node_x(s.m, i)) < 0.0251 for i in 0:s.m.Nx-1]     # away from the edges of the ridge (see below)
+    M.make_oceanic_crust!(s); before = maximum(thickness_of(s)[1][inside])
+    change_temperature!((T, i, k) -> M.node_z(s.m, k) > 1 - AIR - lid ? 300.0 : T, s); M.make_oceanic_crust!(s); h = maximum(thickness_of(s)[1][inside])
+    report(abs(h - (lid < 30e3 ? before : 0.0)) < 0.005before, @sprintf("after a cold lid of %.0f km: %.0f m of crust (before %.0f m)", lid / 1e3, h, before))
 end
 
 # 2. particles: exactly the mantle shallower than the crust of its column, at the two ridges; the continent stays
 for (name, ring, ridges) in (("box, two ridges", false, (0.2, 0.8)), ("full ring, ridges at the seam and in the continent", true, (0.0, 0.5)))
     s, distance = ridge_model(; ring, ridges); m = s.m
     before = particles(s)[2]; made = M.make_oceanic_crust!(s)[1]; coor, after = particles(s)
-    air = M.columns_to_nodes(m, M.air_thickness(m, s.particle_swarm, 4)); h = M.melt_thickness(m, s.da_Thermal, s.temperature, air)
+    air = surface_of(s); h = thickness_of(s)[1]
     wrong = 0; count_at = zeros(Int, length(ridges))
     for p in eachindex(after)
         i, rx = M.locate_x(m, coor[2p-1]); hp = (1 - rx) * h[i+1] + rx * h[i+2]
-        expected = before[p] == 0 && -coor[2p] - AIR < hp ? 2 : before[p]
-        abs(-coor[2p] - AIR - hp) > 1e-3 && (wrong += after[p] != expected)
+        expected = before[p] == 0 && hp > 0 && M.depth_of(air, i, rx, coor[2p]) < hp ? 2 : before[p]
+        abs(M.depth_of(air, i, rx, coor[2p]) - hp) > 1e-3 && (wrong += after[p] != expected)
         if after[p] == 2
             q = argmin([abs(coor[2p-1] / m.Lx - r - round(coor[2p-1] / m.Lx - r) * ring) for r in ridges]); count_at[q] += 1
         end
@@ -77,7 +130,11 @@ for (name, ring, ridges) in (("box, two ridges", false, (0.2, 0.8)), ("full ring
     seed = M.with_field(st -> all(p -> after[p] != 2 || st[p] == 0.7, eachindex(after)), s.particle_swarm, "strain_fac", Float64) &&
         M.with_field(f -> all(p -> after[p] != 2 || f[p] == 3.0, eachindex(after)), s.particle_swarm, "geoq_fac", Float64)
     report(MPI.Allreduce(seed, &, comm), "$name: strain and viscosity factor of the layer of crust")
-    report(M.make_oceanic_crust!(s) == (0, 0), "$name: nothing more to make with the same temperature")
+    # the nodes at the edges of the ridge (950 K hotter than the next ones) share the latent heat with the cold particles
+    # around them, and need more than one step to reach the solidus; inside the ridge nothing changes
+    inner(l) = MPI.Allreduce(count(p -> l[p] == 2 && minimum(abs(coor[2p-1] / m.Lx - r - round(coor[2p-1] / m.Lx - r) * ring) for r in ridges) < 0.025, eachindex(l)), +, comm)
+    M.make_oceanic_crust!(s); a, b = inner(after), inner(particles(s)[2])
+    report(0 < a <= b <= 1.005a, "$name: $(b - a) new particles inside the ridges ($a) in a second step with the same temperature")
 end
 
 # 3. residual mantle: the mantle that melted more than the limit, below the crust
@@ -90,7 +147,7 @@ let (s, distance) = ridge_model(; residual = 1)
     report(MPI.Allreduce(all(inside) && all(below), &, comm) && mantle > 0, @sprintf("residual mantle down to %.1f km: %d particles", base / 1e3, mantle))
     # a residual mantle that reaches the surface still becomes crust
     M.with_field(l -> (l[l .== 2] .= 1; nothing), s.particle_swarm, "layer", M.PInt)
-    report(M.make_oceanic_crust!(s)[1] == crust, "the residual mantle that rises also becomes crust")
+    report(1 <= M.make_oceanic_crust!(s)[1] / crust < 1.05, "the residual mantle that rises also becomes crust")
 end
 
 # 4. surface with relief (no surface tracking): the crust follows it; grains of rock in the air do not move it
@@ -105,10 +162,10 @@ end
 
 # 5. limits and messages
 let (s, _) = ridge_model(; oceanic_crust_max_thickness = 4e3)
-    report(maximum(M.melt_thickness(s.m, s.da_Thermal, s.temperature, fill(AIR, s.m.Nx))) == 4e3, "oceanic_crust_max_thickness")
+    M.make_oceanic_crust!(s); report(maximum(thickness_of(s)[1]) == 4e3, "oceanic_crust_max_thickness")
     l = s.layers; stops(; o...) = try M.check_oceanic_crust(M.ModelParameters(; use_oceanic_crust = true, oceanic_crust_layer = 2, oceanic_crust_sources = [0], o...), l); false catch; true end
     report(!stops() && stops(oceanic_crust_layer = -1) && stops(oceanic_crust_layer = 4) && stops(oceanic_crust_sources = Int[]) && stops(oceanic_crust_sources = [0, 2]) &&
-        stops(oceanic_crust_sources = [4]) && stops(oceanic_mantle_layer = 2) && stops(oceanic_mantle_layer = 4) && stops(dimensions = 3), "wrong parameters stop the run")
+        stops(oceanic_crust_sources = [4]) && stops(oceanic_mantle_layer = 2) && stops(oceanic_mantle_layer = 4) && stops(dimensions = 3) && stops(use_magmatism = true), "wrong parameters stop the run")
     d = Dict("nx" => "5", "nz" => "5", "lx" => "1e5", "lz" => "1e5", "oceanic_crust" => "on", "oceanic_crust_layer" => "3", "oceanic_crust_sources" => "0,1", "oceanic_mantle_layer" => "2")
     m = M.ModelParameters(d); report(m.use_oceanic_crust && m.oceanic_crust_layer == 3 && m.oceanic_crust_sources == [0, 1] && m.oceanic_mantle_layer == 2, "reader")
 end

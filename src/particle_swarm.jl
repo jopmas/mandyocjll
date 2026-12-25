@@ -94,7 +94,10 @@ const SWARM_FIELDS = (("itag", LibPETSc.PETSC_INT), ("layer", LibPETSc.PETSC_INT
     ("strain_rate_fac", LibPETSc.PETSC_DOUBLE), ("cont", LibPETSc.PETSC_INT))
 # registered only with the magmatism, as in the C++ code: depletion (X), melt fraction (Phi) and its last increment (dPhi)
 const MELT_FIELDS = ("X", "Phi", "dPhi")
-melt_field_names(m) = m.use_magmatism ? MELT_FIELDS : ()
+# registered only with the new oceanic crust (oceanic_crust.jl): melt fraction that the particle has already given
+const MANTLE_MELT = "mantle_melt"
+melt_field_names(m) = ((m.use_magmatism ? MELT_FIELDS : ())..., (m.use_oceanic_crust ? (MANTLE_MELT,) : ())...)
+melt_field_values(m) = ((m.use_magmatism ? (1.0, 0.0, 0.0) : ())..., (m.use_oceanic_crust ? (0.0,) : ())...)
 
 "Calls `f` with the field as a Julia Array and returns it to PETSc, even if `f` throws."
 function with_field(f, swarm, name, ::Type{T}) where {T}
@@ -157,7 +160,7 @@ function create_particle_swarm(m::ModelParameters, da_Veloc; location = :shim, i
             layer[p], viscosity_factor[p] = init(coor[2p-1], coor[2p], id)
         end
     end end end end end
-    for (name, value) in zip(melt_field_names(m), (1.0, 0.0, 0.0))
+    for (name, value) in zip(melt_field_names(m), melt_field_values(m))
         with_field(a -> (a .= value; nothing), particle_swarm, name, Float64)
     end
     LibPETSc.DMSwarmMigrate(petsclib, particle_swarm, LibPETSc.PETSC_TRUE)
