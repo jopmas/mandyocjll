@@ -1,6 +1,8 @@
 # julia -t N --project=. test/test_gpu_particles.jl [library [part of the name of the cases]]
 # Particle loops on the GPU (csrc/particles.cu) against those of Julia: the same swarm and the same fields go through both. Without a
 # GPU, `library` is the stand-in of test/mock (julia --project=. test/mock/build.jl particles library.so).
+# as bin/mandyocjll: the GC of Julia with threads uses SIGSEGV, which the UCX of MPI must not catch
+get!(ENV, "UCX_ERROR_SIGNALS", "SIGILL,SIGBUS,SIGFPE")
 for f in ("particle_swarm", "thermal", "thermal3d", "stokes", "stokes3d", "rheology", "rheology3d", "particle_control"); include("../src/$f.jl"); end
 using Printf
 # with magmatism, the viscosity factor of the melt is in single precision, as in the C++ code, and its last digit depends on the exp
@@ -56,6 +58,7 @@ function run_particles(m, layers; rk4)
     return data, shallowest, counts
 end
 
+const FAILED = Ref(false)
 function compare(name, m, layers = layer_properties(); rk4 = false)
     length(ARGS) < 2 || occursin(ARGS[2], name) || return
     PARTICLES_ON_GPU[] = false; GPU_PARTICLES[] = nothing
@@ -69,8 +72,9 @@ function compare(name, m, layers = layer_properties(); rk4 = false)
     m.use_magmatism && !isfinite(sa[end]) && error("nothing melted")
     same = all(isfinite, a["geoq_fac"]) && ca == cb && (sa == sb || all(abs.(sa .- sb) .<= 1e-6))
     worst = MPI.Allreduce(worst, max, MPI.COMM_WORLD); same = MPI.Allreduce(Int(same && used), min, MPI.COMM_WORLD) == 1
+    ok = same && worst < tolerance(m); FAILED[] |= !ok
     MPI.Comm_rank(MPI.COMM_WORLD) == 0 && @printf("RESULT %s np=%d %s: %d particles, +%d -%d, largest relative difference %.1e (%s)%s%s%s\n",
-        same && worst < tolerance(m) ? "OK   " : "FAIL ", MPI.Comm_size(MPI.COMM_WORLD), name, length(a["layer"]), sum(ca[1:2:end]), sum(ca[2:2:end]), worst, field,
+        ok ? "OK   " : "FAIL ", MPI.Comm_size(MPI.COMM_WORLD), name, length(a["layer"]), sum(ca[1:2:end]), sum(ca[2:2:end]), worst, field,
         m.use_magmatism ? @sprintf(", shallowest melt at %.1f km", sa[end] / 1e3) : "", layers.reactions === nothing ? "" : @sprintf(", density of the nodes from %.0f to %.0f", extrema(a["density_field"])...), used ? "" : ": not on the GPU ($obstacle)")
 end
 
@@ -114,3 +118,4 @@ function main()
     PETSc.finalize(P)
 end
 main()
+exit(FAILED[] ? 1 : 0)
