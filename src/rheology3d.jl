@@ -186,9 +186,14 @@ function update_particles3!(m, range, layers, swarm, da_advection, local_velocit
 end
 
 # ---- Swarm2Mesh_3d ----------------------------------------------------------------------
+# External sums of particles_to_mesh3! (e.g. the Metal GPU of metal_experimento): fills the 11 local vectors L and
+# returns true, or returns false to fall back to the CUDA or CPU sums. Unset (the default), nothing changes.
+const PARTICLE_MESH_HOOK = Ref{Any}(nothing)
+
 function particles_to_mesh3!(m, layers, swarm, da_Thermal, f::MeshFields)
     B = scatter_buffers(da_Thermal); L = B.L
     harmonic = m.use_viscosity_harmonic_mean
+    PARTICLE_MESH_HOOK[] !== nothing && PARTICLE_MESH_HOOK[](m, layers, swarm, da_Thermal, L) ||
     PETSc.with_local_array!(L...) do arrays...
         gpu_scatter_particles!(m, layers, swarm, da_Thermal, arrays) && return
         with_field(swarm, PIC_COORDINATES, Float64) do coor
