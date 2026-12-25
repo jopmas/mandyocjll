@@ -681,7 +681,7 @@ function step!(s::Model; substeps = 4, surface = nothing)
         PETSc.with_local_array!(s.velocity_advection, s.velocity, s.velocity_next; write = (true, false, false)) do a, v0, v1
             a .= 0.5 .* v1 .+ 0.5 .* v0
         end
-        particles!(s, dt; move = true, runge_kutta_4 = true)
+        log_stage(() -> particles!(s, dt; move = true, runge_kutta_4 = true), "PartMove")
         surface === nothing || advect_surface_runge_kutta_4!(surface, s, dt)
         substeps = 0
     end
