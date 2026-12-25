@@ -73,6 +73,14 @@ Base.@kwdef struct ModelParameters
     solidus_pressure_gradient::Float64 = 3.4e-3 / (3300.0 * 10)  # dTsdP (K/Pa)
     solidus_depletion_gradient::Float64 = 440.0               # dTsdX (K)
     melting_entropy::Float64 = 400.0           # dS (J/kg/K)
+    # new: oceanic crust and residual mantle made at the ridges (oceanic_crust.jl), with the solidus above
+    use_oceanic_crust::Bool = false            # oceanic_crust
+    oceanic_crust_layer::Int = -1              # oceanic_crust_layer
+    oceanic_crust_sources::Vector{Int} = Int[] # oceanic_crust_sources (mantle layers that melt)
+    oceanic_crust_max_thickness::Float64 = 30.0e3   # oceanic_crust_max_thickness (m)
+    oceanic_crust_ridge_depth::Float64 = 30.0e3     # oceanic_crust_ridge_depth (m)
+    oceanic_mantle_layer::Int = -1             # oceanic_mantle_layer (-1: the residual mantle keeps its layer)
+    oceanic_mantle_min_melt::Float64 = 0.05    # oceanic_mantle_min_melt (melt fraction)
     initial_dynamic_range::Bool = false        # initial_dynamic_range
     max_time_step::Float64 = 1.0e6             # dt_MAX (years)
     time_step_subdivision::Float64 = 1.0       # sub_division_time_step

@@ -23,6 +23,7 @@ julia --project=. test/mpirun.jl 4 test_surface.jl
 julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_metamorphism.jl
+julia --project=. test/mpirun.jl 2 test_oceanic_crust.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -41,6 +42,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_runge_kutta_4.jl` | one RK4 step of a rigid rotation whose angular velocity grows linearly in time, in 2D and 3D (no PETSc) | error order 5.04 for one step (global order 4); Euler 2.00 |
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
+| `test_oceanic_crust.jl` | thickness of the new oceanic crust against the integral of the melt fraction (uniform and refined mesh); particles converted at two ridges and at the seam of the full ring; residual mantle; surface with relief; messages | thickness within 0.05%; no wrong particle with 1, 2 and 4 ranks |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
 ## Comparisons with the C++ code

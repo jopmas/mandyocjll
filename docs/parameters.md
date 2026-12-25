@@ -44,6 +44,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 | Surface | `sp_surface_tracking`, `sp_surface_processes`, `sp_mode` (`diffusion`, `sedimentation_only`, `sedimentation_rate_limited`, `theunissen_sedimentation`, `fastscape`), `sp_d_c`, `surface_particles_per_element`, `sea_level`, `a2l`, `sp_continental_slope`, `sp_sediment_strain`, `variable_base_level` |
 | FastScape (`sp_mode = fastscape`, new) | `fastscape_kf`, `fastscape_kfsed`, `fastscape_m`, `fastscape_n`, `fastscape_kd`, `fastscape_kdsed`, `fastscape_g`, `fastscape_gsed`, `fastscape_p`, `fastscape_boundary`, `fastscape_dt_max`, `fastscape_strip_width` and `fastscape_dx` (2D), `fastscape_marine` and its parameters (table below) |
 | Magmatism | `magmatism`, `magmatism_extraction` (needs the surface tracking), `magmatic_layer`, `magmatism_Ts0`, `magmatism_dTdP`, `magmatism_dTdX`, `magmatism_dS` |
+| Oceanic crust (new) | `oceanic_crust`, `oceanic_crust_layer`, `oceanic_crust_sources`, `oceanic_crust_max_thickness`, `oceanic_crust_ridge_depth`, `oceanic_mantle_layer`, `oceanic_mantle_min_melt`; see [New oceanic crust](#new-oceanic-crust-at-the-ridges) |
 | Outputs | `print_step_files` (particle trajectories), `export_lithology`, `export_thermal_diffusivity` |
 | Checkpoints (new) | `snapshot_interval` (years between checkpoints; 0, the default: none), `snapshot_files` (checkpoints kept, default 2); the names of the branch `wip_feat_restart` of the C++ code |
 
@@ -106,6 +107,36 @@ The mesh stays structured (a grid of rows and columns): refining a zone in x ref
 and in z the whole row; outside the zones the elements are elongated. `tools/refined_mesh.py` builds the nodes
 from zones (`--x x1 x2 dx`, `--z z1 z2 dz`, the spacing growing by 10% per element between a zone and the coarse
 spacing) and writes a uniform scenario on them. The Mandyoc of C++ has no refined mesh.
+
+## New oceanic crust at the ridges
+
+`oceanic_crust = on` (2D, box or annulus; not in the C++ code) makes oceanic crust wherever the mantle melts, at any number of
+ridges at the same time. At the end of each step, in each column of nodes:
+
+1. the melt fraction of the mantle at the temperature `T` and depth `z` below the surface of the rock is
+   `F = (T - Ts)/(L + dTdX)`, with the solidus `Ts = magmatism_Ts0 + magmatism_dTdP density_mantle g z` and
+   `L = (T + 273) magmatism_dS/heat_capacity`, the temperature spent in the latent heat;
+2. the thickness of the crust is the integral over the depth of the melt fraction that the mantle reached while it rose, the
+   largest `F` from the base of the column up to that depth (at most `oceanic_crust_max_thickness`): the mantle that has already
+   cooled near the surface gave its melt before. There is no crust where the shallowest melt is below `oceanic_crust_ridge_depth`;
+3. the particles of the layers `oceanic_crust_sources` shallower than this thickness become `oceanic_crust_layer`.
+
+Out of the ridge the plate cools, the melt gets deeper and no more crust is made; where the mantle does not melt nothing changes. The method has no state: it does
+not depend on the time step, works after a restart and does not need the surface tracking (the surface of the rock comes from
+the volume of air of each column). `magmatism = on` is not needed: it only shares the solidus.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `oceanic_crust` | off | makes the new crust |
+| `oceanic_crust_layer` | - | layer of the new crust; the new particles take its `weakening_seed` as strain (0 if there is none) |
+| `oceanic_crust_sources` | - | mantle layers that melt, separated by commas without spaces (`0,1,4`) |
+| `oceanic_crust_max_thickness` | 30e3 | limit of the thickness (m) |
+| `oceanic_crust_ridge_depth` | 30e3 | a column is a ridge if the mantle still melts above this depth (m); the melt under a thicker plate, e.g. of a plume, makes no crust |
+| `oceanic_mantle_layer` | -1 | layer of the residual mantle: the sources with `F` above `oceanic_mantle_min_melt` become this layer; -1: they keep theirs |
+| `oceanic_mantle_min_melt` | 0.05 | melt fraction of the residual mantle |
+
+The latent heat of the melting is not taken from the temperature field, the volume is conserved but not the mass (the crust has
+another density), and the crust that sinks into the mantle stays crust. The crust needs at least two elements in its thickness.
 
 ## Erosion and sedimentation with FastScape
 

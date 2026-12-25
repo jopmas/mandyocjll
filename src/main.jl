@@ -106,6 +106,9 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         has_reaction(layers.reactions, l, layers.layer_density[l])), ", ") * (any(!isnothing, layers.reactions.layer_table) ?
         @sprintf(" (mantle of the tables: %g kg/m3)", layers.reactions.reference_density) : "") *
         (m.use_latent_heat ? "; latent heat in the layers " * join((l - 1 for l in eachindex(layers.layer_density) if has_latent_heat(layers.reactions, l, layers.layer_density[l])), ", ") : ""))
+    check_oceanic_crust(m, layers)
+    m.use_oceanic_crust && say("oceanic crust: the layers " * join(m.oceanic_crust_sources, ", ") * " that melt become the layer $(m.oceanic_crust_layer)" *
+        (m.oceanic_mantle_layer >= 0 ? @sprintf(", and the mantle that melts more than %g%% the layer %d", 100m.oceanic_mantle_min_melt, m.oceanic_mantle_layer) : ""))
     three = m.dimensions == 3
     OUTPUT_ATTRIBUTES[] = geometry_attributes(m)
     if is_annulus(m)
@@ -196,6 +199,7 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         step!(s; surface)
         added, removed = three ? add_remove_particles3!(m, s.particle_swarm, step) : add_remove_particles!(m, s.particle_swarm, s.da_Veloc, step; location)
         surface === nothing || surface_step!(surface, m, s.layers, s.particle_swarm, dt)
+        new_crust, new_mantle = m.use_oceanic_crust ? make_oceanic_crust!(s) : (0, 0)
         every = initial_print_step > 0 && s.time < initial_print_max_time ? initial_print_step : step_print
         if step % every == 0
             # as in the C++ code, the melt is extracted only at the output steps
@@ -208,7 +212,8 @@ function run_scenario(dir, out; seeds = Int[], strain_seeds = Float64[], h_air =
         step % every == 0 && write_output!(w, s, step; surface)
         n = MPI.Allreduce(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), +, comm)
         say(@sprintf("step %d: t = %.4g yr, dt = %.4g yr, %d nonlinear iterations, %d particles (+%d -%d)", step, s.time / SECONDS_PER_YEAR,
-            dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed))
+            dt / SECONDS_PER_YEAR, s.nonlinear_iterations, n, added, removed) *
+            (m.use_oceanic_crust ? ", new oceanic crust: $new_crust, residual mantle: $new_mantle" : ""))
         if s.time / SECONDS_PER_YEAR >= state.next_snapshot_time
             state.velocity_changes_left, state.velocity_files_left = length(velocity_changes), length(velocity_files)
             state.velocity_file, state.warned_above_top = velocity_file, warned_above_top
