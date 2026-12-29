@@ -67,6 +67,8 @@ function set_direct_solver!(m, ksp)
     m.use_direct_solver || return
     pc = LibPETSc.KSPGetPC(P, ksp)
     LibPETSc.PCSetType(P, pc, "lu"); LibPETSc.PCFactorSetMatSolverType(P, pc, direct_solver_package(m, MPI.Comm_size(MPI.COMM_WORLD)))
+    # one substitution per solve (single_solve in stokes.jl), unless the options replace the direct solver
+    petsc_option("-veloc_pc_type") in (nothing, "lu", "cholesky") && LibPETSc.KSPSetType(P, ksp, "preonly")
 end
 
 "Whether the velocity is solved with cuDSS, from the parameters and the options."
