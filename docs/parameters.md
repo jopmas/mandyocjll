@@ -45,6 +45,7 @@ Read by mandyocjll (C++ names; the Julia names are in `src/parameters.jl` and in
 | FastScape (`sp_mode = fastscape`, new) | `fastscape_kf`, `fastscape_kfsed`, `fastscape_m`, `fastscape_n`, `fastscape_kd`, `fastscape_kdsed`, `fastscape_g`, `fastscape_gsed`, `fastscape_p`, `fastscape_boundary`, `fastscape_dt_max`, `fastscape_strip_width` and `fastscape_dx` (2D), `fastscape_marine` and its parameters (table below) |
 | Magmatism | `magmatism`, `magmatism_extraction` (needs the surface tracking), `magmatic_layer`, `magmatism_Ts0`, `magmatism_dTdP`, `magmatism_dTdX`, `magmatism_dS` |
 | Oceanic crust (new) | `oceanic_crust`, `oceanic_crust_layer`, `oceanic_crust_sources`, `oceanic_crust_max_thickness`, `oceanic_crust_ridge_depth`, `oceanic_mantle_layer`, `oceanic_mantle_min_melt`; see [New oceanic crust](#new-oceanic-crust-at-the-ridges) |
+| Mantle transition (new) | `mantle_transition`, `mantle_transition_depth`, `mantle_transition_upper`, `mantle_transition_lower`; see [Mantle that crosses the 660 km](#mantle-that-crosses-the-660-km) |
 | Outputs | `print_step_files` (particle trajectories), `export_lithology`, `export_thermal_diffusivity` |
 | Checkpoints (new) | `snapshot_interval` (years between checkpoints; 0, the default: none), `snapshot_files` (checkpoints kept, default 2); the names of the branch `wip_feat_restart` of the C++ code |
 
@@ -138,6 +139,24 @@ take the latent heat twice: it only shares its solidus.
 
 The heat that the melt carries to the crust and releases when it freezes is not returned to the model (it is taken as lost to the
 sea water), the volume is conserved but not the mass (the crust has another density), and the crust that sinks into the mantle stays crust. The crust needs at least two elements in its thickness.
+
+## Mantle that crosses the 660 km
+
+A layer keeps its rheology wherever its particles go: without this option the lower mantle that rises to a ridge still flows as lower
+mantle. With `mantle_transition = on` (2D and 3D, box or annulus; not in the C++ code), at the end of each step the particles of
+`mantle_transition_lower` above the transition become the first layer of `mantle_transition_upper`, and those of the layers of
+`mantle_transition_upper` below it become `mantle_transition_lower`. The strain and the melt fraction of the particles do not change.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mantle_transition` | off | exchanges the layers |
+| `mantle_transition_depth` | 660e3 | depth in m below the **top of the model**, as in `interfaces.txt`: with 60 km of air, 720e3 is 660 km below the surface |
+| `mantle_transition_upper` | - | layers of the upper mantle, separated by commas without spaces (`1,4`) |
+| `mantle_transition_lower` | 0 | layer of the lower mantle |
+
+The transition is at a constant depth: its deflection with the temperature is not included. Only the layer changes, so the buoyancy and
+the latent heat of the phase change still come from the density tables; if the two layers have different densities or heat production,
+the exchange also changes the mass and the heat of the model. The layers that are not in the lists (e.g. the subducted crust) never change.
 
 ## Erosion and sedimentation with FastScape
 

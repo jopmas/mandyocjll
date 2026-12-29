@@ -81,6 +81,11 @@ Base.@kwdef struct ModelParameters
     oceanic_crust_ridge_depth::Float64 = 30.0e3     # oceanic_crust_ridge_depth (m)
     oceanic_mantle_layer::Int = -1             # oceanic_mantle_layer (-1: the residual mantle keeps its layer)
     oceanic_mantle_min_melt::Float64 = 0.05    # oceanic_mantle_min_melt (melt fraction)
+    # new: the mantle that crosses the 660 km changes layer (mantle_transition.jl)
+    use_mantle_transition::Bool = false        # mantle_transition
+    mantle_transition_depth::Float64 = 660.0e3 # mantle_transition_depth (m below the top of the model)
+    mantle_transition_upper::Vector{Int} = Int[] # mantle_transition_upper (layers of the upper mantle; the first one receives the mantle that rises)
+    mantle_transition_lower::Int = 0           # mantle_transition_lower (layer of the lower mantle)
     initial_dynamic_range::Bool = false        # initial_dynamic_range
     max_time_step::Float64 = 1.0e6             # dt_MAX (years)
     time_step_subdivision::Float64 = 1.0       # sub_division_time_step

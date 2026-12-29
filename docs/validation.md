@@ -24,6 +24,7 @@ julia --project=. test/mpirun.jl 4 test_refined_mesh.jl
 julia --project=. test/test_runge_kutta_4.jl
 julia --project=. test/test_metamorphism.jl
 julia --project=. test/mpirun.jl 2 test_oceanic_crust.jl
+julia --project=. test/mpirun.jl 2 test_mantle_transition.jl
 julia --project=. test/test_rheology.jl <mandyoc>/src <petsc>/include
 julia --project=. test/mpirun.jl 1 van_keken.jl 81 6 300
 ```
@@ -43,6 +44,7 @@ Each test prints `RESULT OK` or `RESULT FAIL`:
 | `test_rheology.jl` | viscosity of the 13 rheologies against the C++ function (compiled from the Mandyoc source) | 1e-14 |
 | `test_metamorphism.jl` | density of the line of eclogite and of a density table against the exact values; reader and its error messages (serial) | exact to rounding |
 | `test_oceanic_crust.jl` | thickness of the new oceanic crust against the integral of the melt fraction (uniform and refined mesh); latent heat of the melting (heat balance, final temperature, independence of the number of steps); particles converted at two ridges and at the seam of the full ring; residual mantle; surface with relief; messages | thickness within 0.05%; no wrong particle with 1, 2 and 4 ranks |
+| `test_mantle_transition.jl` | particles exchanged against those counted on each side of the transition, in 2D, 3D and in the full ring; layers that must not change; a blob carried across the transition and back; a second exchange changes nothing; messages and reader | the same particles with 1, 2 and 3 ranks; no particle on the wrong side |
 | `van_keken.jl` | van Keken et al. (1997), case 1a | vrms peak 0.003103 (C++: 0.003111) |
 
 ## Comparisons with the C++ code
