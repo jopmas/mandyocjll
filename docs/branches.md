@@ -32,6 +32,7 @@ that `main` had before that commit, and not what came later.
 | `perf/particulas-2d` | 2D particle loops with the Julia threads, as in 3D, and particle control with sorted elements instead of a dictionary; the same results, bit by bit with one thread | on top of `main` 372f996 |
 | `gpu/cudss-2d` | direct solver of the 2D velocity on the GPU with cuDSS (`csrc/cudss_solver.cu`) | on top of `main` b84f9c0 |
 | `gpu/particulas` | update, move and sums on the mesh of the particles in CUDA, 2D and 3D (`csrc/particles.cu`, `src/gpu_particles.jl`; `-particles_cpu` keeps them in Julia) | on top of `gpu/cudss-2d` and `perf/particulas-2d` |
+| `perf/checkpoint-paralelo` | checkpoints and outputs compressed by all the threads of the rank, in the same format; writing them no longer discards the particles on the GPU; checkpoints with `netcdf_output = True` had no arrays and could not be restarted | on top of `main` 1d22a00 |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
   the 3D magmatism.

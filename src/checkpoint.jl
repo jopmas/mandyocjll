@@ -30,7 +30,8 @@ function write_checkpoint_array(dir, name, data::AbstractArray{T}, level) where 
     mkpath(joinpath(dir, name))
     write_atomic(joinpath(dir, name, ".zarray"), zarray_json(a, [length(data)], level))
     write_atomic(joinpath(dir, name, ".zattrs"), zattrs_json(a))
-    isempty(data) || write_chunk(dir, a, (0,), vec(collect(data)), level)
+    # not write_chunk, which with netcdf_output = True keeps the data for a NetCDF file instead of writing them
+    isempty(data) || write_atomic(joinpath(dir, name, "0"), zlib_compress(convert(Array{T}, data), level))
 end
 
 function read_checkpoint_array(dir, name, ::Type{T}, n) where {T}
@@ -94,8 +95,8 @@ function write_checkpoint(out, step, s, sf, extraction, w::OutputWriter, state::
     # particles: each rank its own
     counts = MPI.Gather(Int(LibPETSc.DMSwarmGetLocalSize(P, s.particle_swarm)), comm; root = 0)
     for (name, T, _) in particle_checkpoint_fields(m)
-        data = with_field(copy, s.particle_swarm, name, T)
-        write_checkpoint_array(tmp, "particles/r$rank/$name", data, level)
+        # write = false: the copy of the particles on the GPU remains valid
+        with_field(a -> write_checkpoint_array(tmp, "particles/r$rank/$name", a, level), s.particle_swarm, name, T; write = false)
     end
     if rank == 0
         lines = ["# checkpoint of mandyocjll; restart with: mandyocjll -restart $(basename(final))",
