@@ -159,6 +159,9 @@ surface and the state of FastScape, the times of the outputs already written and
 ranks, the restarted run is the same as the run without the restart, within the differences between two runs of the
 same scenario (see [validation.md](validation.md)).
 
+The threads of each rank (`JULIA_NUM_THREADS`) compress the arrays together. In a run with 1 rank on the GPU, use the
+number of cores of the computer: that rank compresses all the particles.
+
 ## With tapIOca
 
 `tapioca-svg` writes the run scripts of a scenario drawn in an SVG. With `code = mandyocjll` in the `setup` shape (or

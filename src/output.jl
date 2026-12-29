@@ -23,12 +23,61 @@ function write_atomic(path, data)        # a reader never sees a partially writt
     write(tmp, data); mv(tmp, path; force = true)
 end
 
-function zlib_compress(data::Vector{UInt8}, level)
-    out = Vector{UInt8}(undef, ccall((:compressBound, libz), Culong, (Culong,), length(data)))
-    n = Ref{Culong}(length(out))
-    r = ccall((:compress2, libz), Cint, (Ptr{UInt8}, Ptr{Culong}, Ptr{UInt8}, Culong, Cint), out, n, data, length(data), level)
-    r == 0 || error("compress2: $r")
-    return resize!(out, n[])
+"z_stream of zlib.h."
+mutable struct ZStream
+    next_in::Ptr{UInt8}; avail_in::Cuint; total_in::Culong
+    next_out::Ptr{UInt8}; avail_out::Cuint; total_out::Culong
+    msg::Ptr{UInt8}; state::Ptr{Cvoid}; zalloc::Ptr{Cvoid}; zfree::Ptr{Cvoid}; opaque::Ptr{Cvoid}
+    data_type::Cint; adler::Culong; reserved::Culong
+    ZStream() = new(C_NULL, 0, 0, C_NULL, 0, 0, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, 0, 0, 0)
+end
+
+const ZLIB_BLOCK = 2^20                  # bytes compressed by each task
+
+"Raw deflate of n bytes at `data`: a piece of a stream that ends at a byte, or its end (`last`)."
+function deflate_block(data::Ptr{UInt8}, n, level, last)
+    z = ZStream()
+    # raw deflate (-15 window bits), 8: the memory level of compress2
+    r = @ccall libz.deflateInit2_(z::Ref{ZStream}, level::Cint, 8::Cint, (-15)::Cint, 8::Cint, 0::Cint, "1"::Cstring, sizeof(ZStream)::Cint)::Cint
+    r == 0 || error("deflateInit2: $r")
+    # deflateBound does not count the empty block of the flush (up to 6 bytes)
+    out = Vector{UInt8}(undef, @ccall(libz.deflateBound(z::Ref{ZStream}, n::Culong)::Culong) + 16)
+    GC.@preserve out begin
+        z.next_in, z.avail_in, z.next_out, z.avail_out = data, n, pointer(out), length(out)
+        r = @ccall libz.deflate(z::Ref{ZStream}, (last ? 4 : 2)::Cint)::Cint           # Z_FINISH or Z_SYNC_FLUSH
+    end
+    done = z.avail_in == 0 && z.avail_out > 0 && r == (last ? 1 : 0); written = Int(z.total_out)
+    @ccall libz.deflateEnd(z::Ref{ZStream})::Cint
+    done || error("deflate: $r")
+    return resize!(out, written)
+end
+
+"""
+zlib stream of the bytes of `data`. With threads, large arrays are split in blocks compressed at the same time and joined in one
+stream (as pigz does), which any zlib reads; the 1-process runs on the GPU write all the particles alone.
+"""
+function zlib_compress(data::Array, level)
+    n = sizeof(data)
+    if Threads.nthreads() == 1 || n <= ZLIB_BLOCK
+        out = Vector{UInt8}(undef, ccall((:compressBound, libz), Culong, (Culong,), n))
+        size = Ref{Culong}(length(out))
+        r = ccall((:compress2, libz), Cint, (Ptr{UInt8}, Ptr{Culong}, Ptr{Cvoid}, Culong, Cint), out, size, data, n, level)
+        r == 0 || error("compress2: $r")
+        return resize!(out, size[])
+    end
+    nb = cld(n, ZLIB_BLOCK); parts = Vector{Vector{UInt8}}(undef, nb); sums = Vector{Culong}(undef, nb)
+    bytes(b) = min(ZLIB_BLOCK, n - (b - 1) * ZLIB_BLOCK)
+    GC.@preserve data Threads.@threads :dynamic for b in 1:nb
+        p = Ptr{UInt8}(pointer(data)) + (b - 1) * ZLIB_BLOCK
+        parts[b] = deflate_block(p, bytes(b), level, b == nb)
+        sums[b] = @ccall libz.adler32(1::Culong, p::Ptr{UInt8}, bytes(b)::Cuint)::Culong
+    end
+    adler = sums[1]
+    for b in 2:nb
+        adler = @ccall libz.adler32_combine(adler::Culong, sums[b]::Culong, bytes(b)::Clong)::Culong
+    end
+    # header (deflate, 32 KB window), the blocks and the Adler-32 of all the data
+    return vcat(UInt8[0x78, 0x01], parts..., reinterpret(UInt8, [hton(UInt32(adler))]))
 end
 
 struct ZarrArray
@@ -53,7 +102,7 @@ With the NetCDF format the chunks are only kept: `write_metadata`, called at the
 function write_chunk(store, a::ZarrArray, index, data, level)
     OUTPUT_FORMAT[] == :netcdf && return netcdf_keep!(store, a, index, data)
     write_atomic(joinpath(store, a.name, join(index, ".")),
-        zlib_compress(collect(reinterpret(UInt8, vec(convert(Array{a.type}, data)))), level))
+        zlib_compress(convert(Array{a.type}, data), level))
 end
 
 "Global attributes of every store (run_scenario): the geometry of the domain."
@@ -277,8 +326,8 @@ end
 function lithology_mesh(m, particle_swarm, root)
     n, k = 5(m.Nx - 1) + 1, 5(m.Nz - 1) + 1
     local_mesh = fill(Int8(-1), n, k)
-    with_field(particle_swarm, PIC_COORDINATES, Float64) do c
-        with_field(particle_swarm, "layer", PInt) do layer
+    with_field(particle_swarm, PIC_COORDINATES, Float64; write = false) do c
+        with_field(particle_swarm, "layer", PInt; write = false) do layer
             for p in eachindex(layer)
                 if uniform_x(m) && uniform_z(m)
                     i = trunc(Int, c[2p-1] * 5 / element_size_x(m)); j = trunc(Int, -c[2p] * 5 / element_size_z(m))
@@ -331,8 +380,8 @@ function lithology_mesh3(m, particle_swarm, root)
     r = LITHOLOGY_REFINEMENT_3D
     n, q, k = r * (m.Nx - 1) + 1, r * (m.Ny - 1) + 1, r * (m.Nz - 1) + 1
     local_mesh = fill(Int8(-1), n, q, k)
-    with_field(particle_swarm, PIC_COORDINATES, Float64) do c
-        with_field(particle_swarm, "layer", PInt) do layer
+    with_field(particle_swarm, PIC_COORDINATES, Float64; write = false) do c
+        with_field(particle_swarm, "layer", PInt; write = false) do layer
             for p in eachindex(layer)
                 if uniform_mesh(m)
                     i = trunc(Int, c[3p-2] * r / element_size_x(m)); j = trunc(Int, c[3p-1] * r / element_size_y(m))
@@ -357,8 +406,8 @@ id is the element (x first, then y, then z), as in 2D.
 """
 function write_trajectories(w, m, particle_swarm, root)
     comm = MPI.COMM_WORLD; ppe = particles_per_element(m); three = m.dimensions == 3; d = three ? 3 : 2
-    tag = with_field(copy, particle_swarm, "itag", PInt); coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64)
-    layer = with_field(copy, particle_swarm, "layer", PInt); strain = with_field(copy, particle_swarm, "strain_fac", Float64)
+    tag = with_field(copy, particle_swarm, "itag", PInt; write = false); coor = with_field(copy, particle_swarm, PIC_COORDINATES, Float64; write = false)
+    layer = with_field(copy, particle_swarm, "layer", PInt; write = false); strain = with_field(copy, particle_swarm, "strain_fac", Float64; write = false)
     keep = findall(t -> t > 0 && (t - 1) % ppe == 0, tag)
     nv = d + 3                           # element, coordinates, layer, strain
     local_values = zeros(nv, length(keep))

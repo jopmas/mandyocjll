@@ -114,6 +114,7 @@ CASES = {
     "rheology_19": lambda f: edit(f, rheology_model="19"),
     "netcdf": lambda f: edit(f, netcdf_output="True"),
     "restart": lambda f: edit(f, snapshot_interval="1.5e4"),
+    "restart_netcdf": lambda f: edit(f, snapshot_interval="1.5e4", netcdf_output="True"),
     "two_ranks": refined,                                   # the refined mesh with 2 ranks on the GPU
 }
 GPU_RANKS = {"two_ranks": 2}
@@ -171,7 +172,7 @@ def restart(folder, out, first, options, threads):
     checkpoints = sorted(first.glob("checkpoint_*"), key=lambda p: int(p.name.split("_")[1]))
     if not checkpoints:
         return None
-    second = out / "restart_continued"
+    second = out / f"{first.name}_continued"
     log = second.with_suffix(".log")
     if not log.exists() or "\ndone:" not in log.read_text():
         shutil.rmtree(second, ignore_errors=True)
@@ -220,7 +221,7 @@ def main():
         d = differences(fields(gpu_out), fields(a.out / f"{name}_cpu"))
         worst = max((v for k, v in d.items() if "velocity" in k.lower() or k.lower() in ("u", "w", "vx", "vz", "velocity_x", "velocity_z")), default=np.inf)
         ok = worst < a.tolerance and g["warnings"] == c["warnings"]
-        if name == "restart":
+        if name.startswith("restart"):
             again = restart(folder, a.out, gpu_out, options, a.threads)
             if again is None or "\ndone:" not in again[0]:
                 ok = False

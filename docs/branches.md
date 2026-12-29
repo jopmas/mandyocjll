@@ -33,6 +33,7 @@ that `main` had before that commit, and not what came later.
 | `gpu/cudss-2d` | direct solver of the 2D velocity on the GPU with cuDSS (`csrc/cudss_solver.cu`) | on top of `main` b84f9c0 |
 | `gpu/particulas` | update, move and sums on the mesh of the particles in CUDA, 2D and 3D (`csrc/particles.cu`, `src/gpu_particles.jl`; `-particles_cpu` keeps them in Julia) | on top of `gpu/cudss-2d` and `perf/particulas-2d` |
 | `faster_velocity_solve`, `perf/direct-solver-one-solve` | direct solver with one substitution per velocity solve instead of the three of GMRES, checked once per Stokes problem; the first is on top of `metamorphism` (9cd7bda, b4b10f2, 054c5c0, not in `main`), the second has only this change, with cuDSS and the matrix-free product too | 582e885; on top of `main` 1d22a00 |
+| `perf/checkpoint-paralelo` | checkpoints and outputs compressed by all the threads of the rank, in the same format; writing them no longer discards the particles on the GPU; checkpoints with `netcdf_output = True` had no arrays and could not be restarted | on top of `main` 1d22a00 |
 
 - The commit 6babebe also has `periodic_boundary` in 3D and the 3D sedimentation modes: they were made together with
   the 3D magmatism.
